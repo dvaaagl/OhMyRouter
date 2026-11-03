@@ -25,3 +25,13 @@ export const runtimeMemoryLimits = Object.freeze({
   rateLimitMaxRequests: boundedInteger("CARTETHYIA_RATE_LIMIT_MAX_REQUESTS", 100, 1, 1_000_000),
   rateLimitWindowMs: boundedInteger("CARTETHYIA_RATE_LIMIT_WINDOW_MS", 60_000, 1_000, 24 * 60 * 60_000),
 });
+
+/**
+ * How long one upstream attempt may stall before the router gives up on that route and fails
+ * over. A hung connection or a silent upstream otherwise holds the buyer for the full wait.
+ * The first-byte wait stays generous: very large prompts legitimately take a while to start.
+ */
+export const upstreamTimeouts = Object.freeze({
+  connectMs: boundedInteger("CARTETHYIA_CONNECT_TIMEOUT_MS", 10_000, 2_000, 60_000),
+  firstByteMs: boundedInteger("CARTETHYIA_FIRST_BYTE_TIMEOUT_MS", 30_000, 5_000, 300_000),
+});

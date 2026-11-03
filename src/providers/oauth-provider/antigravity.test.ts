@@ -6,6 +6,7 @@ import {
   getAntigravityUserAgent,
   parseAntigravityCredential,
   parseAntigravityManifestVersion,
+  upstreamStatusOf,
 } from "./antigravity.js";
 
 test("Antigravity upstream identity never uses Cartethyia runtime identity", () => {
@@ -88,6 +89,59 @@ test("Antigravity call does not refresh discovery implicitly", async () => {
       } as never),
     ).rejects.toBeDefined();
     expect(discoveryCalls).toBe(0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("upstreamStatusOf reads both UpstreamError and InternalFailure shapes", () => {
+  expect(upstreamStatusOf({ kind: "quota_exceeded", statusCode: 429, retryable: true })).toBe(429);
+  expect(upstreamStatusOf(new Error("boom"))).toBe(0);
+  expect(upstreamStatusOf(null)).toBe(0);
+});
+
+test("Antigravity falls back to the daily endpoint when production returns 429", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+    if (url.includes("manifest") || url.includes("version")) {
+      return new Response(JSON.stringify({ version: DEFAULT_ANTIGRAVITY_VERSION }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    calls.push(new URL(url).host);
+    if (url.startsWith("https://cloudcode-pa.googleapis.com/")) {
+      return new Response(JSON.stringify({ error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED" } }), { status: 429, headers: { "content-type": "application/json" } });
+    }
+    const frame = { response: { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 1, totalTokenCount: 6 }, modelVersion: "gemini-2.5-flash" } };
+    return new Response(`data: ${JSON.stringify(frame)}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }) as typeof fetch;
+  try {
+    const adapter = new AntigravityAdapter({
+      discoveryFetcher: async () => new Response(JSON.stringify({ models: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+      versionFetcher: async () => new Response(JSON.stringify({ version: DEFAULT_ANTIGRAVITY_VERSION }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const output = await adapter.call({
+      target: adapter.resolveTarget("gemini-2.5-flash", "openai-chat"),
+      request: {
+        model: "gemini-2.5-flash",
+        messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+        tools: [],
+        stream: false,
+        responseFormat: { kind: "text" },
+        reasoning: "default",
+        maxOutputTokens: null,
+        sourceSurface: "openai-chat",
+        signal: new AbortController().signal,
+        limits: { maxBodyBytes: 1_000_000, connectTimeoutMs: 5_000, firstByteTimeoutMs: 5_000, idleTimeoutMs: 5_000, totalTimeoutMs: 5_000 },
+        images: [],
+      } as never,
+      credential: JSON.stringify({ accessToken: "access", providerAccountId: "project-1" }),
+      network: { proxyId: null, url: null, release: async () => {} },
+      signal: new AbortController().signal,
+    } as never);
+    expect(output).toBeDefined();
+    expect(calls[0]).toBe("cloudcode-pa.googleapis.com");
+    expect(calls[1]).toBe("daily-cloudcode-pa.googleapis.com");
   } finally {
     globalThis.fetch = originalFetch;
   }

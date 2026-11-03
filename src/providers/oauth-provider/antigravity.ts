@@ -334,6 +334,18 @@ function parseJsonObject(value: string): Record<string, unknown> {
   }
 }
 
+/**
+ * HTTP status of an upstream attempt failure, whichever shape it was thrown in.
+ *
+ * @param error An `UpstreamError` or the `InternalFailure` thrown by `parseUpstreamFailure`.
+ * @returns The status code, or 0 when the failure carries none.
+ */
+export function upstreamStatusOf(error: unknown): number {
+  if (error instanceof UpstreamError) return error.statusCode ?? 0;
+  const statusCode = typeof error === "object" && error !== null ? (error as { readonly statusCode?: unknown }).statusCode : undefined;
+  return typeof statusCode === "number" ? statusCode : 0;
+}
+
 /** Decoded request-time credential: Google OAuth access token + Cloud Code project id. */
 export interface AntigravityCredential {
   readonly accessToken: string;
@@ -682,7 +694,10 @@ export class AntigravityAdapter implements Adapter {
         try {
           return await attempt(endpoint);
         } catch (error) {
-          const statusCode = error instanceof UpstreamError ? error.statusCode ?? 0 : 0;
+          // HTTP failures arrive as plain InternalFailure objects from parseUpstreamFailure, not
+          // UpstreamError instances; reading only the latter made every 429 skip the fallback
+          // endpoints (production can be exhausted while daily/sandbox still serve).
+          const statusCode = upstreamStatusOf(error);
           const canTryNext = statusCode === 404 || statusCode === 429 || statusCode >= 500;
           if (!canTryNext || index === endpoints.length - 1) throw error;
         }
@@ -752,7 +767,7 @@ export class AntigravityAdapter implements Adapter {
     let streamHandedOff = false;
     try {
       const response = await executeFetch(`${endpoint}/${ANTIGRAVITY_ACTION}`, { method: "POST", headers, body: JSON.stringify(payload) }, coordinator, network, input.capture);
-      if (!response.ok) throw await parseUpstreamFailure(response);
+      if (!response.ok) throw await parseUpstreamFailure(response, input.target.providerId);
       if (!response.body) throw new UpstreamError({ kind: "provider_protocol_error", message: "Antigravity returned an empty stream body", routeScope: "provider" });
       const mapper = transformGeminiGenerateContentStream(input.target.providerId);
       const events = mapSseStream(
