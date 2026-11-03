@@ -998,3 +998,174 @@ html[data-theme-wipe]::view-transition-new(root) {
     inset: -7px;
   }
 }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Liquid glass — visual layer only.
+   Every surface already funnels through .card-solid / .card-elevated / .glass /
+   .glass-2 and the tokens below, so this block restyles the console without
+   touching a component. Remove the block to return to the previous look.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --page-bg: #f3eee7;
+  --lg-ambient:
+    radial-gradient(58rem 40rem at 4% -12%, rgba(251, 186, 140, 0.5), transparent 62%),
+    radial-gradient(50rem 36rem at 104% 0%, rgba(147, 197, 253, 0.42), transparent 60%),
+    radial-gradient(46rem 44rem at 62% 112%, rgba(196, 181, 253, 0.38), transparent 62%),
+    radial-gradient(34rem 28rem at 28% 58%, rgba(253, 224, 196, 0.35), transparent 70%);
+  --lg-fill: rgba(255, 253, 249, 0.56);
+  --lg-fill-2: rgba(255, 254, 251, 0.74);
+  --lg-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.24) 30%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, 0.3) 100%);
+  --lg-rim: rgba(255, 255, 255, 0.7);
+  --lg-spec: rgba(255, 255, 255, 0.95);
+  --lg-shade: rgba(120, 88, 60, 0.08);
+  --lg-blur: 22px;
+  --lg-blur-2: 30px;
+  --lg-sat: 1.6;
+  --lg-select: rgba(251, 146, 60, 0.28);
+
+  --surface-1: rgba(255, 253, 249, 0.94);
+  --surface-2: rgba(255, 254, 251, 0.97);
+  --surface-muted: rgba(60, 40, 24, 0.045);
+  --surface-hover: rgba(60, 40, 24, 0.07);
+  --surface-active: rgba(60, 40, 24, 0.1);
+  --border-subtle: rgba(90, 64, 42, 0.1);
+  --border-strong: rgba(90, 64, 42, 0.16);
+  --text-secondary: #6b625c;
+  --text-tertiary: #7d726b;
+  --hover: rgba(60, 40, 24, 0.05);
+  --active-pill: rgba(255, 255, 255, 0.72);
+  --popover-bg: rgba(255, 253, 249, 0.95);
+  --kbd-bg: rgba(90, 64, 42, 0.08);
+  --code-surface: rgba(255, 252, 247, 0.7);
+  --track: rgba(90, 64, 42, 0.1);
+  --glass-bg: var(--lg-fill);
+  --glass-bg-2: var(--lg-fill-2);
+  --glass-border: var(--lg-rim);
+  --glass-border-2: var(--lg-spec);
+  --shadow-card: 0 1px 1px rgba(83, 56, 36, 0.05), 0 10px 30px -8px rgba(83, 56, 36, 0.16), 0 28px 56px -28px rgba(83, 56, 36, 0.22);
+}
+
+.dark {
+  --page-bg: #06070b;
+  --lg-ambient:
+    radial-gradient(60rem 42rem at 6% -10%, rgba(99, 102, 241, 0.3), transparent 62%),
+    radial-gradient(52rem 38rem at 104% 4%, rgba(34, 211, 238, 0.16), transparent 60%),
+    radial-gradient(46rem 46rem at 62% 112%, rgba(217, 70, 239, 0.16), transparent 62%),
+    radial-gradient(36rem 30rem at 30% 55%, rgba(56, 189, 248, 0.07), transparent 70%);
+  --lg-fill: rgba(20, 22, 30, 0.5);
+  --lg-fill-2: rgba(26, 28, 38, 0.68);
+  --lg-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.025) 32%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, 0.035) 100%);
+  --lg-rim: rgba(255, 255, 255, 0.09);
+  --lg-spec: rgba(255, 255, 255, 0.16);
+  --lg-shade: rgba(0, 0, 0, 0.3);
+  --lg-select: rgba(129, 140, 248, 0.36);
+
+  --surface-1: rgba(22, 24, 32, 0.92);
+  --surface-2: rgba(28, 30, 40, 0.95);
+  --surface-muted: rgba(255, 255, 255, 0.05);
+  --surface-hover: rgba(255, 255, 255, 0.08);
+  --surface-active: rgba(255, 255, 255, 0.12);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  /* :root above re-declares this for light mode at equal specificity, so pin the dark value. */
+  --text-secondary: #a1a1a6;
+  --text-tertiary: #8a8a94;
+  --hover: rgba(255, 255, 255, 0.06);
+  --active-pill: rgba(255, 255, 255, 0.1);
+  --popover-bg: rgba(24, 26, 36, 0.92);
+  --kbd-bg: rgba(255, 255, 255, 0.08);
+  --code-surface: rgba(12, 13, 18, 0.6);
+  --track: rgba(255, 255, 255, 0.1);
+  --shadow-card: 0 1px 1px rgba(0, 0, 0, 0.25), 0 10px 30px -6px rgba(0, 0, 0, 0.45), 0 30px 60px -24px rgba(0, 0, 0, 0.5);
+}
+
+/* The material the glass refracts. Fixed and composited, so scrolling never repaints it. */
+body {
+  background-color: var(--page-bg);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.045'/%3E%3C/svg%3E"),
+    var(--lg-ambient),
+    var(--page-bg);
+}
+
+::selection {
+  background: var(--lg-select);
+}
+
+/* Glass panes: frosted fill, diagonal sheen, specular top edge, shaded bottom edge, lit rim. */
+.card-solid,
+.glass {
+  background: var(--lg-sheen), var(--lg-fill);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  border: 1px solid var(--lg-rim);
+  box-shadow: inset 0 1px 0 var(--lg-spec), inset 0 -1px 0 var(--lg-shade), var(--shadow-card);
+}
+.card-elevated,
+.card-solid.card-elevated,
+.glass-2 {
+  background: var(--lg-sheen), var(--lg-fill-2);
+  -webkit-backdrop-filter: blur(var(--lg-blur-2)) saturate(var(--lg-sat));
+  backdrop-filter: blur(var(--lg-blur-2)) saturate(var(--lg-sat));
+  border: 1px solid var(--lg-rim);
+  box-shadow: inset 0 1px 0 var(--lg-spec), inset 0 -1px 0 var(--lg-shade), var(--shadow-card), 0 18px 40px -20px rgba(0, 0, 0, 0.25);
+}
+/* Muted panes sit inside another pane: tint only, never a second blur. */
+.card-muted,
+.card-solid.card-muted {
+  background: var(--surface-muted);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--inner-border);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--lg-spec) 45%, transparent);
+}
+
+/* Dialogs float over live content, so they carry more fill and a deeper scrim. */
+.motion-dialog-panel.card-elevated {
+  background: var(--lg-sheen), color-mix(in srgb, var(--lg-fill-2) 70%, var(--page-bg));
+}
+.motion-dialog-overlay .dialog-backdrop,
+.drawer-backdrop {
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+  backdrop-filter: blur(6px) saturate(1.2);
+}
+
+/* Phones and tablets: lighter blur keeps scrolling smooth. */
+@media (max-width: 767px), (pointer: coarse) {
+  :root {
+    --lg-blur: 14px;
+    --lg-blur-2: 18px;
+  }
+}
+
+/* Reduce transparency, or no backdrop-filter support: solid panes with the same edges. */
+@media (prefers-reduced-transparency: reduce) {
+  .card-solid,
+  .glass,
+  .card-elevated,
+  .card-solid.card-elevated,
+  .glass-2,
+  .motion-dialog-panel.card-elevated {
+    background: var(--surface-1);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card-solid,
+  .glass,
+  .card-elevated,
+  .card-solid.card-elevated,
+  .glass-2,
+  .motion-dialog-panel.card-elevated {
+    background: var(--surface-1);
+  }
+}
