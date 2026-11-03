@@ -29,7 +29,8 @@ import { Drawer } from "../../components/ui/drawer";
 import { Select } from "../../components/ui/select";
 import { Tabs } from "../../components/ui/tabs";
 import { formatDuration, formatNumber, formatTime, formatTokens, formatUsd } from "../../lib/format";
-import { ApiError } from "../../lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { ApiError, apiGet } from "../../lib/api";
 import { qk } from "../../lib/query-keys";
 import { useUsageResource } from "./hooks/use-usage-resource";
 import {
@@ -57,6 +58,40 @@ function useProviderNames(): ReadonlyMap<string, string> {
 function providerDisplayName(value: string | null | undefined, names: ReadonlyMap<string, string>): string {
   if (!value) return "—";
   return names.get(value.toLowerCase()) ?? value;
+}
+
+interface KeyOwner {
+  readonly name: string;
+  readonly prefix: string;
+}
+
+/** API key id (and prefix) → owner name, from the same cached list the API Keys panel loads. */
+function useKeyOwners(): ReadonlyMap<string, KeyOwner> {
+  const keysQuery = useQuery({ queryKey: qk.apiKeys.all, queryFn: () => apiGet<{ items: Array<{ id: string; name: string; keyPrefix: string }> }>("/keys") });
+  return useMemo(() => {
+    const owners = new Map<string, KeyOwner>();
+    for (const key of keysQuery.data?.items ?? []) {
+      const owner: KeyOwner = { name: key.name || key.keyPrefix, prefix: key.keyPrefix };
+      owners.set(key.id, owner);
+      // Rows without an id (older events) still carry the prefix; ids win on any prefix clash.
+      if (key.keyPrefix && !owners.has(key.keyPrefix)) owners.set(key.keyPrefix, owner);
+    }
+    return owners;
+  }, [keysQuery.data?.items]);
+}
+
+function ownerOf(row: Pick<RequestRow, "apiKeyId" | "apiKeyPrefix">, owners: ReadonlyMap<string, KeyOwner>): KeyOwner | undefined {
+  return (row.apiKeyId ? owners.get(row.apiKeyId) : undefined) ?? (row.apiKeyPrefix ? owners.get(row.apiKeyPrefix) : undefined);
+}
+
+/** Breakdown label: provider display name, key owner name, or the raw value. */
+function dimensionLabel(dimension: Dimension, value: string, providerNames: ReadonlyMap<string, string>, owners: ReadonlyMap<string, KeyOwner>): string {
+  if (dimension === "provider") return providerDisplayName(value, providerNames);
+  if (dimension === "key") {
+    const owner = owners.get(value);
+    return owner ? `${owner.name} · ${owner.prefix}` : value;
+  }
+  return value;
 }
 
 const STAT_CARDS = [
@@ -255,6 +290,7 @@ function RequestDetailDrawer({ id, cachedRow, onClose }: { id: string | null; ca
 
 function BreakdownSnapshot({ rows, isLoading, dimension, onDimensionChange }: { rows: ByRow[]; isLoading: boolean; dimension: Dimension; onDimensionChange: (value: string) => void }) {
   const providerNames = useProviderNames();
+  const keyOwners = useKeyOwners();
   const slice = rows.slice(0, 6);
   const maxTotal = slice.length > 0 ? Math.max(...slice.map((r) => r.total)) : 1;
   const totalRequests = slice.reduce((sum, r) => sum + r.requests, 0);
@@ -269,7 +305,7 @@ function BreakdownSnapshot({ rows, isLoading, dimension, onDimensionChange }: { 
         {!isLoading && slice.length > 0 && <div className="space-y-2">
         {slice.map((row) => {
           const pct = maxTotal > 0 ? Math.max(2, (row.total / maxTotal) * 100) : 2;
-          const displayName = dimension === "provider" ? providerDisplayName(row.name, providerNames) : row.name;
+          const displayName = dimensionLabel(dimension, row.name, providerNames, keyOwners);
           return (
             <div key={row.name} className="relative overflow-hidden rounded-xl border border-[var(--inner-border)] bg-[var(--hover)]">
               <div className="absolute inset-y-0 left-0 z-0" style={{ width: `${pct}%` }}><div className="h-full w-full bg-gradient-to-r from-[var(--accent)]/20 via-[var(--accent)]/15 to-transparent" /></div>
@@ -299,7 +335,7 @@ function formatUsageScale(value: number, maxValue: number, mode: BreakdownMetric
   return `${scaled >= 10 || unit === 1 ? scaled.toFixed(0) : scaled.toFixed(1)}${suffix}`;
 }
 
-function BreakdownBarChart({ rows, dimension, mode, limit, providerNames }: { rows: ByRow[]; dimension: Dimension; mode: BreakdownMetric; limit: BreakdownLimit; providerNames: ReadonlyMap<string, string> }) {
+function BreakdownBarChart({ rows, dimension, mode, limit, providerNames, keyOwners }: { rows: ByRow[]; dimension: Dimension; mode: BreakdownMetric; limit: BreakdownLimit; providerNames: ReadonlyMap<string, string>; keyOwners: ReadonlyMap<string, KeyOwner> }) {
   const [hoveredRow, setHoveredRow] = useState<{ name: string; x: number; y: number } | null>(null);
   const sortedRows = rows.filter((row) => mode === "costs" ? row.costUsd !== null && row.costUsd > 0 : true).sort((a, b) => (mode === "costs" ? (b.costUsd ?? 0) - (a.costUsd ?? 0) : b.total - a.total));
   const chartRows = limit === "all" ? sortedRows : sortedRows.slice(0, Number(limit));
@@ -324,7 +360,7 @@ function BreakdownBarChart({ rows, dimension, mode, limit, providerNames }: { ro
       {chartRows.length === 0 ? (<div className="grid min-h-[180px] place-items-center text-center text-xs text-[var(--text-3)]">{mode === "costs" ? "No priced usage for this period." : "No usage for this period."}</div>) : (<>
           <div className="space-y-2.5">
             {chartRows.map((row) => {
-              const displayName = dimension === "provider" ? providerDisplayName(row.name, providerNames) : row.name;
+              const displayName = dimensionLabel(dimension, row.name, providerNames, keyOwners);
               const value = mode === "costs" ? row.costUsd ?? 0 : row.total;
               const width = value > 0 ? `${Math.max(2, (value / maxValue) * 100)}%` : "0%";
               const cachedWidth = row.cached > 0 ? `${Math.max(1, (row.cached / maxValue) * 100)}%` : "0%";
@@ -340,13 +376,14 @@ function BreakdownBarChart({ rows, dimension, mode, limit, providerNames }: { ro
           <div className="mt-3 flex items-center gap-3 text-[10px] text-[var(--text-3)]"><span className="inline-flex items-center gap-1"><i className="size-2 rounded-full bg-[var(--accent)]" />Total usage</span>{mode === "tokens" && <span className="inline-flex items-center gap-1"><i className="size-2 rounded-full bg-[#bf5af2]" />Cached</span>}</div>
           <div className="relative mt-3 h-6 border-t border-[var(--inner-border)]">{axisTicks.map(({ ratio, value }) => (<span key={ratio} className={`absolute top-1 text-[9px] tabular-nums text-[var(--text-3)] ${ratio === 0 ? "" : ratio === 1 ? "-translate-x-full" : "-translate-x-1/2"}`} style={{ left: `${ratio * 100}%` }}>{formatUsageScale(value, maxValue, mode)}</span>))}</div>
         </>)}
-      {hoveredDetails && hoveredRow && createPortal(<div role="tooltip" className="pointer-events-none fixed z-50 max-w-[min(290px,calc(100vw-2rem))] rounded-lg border border-[var(--glass-border-2)] bg-[var(--popover-bg)] px-3 py-2 text-[10px] shadow-xl" style={{ left: hoveredRow.x, top: hoveredRow.y }}><div className="truncate font-mono font-semibold text-[var(--text-1)]">{dimension === "provider" ? providerDisplayName(hoveredDetails.name, providerNames) : hoveredDetails.name}</div><div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[var(--text-2)]"><span>Requests <strong className="text-[var(--text-1)]">{formatNumber(hoveredDetails.requests)}</strong></span><span>Errors <strong className="text-[var(--text-1)]">{formatNumber(hoveredDetails.errors)}</strong></span><span>Input <strong className="text-[var(--text-1)]">{formatTokens(hoveredDetails.input)}</strong></span><span>Cached <strong className="text-[#bf5af2]">{formatTokens(hoveredDetails.cached)}</strong></span><span>Output <strong className="text-[var(--text-1)]">{formatTokens(hoveredDetails.output)}</strong></span><span>{mode === "costs" ? "Cost" : "Total"} <strong className="text-[var(--text-1)]">{mode === "costs" ? formatUsd(hoveredDetails.costUsd) : formatTokens(hoveredDetails.total)}</strong></span></div></div>, document.body)}
+      {hoveredDetails && hoveredRow && createPortal(<div role="tooltip" className="pointer-events-none fixed z-50 max-w-[min(290px,calc(100vw-2rem))] rounded-lg border border-[var(--glass-border-2)] bg-[var(--popover-bg)] px-3 py-2 text-[10px] shadow-xl" style={{ left: hoveredRow.x, top: hoveredRow.y }}><div className="truncate font-mono font-semibold text-[var(--text-1)]">{dimensionLabel(dimension, hoveredDetails.name, providerNames, keyOwners)}</div><div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[var(--text-2)]"><span>Requests <strong className="text-[var(--text-1)]">{formatNumber(hoveredDetails.requests)}</strong></span><span>Errors <strong className="text-[var(--text-1)]">{formatNumber(hoveredDetails.errors)}</strong></span><span>Input <strong className="text-[var(--text-1)]">{formatTokens(hoveredDetails.input)}</strong></span><span>Cached <strong className="text-[#bf5af2]">{formatTokens(hoveredDetails.cached)}</strong></span><span>Output <strong className="text-[var(--text-1)]">{formatTokens(hoveredDetails.output)}</strong></span><span>{mode === "costs" ? "Cost" : "Total"} <strong className="text-[var(--text-1)]">{mode === "costs" ? formatUsd(hoveredDetails.costUsd) : formatTokens(hoveredDetails.total)}</strong></span></div></div>, document.body)}
     </div>
   );
 }
 
 function BreakdownCard({ rows, isLoading, cache, period, dimension, onDimensionChange }: { rows: ByRow[]; isLoading: boolean; cache: (CacheSummary & { period: Period }) | undefined; period: Period; dimension: Dimension; onDimensionChange: (value: string) => void }) {
   const providerNames = useProviderNames();
+  const keyOwners = useKeyOwners();
   const [mode, setMode] = useState<BreakdownMetric>("tokens");
   const [limit, setLimit] = useState<BreakdownLimit>("5");
   const modeIsCosts = mode === "costs";
@@ -384,13 +421,14 @@ function BreakdownCard({ rows, isLoading, cache, period, dimension, onDimensionC
         ))}
       </div>
       {modeIsCosts && rows.length > 0 && !rows.every((r) => r.costUsd === null) && (<div className="mb-3 rounded-lg border border-[#ffd60a]/20 bg-[#ffd60a]/[0.06] px-3 py-2 text-[11px] text-[var(--text-2)]">Estimated from published token pricing. Rows with unknown pricing are marked — and excluded from the total.</div>)}
-      <BreakdownBarChart rows={rows} dimension={dimension} mode={mode} limit={limit} providerNames={providerNames} />
+      <BreakdownBarChart rows={rows} dimension={dimension} mode={mode} limit={limit} providerNames={providerNames} keyOwners={keyOwners} />
     </Card>
   );
 }
 
 export function UsagePage() {
   const inFlightSnapshot = useInFlightSnapshot();
+  const keyOwners = useKeyOwners();
   const inFlight = inFlightSnapshot.inFlight;
   const [searchParams, setSearchParams] = useSearchParams();
   const period = asPeriod(searchParams.get("period"));
@@ -453,7 +491,7 @@ export function UsagePage() {
             <thead>
               <tr className="border-b border-[var(--inner-border)] text-left text-[10.5px] uppercase tracking-wider text-[var(--text-3)]">
                 <th className="px-3 py-2 font-semibold">Time</th>
-                <th className="px-3 py-2 font-semibold">Key</th>
+                <th className="px-3 py-2 font-semibold" title="API key owner (name · prefix). Hover a cell for the client IP.">Owner / Key</th>
                 <th className="px-3 py-2 font-semibold">Model</th>
                 <th className="px-3 py-2 font-semibold">Mode</th>
                 <th className="px-3 py-2 font-semibold">Status</th>
@@ -474,7 +512,18 @@ export function UsagePage() {
                   {visibleItems.map((row) => (
                     <tr key={row.requestId} onClick={() => setSelectedId(row.requestId)} className="cursor-pointer border-b border-[var(--inner-border)] transition-colors last:border-0 hover:bg-[var(--hover)]">
                       <td className="px-3 py-2.5 tabular-nums text-[var(--text-2)]">{formatTime(row.startedAt)}</td>
-                      <td className="max-w-[160px] truncate px-3 py-2.5 font-mono">{row.apiKeyPrefix ?? "anon"}</td>
+                      {(() => {
+                        // One line keeps the fixed row height the windowed list relies on.
+                        const owner = ownerOf(row, keyOwners);
+                        const prefix = row.apiKeyPrefix ?? owner?.prefix ?? null;
+                        const tip = [owner?.name ?? "Unknown key", prefix ?? "anon", row.clientIp ? `IP ${row.clientIp}` : null].filter(Boolean).join(" · ");
+                        return (
+                          <td className="max-w-[240px] truncate px-3 py-2.5" title={tip}>
+                            {owner ? <span className="font-semibold text-[var(--text-1)]">{owner.name}</span> : <span className="font-mono">{prefix ?? "anon"}</span>}
+                            {owner && prefix && <span className="ml-1.5 font-mono text-[10px] text-[var(--text-3)]">{prefix}</span>}
+                          </td>
+                        );
+                      })()}
                       <td className="max-w-[200px] truncate px-3 py-2.5 font-mono">{row.model ?? "—"}</td>
                       <td className="px-3 py-2.5"><Badge tone={row.mode === "stream" ? "info" : "default"}>{row.mode === "stream" ? "stream" : "json"}</Badge></td>
                       <td className="px-3 py-2.5"><Badge tone={statusTone(row.statusCode)}>{statusLabel(row.statusCode)}</Badge></td>
