@@ -47,6 +47,23 @@ Cartethyia normalizes all three to `ContentPart reasoning` + `thinking_delta` wi
 
 Custom providers use the same canonical protocol surfaces but obtain endpoint/auth/profile data from PostgreSQL. There is no central project-owned codec or generic provider transport module.
 
+Compatibility profile fields (`custom_providers.compatibility_profile_json`, parsed by `src/providers/api-key/compatibility-profile.ts`, edited as raw JSON on the provider page):
+
+| Field | Effect |
+|---|---|
+| `query`, `headers` | Extra query parameters / headers on every upstream call |
+| `streamUsage` | `always` / `never` / `auto` for `stream_options.include_usage` |
+| `structuredOutputs` | Whether `response_format` JSON schema is supported, and strict by default |
+| `requestRules` | Up to 32 `rename-field` / `move-field` / `set-default` / `omit-field` rules |
+| `responseMetadata` | Upstream metadata echoed to the client |
+| `upstreamStream` | Always stream upstream; a non-stream client gets the stream collapsed into one body (for upstreams that send nothing until a long answer is done) |
+| `connectTimeoutMs` | This provider's wait for response headers, 2,000–300,000 ms; overrides `CARTETHYIA_CONNECT_TIMEOUT_MS` |
+| `firstByteTimeoutMs` | This provider's wait for the first body byte, 2,000–300,000 ms; overrides `CARTETHYIA_FIRST_BYTE_TIMEOUT_MS` |
+
+Production example: StepFun uses `{"upstreamStream": true, "connectTimeoutMs": 25000}`, because long prompts can hold its headers past the 10 s global wait, and every attempt cut there was retried for nothing.
+
+Antigravity tries its endpoints in order (production `cloudcode-pa`, then daily, then sandbox). A retryable upstream status (429, 5xx) moves to the next endpoint. `upstreamStatusOf` in `src/providers/oauth-provider/antigravity.ts` reads the status from both `UpstreamError` and the `InternalFailure` that `parseUpstreamFailure` throws; before 2026-11-03 only the first was read, so a 429 on production never reached the other endpoints. Free-tier Google accounts are refused some models (for example paid Gemini tiers) on every endpoint; that is a plan limit, not a router fault.
+
 ## Model catalog and discovery
 
 `src/providers/model-catalog.ts` merges static and discovered models by id. The merge keeps the largest known input context and retains a static fallback when discovery is unavailable.

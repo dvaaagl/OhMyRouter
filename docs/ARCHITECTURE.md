@@ -138,7 +138,7 @@ Combo lookup is by persisted combo **ID** in both `src/persistence/repositories/
 4. Combo expansion — fallback keeps configured member order; round-robin rotates via `BoundedRouteSessionStore` (see below); recursive resolution with shared depth/diagnostics/duplicate-removal; duplicate candidates removed.
 5. Qualified `provider/model` parse and bare-model index resolution (see Invariants). Wire surface resolved via `resolveModelWireSurface` policy + model metadata (`surface: openai-chat` hardcoded removed) during plan construction.
 6. Pre-lease `RequiredRouteCapabilities` filtering (tools, hosted search, reasoning, image/pdf/video parts, response format, required projection) — candidates that cannot accept/project are removed before account/network selection; `selectWireSurfaceAttempt` only asserts the planned wire surface.
-7. Apply cache classification and stable-prefix metadata; select eligible account candidates using health, cooldown, quota, locks and affinity (rendezvous).
+7. Apply cache classification and stable-prefix metadata; select eligible account candidates using health, cooldown, quota, locks and affinity (rendezvous). A rebranded name's fallback routes are appended after its target's (`withFallbackRoutes`), then keys cooling down go last (`deprioritizeCoolingCandidates`) and providers with an open circuit go last (`deprioritizeOpenProviders`, `src/proxy/routing/provider-circuit.ts`). Quota cooldowns double per strike up to 30 minutes; a 402 cools the whole key.
 
 Aliases and combos are bounded. A malformed cycle or empty combo produces a typed diagnostic instead of unbounded recursion. Diagnostics include `ambiguous_model` and `capability_unsupported`.
 

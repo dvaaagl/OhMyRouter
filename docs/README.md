@@ -12,6 +12,11 @@
 | [Providers](./PROVIDERS.md) | Registry 47 defs + OAuth + discovery + Auth Refresh (leases/CAS/quota) + Proxy Pool + WireGuard + Cache Hit (Mermaid) |
 | [Operations](./OPERATIONS.md) | Environment (.env clamp) + Persistence (Postgres/SQLite/D1) + Performance (overhead/bounded queues) + Deployment (Compose/migrations) — Mermaid |
 | [Quality](./QUALITY.md) | Security (SSRF/envelope/redaction) + Testing (hybrid colocated + contract) + Troubleshooting (symptom→cause→fix) — Mermaid |
+| [Deploy](./DEPLOY.md) | Production on one VPS: Docker Compose, Caddy, Cloudflare origin certificate, backups, updates, rollback, troubleshooting |
+| [Hardening](./HARDENING.md) | Production security checklist |
+| [Admin login](./ADMIN-LOGIN.md) | Hidden console login gate |
+
+Latest operational changes (2026-11-03/04): bounded upstream waits with per-provider overrides, Antigravity endpoint fallback, quota cooldown escalation, provider circuit breaker, rebrand fallback models, 400 for request validation errors, key owner on the Usage page, and the Telegram live monitor and alerts. See OPERATIONS.md (*Routing transitions*, *Model rebranding*, *Telegram store bot*), API.md (*Public proxy*), and PROVIDERS.md (custom provider compatibility profile).
 
 ## Quick start (cross-OS)
 

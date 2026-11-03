@@ -56,7 +56,14 @@ CARTETHYIA_MAX_ROUTE_TRANSITION_ROUTES=4096    # [16-100k]
 CARTETHYIA_MAX_ROUTE_TRANSITIONS_PER_ROUTE=512 # [8-4096]
 ```
 
-Runtime limits are parsed as integers and clamped in `src/runtime/runtime.ts` `boundedIntegerFromEnv`/`resolveLimits` and `src/runtime/limits.ts`, with effective stream caps enforced by `src/proxy/transport/sse.ts` (`MAX_SSE_LINE`/`MAX_SSE_EVENT` 64KiB, `MAX_SSE_BUFFERED` 512KiB, `MAX_SSE_EVENTS` 100k). Raw `src/runtime/limits.ts` allows larger stream ranges (e.g. 8MiB line) but `STREAM_BOUNDS` caps them to the task-spec hard limits via `Math.min(..., MAX_SSE_*)` — env overrides can narrow but never exceed 64KiB/512KiB/100k. The production body fallback is 10 MiB and is enforced per-request by `src/api/guard.ts` `computeBodyLimit()` (not the deprecated `CACHED_BODY_LIMIT` snapshot). Stream limits also include `CARTETHYIA_MAX_STREAM_FRAMES_PER_PUSH` [32-4096], `CARTETHYIA_MAX_STREAM_FRAMES_PER_EVENT` [64-8192], and `CARTETHYIA_MAX_STREAM_BYTES` 10MiB [1MiB-64MiB] as cumulative-byte guard. `CARTETHYIA_MAX_STREAM_BYTES` as a docs ghost referred to the wrong name — use `CARTETHYIA_MAX_STREAM_BUFFERED_BYTES` for buffered cap; `maxStreamBytes` remains a separate cumulative guard in `STREAM_BOUNDS`. The request also has fixed bootstrap defaults for connect, first-body, idle, and total timeout; the total timeout covers all provider retries.
+Runtime limits are parsed as integers and clamped in `src/runtime/runtime.ts` `boundedIntegerFromEnv`/`resolveLimits` and `src/runtime/limits.ts`, with effective stream caps enforced by `src/proxy/transport/sse.ts` (`MAX_SSE_LINE`/`MAX_SSE_EVENT` 64KiB, `MAX_SSE_BUFFERED` 512KiB, `MAX_SSE_EVENTS` 100k). Raw `src/runtime/limits.ts` allows larger stream ranges (e.g. 8MiB line) but `STREAM_BOUNDS` caps them to the task-spec hard limits via `Math.min(..., MAX_SSE_*)` — env overrides can narrow but never exceed 64KiB/512KiB/100k. The production body fallback is 10 MiB and is enforced per-request by `src/api/guard.ts` `computeBodyLimit()` (not the deprecated `CACHED_BODY_LIMIT` snapshot). Stream limits also include `CARTETHYIA_MAX_STREAM_FRAMES_PER_PUSH` [32-4096], `CARTETHYIA_MAX_STREAM_FRAMES_PER_EVENT` [64-8192], and `CARTETHYIA_MAX_STREAM_BYTES` 10MiB [1MiB-64MiB] as cumulative-byte guard. `CARTETHYIA_MAX_STREAM_BYTES` as a docs ghost referred to the wrong name — use `CARTETHYIA_MAX_STREAM_BUFFERED_BYTES` for buffered cap; `maxStreamBytes` remains a separate cumulative guard in `STREAM_BOUNDS`. Upstream waits decide how fast a stalled attempt fails over to the next route:
+
+```dotenv
+CARTETHYIA_CONNECT_TIMEOUT_MS=10000      # [2_000-60_000] send request -> response headers (incl. egress proxy)
+CARTETHYIA_FIRST_BYTE_TIMEOUT_MS=30000   # [5_000-300_000] headers -> first body byte
+```
+
+Both live in `src/runtime/limits.ts:upstreamTimeouts`. A custom provider can override them for itself with `connectTimeoutMs` / `firstByteTimeoutMs` in its compatibility profile (see PROVIDERS.md). Idle (60s) and total (10min) waits are fixed; the total covers all provider retries.
 
 `CARTETHYIA_REQUEST_LOGS` (`src/runtime/runtime.ts:requestLoggingEnabled` — `!== "0"` enables, default enabled) is the request-log toggle; `.env.example` exposes it as `#CARTETHYIA_REQUEST_LOGS=0` (commented `0` disables). When enabled, console request logging pipelines use `src/persistence/telemetry/*`.
 
@@ -463,10 +470,16 @@ Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_ADMIN_IDS` to r
 - **Packages:** tokens are unlimited. Keys carry the package's parallel request and RPM limits.
 - **Expiry:** `api_keys` has no expiry column. A worker in the bot process checks every 5 minutes, warns 3 days ahead, and revokes expired keys. If the bot is disabled, sold keys do not expire.
 - **Payments:** a static QRIS image with admin review by default. See `deploy/saweria-gateway/README.md` for automatic QRIS.
+- **Look:** messages use HTML with Telegram custom emoji (`<tg-emoji>`, palette in `src/telegram/format.ts`). They render because the bot owner has Telegram Premium; buttons cannot carry custom emoji, so they use standard emoji. Texts editable from the bot: `welcome_text`, and per package `pkg_note:<package id>`, both in `store_settings`.
+- **Admin panel:** live monitor (model status, requests per second), Traffic and Orders with auto-refresh, Top models, Top buyers (30 days), report with a 7-day revenue chart, packages, promos, broadcast, settings.
+- **Buyer panel:** key details, live usage, one-tap key test against an allowed model, popular models (30 days, all users), packages and orders.
+- **Live screens:** edit the same message every 2.5 s for one minute (`src/telegram/live.ts`); opening another screen stops the previous one.
+- **Alerts:** each maintenance pass checks the last 15 minutes. At least 20 requests with 30% or more failing, or a provider with accounts but none healthy, sends one message to all admins; alerts then stay muted for 30 minutes (`alert_muted_until`).
 
 ## Customer controls and response notice
 
 - **API keys:** generated keys start with `omp-`.
+- **Usage page:** the requests table and key breakdown show each key's owner (key name or bot label) next to its prefix, to spot abuse.
 - **Customers page (`/console/customers`):** edits RPM, parallel requests, active IP limit, plan, expiry, and label for keys sold through the bot. Changes apply to the next request.
 - **IP limit:** counts distinct client IPs per key within the last hour, in process memory, so a restart clears it. Behind a reverse proxy, set `TRUST_PROXY=true` or every customer appears as one IP.
 - **Anti-reseller notice (`/console/reseller-notice`):** appends a random text to a completed text response after a random number of successful responses per key. It covers streaming and non-streaming responses on OpenAI Chat, OpenAI Responses, and Anthropic Messages. It skips tool calls, JSON output, compaction, responses cut off by a length limit when streaming, and raw passthrough. Counters are in process memory and reset on restart.

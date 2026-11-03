@@ -65,12 +65,23 @@ Authentication accepts `Authorization: Bearer <key>` or `x-api-key`. Admission e
 
 | Method | Path | Surface | Body |
 |---|---|---|---|
-| `GET` | `/v1/models` | model catalog (visible to API key, 30s merged DB+registry cache, static fallback when `discoverModels` returns `null`) | no body |
+| `GET` | `/v1/models` | model catalog (visible to API key, 30s merged DB+registry cache, static fallback when `discoverModels` returns `null`). Filtered by the key's model/provider allow and deny lists; while Model Rebranding is active it lists only rebranded names whose target or a fallback can answer | no body |
 | `POST` | `/v1/chat/completions` | `openai-chat` | bounded by `RequestLimits.maxBodyBytes` (dual-enforced: `computeBodyLimit()` ingress + `RequestLimits`) |
 | `POST` | `/v1/responses` | `openai-responses` | bounded by `RequestLimits.maxBodyBytes` (dual-enforced) |
 | `POST` | `/v1/messages` | `anthropic-messages` | bounded by `RequestLimits.maxBodyBytes` (dual-enforced) |
 
 The production body default is 10 MiB and is clamped 64 KiB–64 MiB via `CARTETHYIA_MAX_REQUEST_BODY_BYTES`. Ingress enforcement is dual: `src/api/guard.ts:computeBodyLimit()` reads live env per request for `readBoundedJson` using `ProxyIngressContext.requestId` for errors (10 MiB fallback, 64 KiB–64 MiB clamp; `CACHED_BODY_LIMIT` is deprecated), and the same value is propagated as `RequestLimits.maxBodyBytes` via `boundedIntegerFromEnv` in `src/runtime/runtime.ts:132` (+ `src/proxy/transport/sse.ts`) for translation/provider validation. Request limits also carry connect, first-body, idle, and total timeouts. The total deadline covers all provider attempts. `PROXY_API_KEY` is never logged; errors expose the single typed envelope above, never raw provider strings. Ambiguous bare model → `400 invalid_request` with `ambiguous_model`; no model → `404 model_not_found`.
+
+Client mistakes are always 4xx with a message the caller can act on:
+
+| Case | Status / code | Message example |
+|---|---|---|
+| Body is not valid JSON, empty, or not one object | `400 invalid_request` | `Request body must be valid JSON` |
+| A field fails validation (e.g. `messages` not a list) | `400 invalid_request` | `messages: expected an array` |
+| Model exists but the API key's allow/deny list excludes it | `404 model_not_found` | `Model "X" is not enabled for this API key. Call GET /v1/models to see the models this key can use.` |
+| Name not in the rebranded list while rebranding is active | `404 model_not_found` | `Model not found: X` |
+
+Validation errors raised while preparing a request (`ProtocolError` from `src/proxy/errors.ts`) are mapped in `src/proxy/request/prepare.ts:normalizeProviderError` through `internalFailureFromUnknown`, keeping their status and message. Before 2026-11-04 they surfaced as `502 internal_error` with the message `[object Object]`.
 
 ### Non-streaming
 
@@ -86,7 +97,7 @@ Public share routes are unauthenticated, backed by `src/api/share.ts` via `creat
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/share/:token/data` | Monitor share — resolves allowlist/denylist-filtered catalog via registry + `provider_models`/`provider_accounts`, returns usage aggregates (`dailyUsed`/`monthlyUsed`/remaining, `oneTime*`, `totalTokens`, `successCount`/`errorCount`), `no-store` |
+| `GET` | `/share/:token/data` | Monitor share — resolves allowlist/denylist-filtered catalog via registry + `provider_models`/`provider_accounts`, returns usage aggregates (`dailyUsed`/`monthlyUsed`/remaining, `oneTime*`, `totalTokens`, `successCount`/`errorCount`), `no-store`. While rebranding is active the model list is the key's allowed rebranded names (`rebrandedModelsForKey`) and `modelBrand` carries the brand used to group them |
 | `GET` | `/share/setup/:token/data` | One-time setup share — consumes token via `shareRepo.consumeSetupToken`, returns decrypted key and `baseUrl`/`expiresAt`, `no-store` |
 
 Both reject tokens shorter than 8 chars with typed `not_found` using the same single error envelope + `x-request-id`/`no-store`/security headers. Console share creation is `POST /console/api/keys/:id/share`.

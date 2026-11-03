@@ -279,6 +279,7 @@ services:
       dockerfile: Dockerfile
     image: omop-router:latest
     restart: unless-stopped
+    mem_limit: 1g        # keeps one runaway process from starving Postgres on a 2 GB host
     init: true
     env_file: .env
     volumes:
@@ -348,6 +349,8 @@ docker compose -f docker-compose.prod.yml build app
 ```
 
 The build installs dependencies, builds the dashboard, compiles the Bun binary, and builds `wireproxy`. Expect several minutes. An out-of-memory kill means swap is needed ([1.1](#11-swap-only-if-ram--2-gb)).
+
+Each build leaves cache behind (5.4 GB had piled up on production by 2026-11-04). Clear it now and then with `docker builder prune -f`; it does not touch running containers, images, or volumes.
 
 ---
 
@@ -531,6 +534,10 @@ Set a new `CONSOLE_ACCESS_KEY` in `.env`, then `docker compose -f docker-compose
 | All customers share one IP in the console | Real IP not forwarded | Check the Caddyfile `header_up` lines and `TRUST_PROXY=true` |
 | Build killed / `exit code 137` | Out of memory | Add swap ([1.1](#11-swap-only-if-ram--2-gb)) |
 | Many `network_unavailable` errors | Relays down (often a Vercel fair-use block) | Check Console → Proxy & Requests; the proxy monitor alerts Telegram admins and turns dead relays off |
+| Many `402 quota_exceeded` from one provider | A key's balance is spent | Top it up or turn it off. The router already cools a 402 key down for 1→30 min, so other keys answer first |
+| Log line `circuit open` for a provider | Most attempts to that provider failed in the last minute | Its routes go last for 60 s; names with a fallback model keep working. Check the provider, its keys and its proxy |
+| `network_unavailable` at exactly 10 s, then a retry | Upstream holds headers back past `CARTETHYIA_CONNECT_TIMEOUT_MS` | Raise `connectTimeoutMs` in that provider's compatibility profile |
+| Disk above 85% | Docker build cache | `docker builder prune -f` |
 
 ---
 
