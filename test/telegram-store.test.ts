@@ -1,0 +1,308 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+
+import { createApiKeysServices } from "../src/console/services/api-keys.js";
+import { createCustomersService, type CustomerKeyPort } from "../src/console/services/customers.js";
+import { createPostgresPool } from "../src/persistence/pool.js";
+import { runMigrations } from "../src/persistence/migrate.js";
+import { handleUpdate, runMaintenance } from "../src/telegram/bot.js";
+import type { TelegramClient } from "../src/telegram/client.js";
+import type { BotDeps } from "../src/telegram/context.js";
+import { handlePaymentWebhook } from "../src/telegram/orders.js";
+import { signBody, type PaymentGateway } from "../src/telegram/payments.js";
+import { createStoreRepository } from "../src/telegram/store.js";
+
+const url = Bun.env.TEST_DATABASE_URL;
+const ADMIN = 1000;
+const BUYER = 2000;
+const STRANGER = 3000;
+const SECRET = "x".repeat(32);
+
+interface Sent {
+  readonly method: string;
+  readonly params: Record<string, any>; // Assertions read arbitrary Bot API fields.
+}
+
+describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
+  const sent: Sent[] = [];
+  const client: TelegramClient = {
+    async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}) {
+      sent.push({ method, params: { ...params } });
+      return { message_id: sent.length } as T;
+    },
+  };
+  const pool = url === undefined ? (null as never) : createPostgresPool({ url });
+  const store = url === undefined ? (null as never) : createStoreRepository(pool);
+  const apiKeys = url === undefined ? (null as never) : createApiKeysServices(pool);
+  let updateId = 1;
+  let invoiceCounter = 0;
+  const gateway: PaymentGateway = {
+    async createInvoice({ amount }) {
+      invoiceCounter += 1;
+      return { transactionId: `tx-${invoiceCounter}`, amount: amount + 123, qrPngBase64: "iVBOR", expiresAt: new Date(Date.now() + 900_000).toISOString() };
+    },
+  };
+  const makeDeps = (withGateway: boolean): BotDeps => ({
+    client,
+    store,
+    apiKeys: apiKeys.consoleApiKeys as unknown as BotDeps["apiKeys"],
+    catalog: { list: () => [{ id: "demo/model-a", provider: "demo", name: null, contextTokens: null }] },
+    telemetry: {
+      getUsageSummary: async () => ({ requests: 10, errors: 1, avgDurationMs: 100, p95DurationMs: 200, inputTokens: 0, cachedTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 }),
+      getBreakdown: async () => ({ rows: [] }),
+      getApiKeyTotals: async () => ({ totalTokens: 1200, totalRequests: 3 }),
+    },
+    gateway: withGateway ? gateway : null,
+    config: { adminIds: [ADMIN], botUsername: "test_bot", publicOrigin: "https://example.test" },
+  });
+  const deps = url === undefined ? (null as never) : makeDeps(false);
+
+  const text = (from: number, value: string) => handleUpdate(deps, { update_id: updateId++, message: { message_id: updateId, chat: { id: from, type: "private" }, from: { id: from, first_name: "T" }, text: value } });
+  const press = (from: number, data: string, d: BotDeps = deps) => handleUpdate(d, { update_id: updateId++, callback_query: { id: "q", from: { id: from, first_name: "T" }, data, message: { message_id: 1, chat: { id: from, type: "private" } } } });
+  const photo = (from: number, fileId: string) => handleUpdate(deps, { update_id: updateId++, message: { message_id: updateId, chat: { id: from, type: "private" }, from: { id: from, first_name: "T" }, photo: [{ file_id: fileId }] } });
+  const lastText = (chatId: number): string => {
+    const hit = [...sent].reverse().find((entry) => entry.params.chat_id === chatId && (entry.method === "sendMessage" || entry.method === "editMessageText" || entry.method === "sendPhoto"));
+    return String(hit?.params.text ?? hit?.params.caption ?? "");
+  };
+  const reset = async () => {
+    sent.length = 0;
+    await pool`DELETE FROM store_keys`;
+    await pool`DELETE FROM store_orders`;
+    await pool`DELETE FROM store_promos`;
+    await pool`DELETE FROM store_settings`;
+    await pool`DELETE FROM telegram_users`;
+    await pool`DELETE FROM api_keys WHERE id LIKE 'tg-%'`;
+    await text(BUYER, "/start");
+    await text(ADMIN, "/start");
+    await store.setSetting("qris_file_id", "qris-file");
+  };
+  const buyAndApprove = async (): Promise<string> => {
+    await press(BUYER, "b:pay:starter:-:-");
+    const order = await store.openOrderOf(BUYER);
+    await photo(BUYER, "proof-file");
+    await press(ADMIN, `a:ok:${order?.id}`);
+    return `tg-${order?.id}`;
+  };
+
+  beforeAll(async () => {
+    await runMigrations(pool);
+  });
+  afterAll(async () => {
+    await pool.close();
+  });
+
+  test("manual flow: proof, approval, and exactly one key", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    const key = await store.getKey(keyId);
+    expect(key?.telegramId).toBe(BUYER);
+    const row = await pool`SELECT one_time_token_limit, daily_token_limit, monthly_token_limit FROM api_keys WHERE id = ${keyId}`;
+    expect(row[0]).toEqual({ one_time_token_limit: null, daily_token_limit: null, monthly_token_limit: null });
+    expect(lastText(BUYER)).toContain("omp-");
+    await press(ADMIN, `a:ok:${keyId.slice(3)}`);
+    expect(lastText(ADMIN)).toContain("sudah diproses");
+    expect((await store.keysOf(BUYER)).length).toBe(1);
+  });
+
+  test("admin actions and other users' keys are refused", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    await text(STRANGER, "/start");
+    sent.length = 0;
+    await press(STRANGER, "a:stats");
+    await press(STRANGER, `a:krev:${keyId}`);
+    expect(sent.filter((entry) => entry.method !== "answerCallbackQuery")).toHaveLength(0);
+    await press(STRANGER, `k:reveal:${keyId}`);
+    expect(lastText(STRANGER)).toContain("Key tidak ditemukan");
+    expect(JSON.stringify(sent)).not.toContain("omp-");
+    expect((await store.getKey(keyId))?.active).toBe(true);
+  });
+
+  test("rotating a key kills the old secret at once and keeps quota", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    const before = (await apiKeys.consoleApiKeys.credential(keyId))?.key as string;
+    expect((await apiKeys.publicApiKeys.getBySecret(before))?.id).toBe(keyId);
+    await press(BUYER, `k:rotY:${keyId}`);
+    const after = (await apiKeys.consoleApiKeys.credential(keyId))?.key as string;
+    expect(after).not.toBe(before);
+    expect(await apiKeys.publicApiKeys.getBySecret(before)).toBeNull();
+    expect((await apiKeys.publicApiKeys.getBySecret(after))?.id).toBe(keyId);
+    expect((await store.getKey(keyId))?.expiresAt).toBeDefined();
+    expect(lastText(BUYER)).toContain(after);
+  });
+
+  test("pause, resume, rename, and delete", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    await press(BUYER, `k:pause:${keyId}`);
+    expect((await store.getKey(keyId))?.active).toBe(false);
+    await press(BUYER, `k:resume:${keyId}`);
+    expect((await store.getKey(keyId))?.active).toBe(true);
+    await press(BUYER, `k:name:${keyId}`);
+    await text(BUYER, "Laptop <b>");
+    expect((await store.getKey(keyId))?.label).toBe("Laptop <b>");
+    await press(BUYER, `k:delY:${keyId}`);
+    expect(await store.getKey(keyId)).toBeNull();
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+    const rows = await pool`SELECT active, revoked_at FROM api_keys WHERE id = ${keyId}`;
+    expect(rows[0].active).toBe(false);
+  });
+
+  test("expiry revokes the key and renewal revives it", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    await pool`UPDATE store_keys SET expires_at = now() - interval '1 minute' WHERE api_key_id = ${keyId}`;
+    await runMaintenance(deps);
+    const expired = await store.getKey(keyId);
+    expect(expired?.active).toBe(false);
+    expect(expired?.expiredAt).not.toBeNull();
+    await press(BUYER, `k:rot:${keyId}`);
+    expect(lastText(BUYER)).toContain("sudah berakhir");
+
+    await press(BUYER, `b:pay:starter:-:${keyId}`);
+    const order = await store.openOrderOf(BUYER);
+    await photo(BUYER, "proof-2");
+    await press(ADMIN, `a:ok:${order?.id}`);
+    const renewed = await store.getKey(keyId);
+    expect(renewed?.active).toBe(true);
+    expect(renewed?.expiredAt).toBeNull();
+    expect(Date.parse(renewed?.expiresAt ?? "")).toBeGreaterThan(Date.now());
+  });
+
+  test("promos discount, limit one use per buyer, and return uses on cancel", async () => {
+    await reset();
+    await store.createPromo({ code: "HEMAT", percent: 50, maxUses: 1, days: null, isPublic: true });
+    await press(BUYER, "b:pay:starter:HEMAT:-");
+    const order = await store.openOrderOf(BUYER);
+    expect(order?.amountIdr).toBe(2500);
+    expect((await store.listPromos(false))[0]?.used).toBe(1);
+    await press(BUYER, `o:cancel:${order?.id}`);
+    expect((await store.listPromos(false))[0]?.used).toBe(0);
+    await press(BUYER, "b:pay:starter:HEMAT:-");
+    const second = await store.openOrderOf(BUYER);
+    await photo(BUYER, "proof");
+    await press(ADMIN, `a:ok:${second?.id}`);
+    await press(BUYER, "b:pay:starter:HEMAT:-");
+    expect(await store.openOrderOf(BUYER)).toBeNull();
+  });
+
+  test("gateway webhook: signature, exact amount, and idempotent delivery", async () => {
+    await reset();
+    const auto = makeDeps(true);
+    await press(BUYER, "b:pay:starter:-:-", auto);
+    const order = await store.openOrderOf(BUYER);
+    expect(order?.amountIdr).toBe(5123);
+    expect(order?.gatewayTxId).not.toBeNull();
+    const call = (body: object, secret = SECRET) => {
+      const raw = JSON.stringify(body);
+      return handlePaymentWebhook(auto, SECRET, raw, signBody(raw, secret));
+    };
+    const base = { event: "payment.paid", orderId: order?.id, transactionId: order?.gatewayTxId };
+    expect((await call({ ...base, amount: 5123 }, "wrong-secret")).status).toBe(401);
+    expect((await handlePaymentWebhook(auto, SECRET, "{}", null)).status).toBe(401);
+    await call({ ...base, amount: 5000 });
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+    expect(lastText(ADMIN)).toContain("Nominal tidak cocok");
+    await call({ ...base, transactionId: "other", amount: 5123 });
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+    expect((await call({ ...base, amount: 5123 })).status).toBe(200);
+    expect(await store.keysOf(BUYER)).toHaveLength(1);
+    await call({ ...base, amount: 5123 });
+    expect(await store.keysOf(BUYER)).toHaveLength(1);
+    expect((await store.getOrder(order?.id ?? ""))?.status).toBe("paid");
+  });
+
+  test("expired gateway invoice closes the order without a key", async () => {
+    await reset();
+    const auto = makeDeps(true);
+    await press(BUYER, "b:pay:starter:-:-", auto);
+    const order = await store.openOrderOf(BUYER);
+    const raw = JSON.stringify({ event: "payment.expired", orderId: order?.id, transactionId: order?.gatewayTxId, amount: order?.amountIdr });
+    await handlePaymentWebhook(auto, SECRET, raw, signBody(raw, SECRET));
+    expect((await store.getOrder(order?.id ?? ""))?.status).toBe("expired");
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+  });
+
+  test("delivered keys are hidden behind a spoiler and offer copy and delete buttons", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    const secret = (await apiKeys.consoleApiKeys.credential(keyId))?.key as string;
+    const delivery = [...sent].reverse().find((entry) => entry.params.chat_id === BUYER && String(entry.params.text).includes(secret));
+    expect(String(delivery?.params.text)).toContain(`<tg-spoiler><code>${secret}</code></tg-spoiler>`);
+    const buttons = delivery?.params.reply_markup.inline_keyboard.flat();
+    expect(buttons.some((button: any) => button.copy_text?.text === secret)).toBe(true);
+    expect(buttons.some((button: any) => button.callback_data === "m:drop")).toBe(true);
+  });
+
+  test("bottom keyboard labels navigate and cancel prompts, and admin labels stay admin-only", async () => {
+    await reset();
+    await press(BUYER, "b:promo:starter:-");
+    expect((await store.getUser(BUYER))?.state).toBe("promo_code");
+    await text(BUYER, "🔑 Key saya");
+    expect((await store.getUser(BUYER))?.state).toBeNull();
+    expect(lastText(BUYER)).toContain("Key saya");
+    await text(BUYER, "📊 Laporan");
+    expect(lastText(BUYER)).not.toContain("Omzet");
+    await text(ADMIN, "📊 Laporan");
+    expect(lastText(ADMIN)).toContain("Omzet");
+    await text(ADMIN, "🛠 Mode penjual");
+    expect(lastText(ADMIN)).toContain("Panel penjual");
+    await text(BUYER, "🛠 Mode penjual");
+    expect(lastText(BUYER)).not.toContain("Panel penjual");
+  });
+
+  test("buttons answer with toasts, including when a handler fails", async () => {
+    await reset();
+    sent.length = 0;
+    await press(STRANGER, "a:stats");
+    const denied = sent.find((entry) => entry.method === "answerCallbackQuery");
+    expect(denied?.params.text).toContain("khusus admin");
+    sent.length = 0;
+    const broken = { ...deps, catalog: { list: () => { throw new Error("boom"); } } };
+    await press(BUYER, "m:home", broken);
+    expect(sent.find((entry) => entry.method === "answerCallbackQuery")?.params.text).toContain("kendala");
+    expect(JSON.stringify(sent)).not.toContain("boom");
+  });
+
+  test("the promo wizard and package wizard create records step by step", async () => {
+    await reset();
+    await press(ADMIN, "a:pmn");
+    await text(ADMIN, "kilat");
+    await press(ADMIN, "a:pmw:KILAT:20");
+    await press(ADMIN, "a:pmw:KILAT:20:50");
+    await press(ADMIN, "a:pmw:KILAT:20:50:7");
+    await press(ADMIN, "a:pmw:KILAT:20:50:7:public");
+    const promo = (await store.listPromos(false)).find((row) => row.code === "KILAT");
+    expect(promo).toMatchObject({ percent: 20, maxUses: 50, isPublic: true });
+    await press(ADMIN, "a:pnew");
+    for (const value of ["Ultra Max", "50.000", "30", "10"]) await text(ADMIN, value);
+    const created = (await store.listPackages(true)).find((pkg) => pkg.name === "Ultra Max");
+    expect(created).toMatchObject({ priceIdr: 50000, activeDays: 30, maxConcurrent: 10 });
+    await pool`DELETE FROM store_packages WHERE id = ${created?.id ?? ""}`;
+  });
+
+  test("models are paged per provider with copy buttons", async () => {
+    await reset();
+    const many = { ...deps, catalog: { list: () => Array.from({ length: 20 }, (_, index) => ({ id: `demo/m-${index}`, provider: "demo", name: null, contextTokens: null })) } };
+    sent.length = 0;
+    await press(BUYER, "s:prov:0:1", many);
+    const screen = [...sent].reverse().find((entry) => entry.params.reply_markup !== undefined);
+    const buttons = screen?.params.reply_markup.inline_keyboard.flat();
+    expect(buttons.filter((button: any) => button.copy_text !== undefined)).toHaveLength(8);
+    expect(buttons.some((button: any) => button.text === "2/3")).toBe(true);
+  });
+
+  test("admin edits reach the public package list; banned users and groups are ignored", async () => {
+    await reset();
+    await press(ADMIN, "a:pe:starter:price");
+    await text(ADMIN, "7.500");
+    expect((await store.getPackage("starter"))?.priceIdr).toBe(7500);
+    await store.updatePackage("starter", "price", 5000);
+    await store.setBanned(BUYER, true);
+    sent.length = 0;
+    await press(BUYER, "m:buy");
+    expect(sent.filter((entry) => entry.method !== "answerCallbackQuery")).toHaveLength(0);
+    await handleUpdate(deps, { update_id: updateId++, message: { message_id: 9, chat: { id: -5, type: "group" }, from: { id: ADMIN, first_name: "A" }, text: "/admin" } });
+    expect(sent.filter((entry) => entry.params.chat_id === -5)).toHaveLength(0);
+  });
+});

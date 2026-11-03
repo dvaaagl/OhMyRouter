@@ -1,0 +1,94 @@
+import { describe, expect, test } from "bun:test";
+
+import { createPublicPorts } from "../../bootstrap/public-ports.js";
+import type { PostgresPool } from "../../persistence/pool.js";
+import type { ProviderRegistry } from "../../providers/registry.js";
+import { parseRebrandConfig, rebrandingFor, RebrandingStore } from "./rebranding.js";
+
+const entry = { id: "brand-1", target: "real/model-a" };
+
+const storeWith = (value: unknown): RebrandingStore => new RebrandingStore((async () => (value === undefined ? [] : [{ value }])) as never);
+
+describe("rebranding config", () => {
+  test("accepts valid settings and normalizes optional fields", () => {
+    expect(parseRebrandConfig({ enabled: true, brand: " omop ", entries: [{ ...entry, contextLength: 1000, capabilities: { vision: true } }] })).toEqual({
+      enabled: true,
+      brand: "omop",
+      entries: [{ id: "brand-1", target: "real/model-a", name: "", contextLength: 1000, maxOutput: 0, vision: true }],
+    });
+  });
+
+  test("refuses settings that would break routing", () => {
+    expect(typeof parseRebrandConfig({ enabled: true, entries: [] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ id: "a b", target: "x/y" }] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ id: "a", target: "no-provider" }] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ id: "x/y", target: "x/y" }] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [entry, entry] })).toBe("string");
+    expect(parseRebrandConfig({ enabled: false, entries: [] })).toEqual({ enabled: false, brand: "", entries: [] });
+  });
+});
+
+describe("rebranding store", () => {
+  test("translates listed names and refuses everything else, including real names", async () => {
+    const store = storeWith(JSON.stringify({ enabled: true, entries: [entry] }));
+    await store.load();
+    expect(store.resolve("brand-1")).toEqual({ kind: "target", target: "real/model-a" });
+    expect(store.resolve("real/model-a")).toEqual({ kind: "not_found" });
+  });
+
+  test.each([
+    ["disabled", JSON.stringify({ enabled: false, entries: [entry] })],
+    ["empty", JSON.stringify({ enabled: true, entries: [] })],
+    ["corrupt", "{not json"],
+    ["invalid", JSON.stringify({ enabled: true, entries: [{ id: "", target: "" }] })],
+  ])("%s settings fall back to the normal catalog", async (_name, value) => {
+    const store = storeWith(value);
+    await store.load();
+    expect(store.isActive()).toBe(false);
+    expect(store.resolve("anything")).toEqual({ kind: "inactive" });
+  });
+});
+
+describe("customer-facing lists", () => {
+  const registry = {
+    get: (id: string) => (id === "free" ? { metadata: { credentialKind: "none" } } : { metadata: { credentialKind: "api_key" } }),
+    list: () => [{ metadata: { id: "real" }, models: { list: [{ id: "model-a", displayName: "Secret Name", context: { inputTokens: 5000 } }] } }],
+  } as unknown as ProviderRegistry;
+
+  async function ports(entries: unknown[], brand = "") {
+    const pool = (async (strings: TemplateStringsArray) => {
+      const query = strings.join("?");
+      if (query.includes("FROM store_settings")) return [{ value: JSON.stringify({ enabled: true, brand, entries }) }];
+      if (query.includes("FROM provider_accounts")) return [{ provider: "real" }];
+      if (query.includes("FROM custom_providers")) return [];
+      if (query.includes("FROM provider_models")) return [{ provider: "real", model_id: "off", enabled: false }];
+      return [];
+    }) as unknown as PostgresPool;
+    await rebrandingFor(pool).load();
+    return createPublicPorts(pool, registry);
+  }
+
+  test("show only servable entries, without the real provider or model", async () => {
+    const port = await ports([
+      { id: "good", target: "real/model-a" },
+      { id: "custom-context", target: "real/model-a", contextLength: 9, maxOutput: 3, vision: true },
+      { id: "no-key", target: "other/model-b" },
+      { id: "switched-off", target: "real/off" },
+      { id: "free-tier", target: "free/model-c" },
+    ], "omop");
+    const models = await port.models.list({ apiKeyId: "k" });
+    expect(models.map((model) => model.id)).toEqual(["custom-context", "free-tier", "good"]);
+    expect(models.every((model) => model.owned_by === "omop")).toBe(true);
+    const catalog = await port.publicCatalog.list();
+    expect(catalog.map((model) => model.id)).toEqual(["custom-context", "free-tier", "good"]);
+    expect(catalog.find((model) => model.id === "good")).toEqual({ id: "good", provider: "omop", name: null, contextTokens: 5000 });
+    expect(JSON.stringify([models, catalog])).not.toContain("real");
+    expect(JSON.stringify([models, catalog])).not.toContain("Secret Name");
+    expect(await port.rawCatalog()).toContainEqual(expect.objectContaining({ id: "real/model-a" }));
+  });
+
+  test("uses the default brand when none is set", async () => {
+    const port = await ports([{ id: "good", target: "real/model-a" }]);
+    expect((await port.models.list({ apiKeyId: "k" }))[0]?.owned_by).toBe("omop");
+  });
+});

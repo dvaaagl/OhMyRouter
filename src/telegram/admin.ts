@@ -1,0 +1,656 @@
+import type { InlineButton, Keyboard } from "./client.js";
+import { TelegramApiError } from "./client.js";
+import { adminIds, send, show, toast, type BotDeps, type Target } from "./context.js";
+import { bar, dateTime, DIV, E, esc, idr, parseIdr, tokens } from "./format.js";
+import type { TelegramMessage } from "./buyer.js";
+import { fulfilOrder } from "./orders.js";
+import { renderOnce, SPIN, startAutoRefresh, startLiveMonitor, showMonitorStopped, stopLive, type Frame } from "./live.js";
+import type { BotUser, StoreOrder, StorePackage } from "./store.js";
+
+const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a:home" };
+const ORDERS: InlineButton = { text: "📥 Pesanan", callback_data: "a:orders" };
+const REJECT_REASONS = ["Nominal tidak sesuai", "Bukti tidak jelas", "Pembayaran belum masuk"];
+const PACKAGE_FIELDS: Readonly<Record<string, { readonly label: string; readonly prompt: string }>> = {
+  name: { label: "✏️ Nama", prompt: "Kirim nama paket baru." },
+  price: { label: "💰 Harga", prompt: "Kirim harga dalam rupiah, misalnya 13500." },
+  days: { label: "📅 Masa aktif", prompt: "Kirim masa aktif dalam hari." },
+  parallel: { label: "⚡ Paralel", prompt: "Kirim jumlah request paralel." },
+  rpm: { label: "🚦 RPM", prompt: "Kirim batas request per menit. Kirim 0 untuk tanpa batas." },
+  ips: { label: "🌐 Batas IP", prompt: "Kirim jumlah IP aktif per key. Kirim 0 untuk tanpa batas." },
+};
+
+async function readiness(deps: BotDeps): Promise<string[]> {
+  const [qris, models, packages] = await Promise.all([deps.store.getSetting("qris_file_id"), Promise.resolve(deps.catalog.list()), deps.store.listPackages()]);
+  const issues: string[] = [];
+  if (deps.gateway === null && qris === null) issues.push("Gambar QRIS belum diunggah, pembeli belum bisa membayar");
+  if (models.length === 0) issues.push("Belum ada model aktif untuk dijual");
+  if (packages.length === 0) issues.push("Belum ada paket yang dijual");
+  if ((await deps.store.getSetting("maintenance")) === "on") issues.push("Mode perawatan sedang aktif");
+  return issues;
+}
+
+async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
+  const [stats, issues, traffic] = await Promise.all([
+    deps.store.stats(),
+    readiness(deps),
+    deps.telemetry.getUsageSummary({ from: new Date(Date.now() - 5 * 60_000).toISOString() }).catch(() => null),
+  ]);
+  const pending = stats.pendingReview;
+  await show(deps, target, `${E.gear} <b>Panel penjual</b>\n<i>Ringkasan toko &amp; kontrol penjualan.</i>\n\n${E.money} Omzet hari ini: <b>${idr(stats.revenueToday)}</b>\n${E.order} Perlu dicek: <b>${pending}</b>\n${E.key} Key aktif: <b>${stats.activeKeys}</b>\n${E.users} Pengguna: <b>${stats.users}</b> <i>(+${stats.newUsers7d} minggu ini)</i>\n${E.chartUp} Request 5 menit: <b>${traffic?.requests ?? "-"}</b>\n${DIV}\n${issues.length === 0 ? `${E.ok} <b>Toko siap berjualan</b>` : `${E.warn} <b>Perlu perhatian</b>\n${issues.map((issue) => `• ${esc(issue)}`).join("\n")}`}`, [
+    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "primary" }],
+    [{ text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }],
+    [{ text: `📥 Pesanan${pending > 0 ? ` (${pending})` : ""}`, callback_data: "a:orders", ...(pending > 0 ? { style: "danger" as const } : {}) }, { text: "👥 Pembeli", callback_data: "a:users" }],
+    [{ text: "📦 Paket", callback_data: "a:pkgs" }, { text: "🎟 Promo", callback_data: "a:promos" }],
+    [{ text: "📣 Broadcast", callback_data: "a:bc" }, { text: "📊 Laporan", callback_data: "a:stats" }],
+    [{ text: "📈 Trafik", callback_data: "a:traffic" }, { text: "🧠 Provider", callback_data: "a:health" }],
+    [{ text: "⚙️ Pengaturan", callback_data: "a:set" }, { text: "🔄 Muat ulang", callback_data: "a:home" }],
+    [{ text: "🛒 Lihat sebagai pembeli", callback_data: "m:home" }],
+  ]);
+}
+
+const nf = (value: number): string => Math.round(value).toLocaleString("id-ID");
+
+function storeHost(deps: BotDeps): string {
+  try {
+    return new URL(deps.config.publicOrigin).host;
+  } catch {
+    return "omop";
+  }
+}
+
+const TM_DEFAULT = { days: 1, label: "24 jam" };
+const TM_WINDOWS: Readonly<Record<string, { readonly days: number; readonly label: string }>> = {
+  "1": { days: 1, label: "24 jam" },
+  "7": { days: 7, label: "7 hari" },
+  "30": { days: 30, label: "30 hari" },
+};
+
+/** The most-used models leaderboard, from real router telemetry. */
+async function topModelsBoard(deps: BotDeps, key: string): Promise<Frame> {
+  const selKey = TM_WINDOWS[key] ? key : "1";
+  const win = TM_WINDOWS[selKey] ?? TM_DEFAULT;
+  const breakdown = await deps.telemetry.getBreakdown({ from: new Date(Date.now() - win.days * 86_400_000).toISOString() }, "model");
+  const rows = [...breakdown.rows].sort((left, right) => right.requests - left.requests).slice(0, 10);
+  const totReq = breakdown.rows.reduce((sum, row) => sum + row.requests, 0);
+  const totTok = breakdown.rows.reduce((sum, row) => sum + row.total, 0);
+  const header = " #  Model                       Requests          Tokens";
+  const line = "──────────────────────────────────────────────────────────";
+  const table = rows.length === 0
+    ? "Belum ada pemakaian pada rentang ini."
+    : [header, line, ...rows.map((row, index) => `${String(index + 1).padStart(2)}  ${row.name.slice(0, 25).padEnd(25)} ${nf(row.requests).padStart(9)} ${nf(row.total).padStart(15)}`)].join("\n");
+  const text = `${E.trophy} <b>TOP MODEL</b>\n${DIV}\n${E.calendar} ${win.label} · ${esc(storeHost(deps))}\n\nTotal: <b>${nf(totReq)}</b> request · <b>${nf(totTok)}</b> token\n\n<pre>${esc(table)}</pre>\n${DIV}\n<i>Satu API key untuk semua model, OpenAI &amp; Anthropic compatible.</i>`;
+  const keyboard: Keyboard = [
+    Object.entries(TM_WINDOWS).map(([k, w]): InlineButton => ({ text: `${k === selKey ? "✅ " : ""}${w.label}`, callback_data: `a:tm:${k}` })),
+    [{ text: "🔄 Muat ulang", callback_data: `a:tm:${selKey}` }, { text: "🛰 Live", callback_data: "a:live" }],
+    [ADMIN_HOME],
+  ];
+  return { text, keyboard };
+}
+
+/** Top paying buyers in the last 30 days. */
+async function topBuyersBoard(deps: BotDeps): Promise<Frame> {
+  const buyers = await deps.store.topBuyers(30, 10);
+  const total = buyers.reduce((sum, buyer) => sum + buyer.spent, 0);
+  const body = buyers.length === 0
+    ? "Belum ada pembeli berbayar 30 hari terakhir."
+    : buyers.map((buyer, index) => `${["🥇", "🥈", "🥉"][index] ?? `${index + 1}.`} <b>${esc(buyer.name || "Tanpa nama")}</b>${buyer.username === null ? "" : ` @${esc(buyer.username)}`}\n   ${E.money} ${idr(buyer.spent)} · ${buyer.orders} order · <code>${buyer.telegramId}</code>`).join("\n");
+  const text = `${E.trophy} <b>Top pembeli</b> <i>(30 hari)</i>\n${DIV}\n${E.money} Total: <b>${idr(total)}</b> dari ${buyers.length} pembeli teratas\n\n${body}`;
+  const keyboard: Keyboard = [
+    ...buyers.slice(0, 6).map((buyer): InlineButton[] => [{ text: `👤 ${buyer.name || buyer.telegramId}`, callback_data: `a:u:${buyer.telegramId}` }]),
+    [{ text: "🔄 Muat ulang", callback_data: "a:tb" }, ADMIN_HOME],
+  ];
+  return { text, keyboard };
+}
+
+/** Live-capable traffic frame (auto-refreshes when `live`). */
+async function trafficFrame(deps: BotDeps, frame: number, live: boolean): Promise<Frame> {
+  const from = new Date(Date.now() - 5 * 60_000).toISOString();
+  const hour = new Date(Date.now() - 3_600_000).toISOString();
+  const [recent, lastHour, models] = await Promise.all([deps.telemetry.getUsageSummary({ from }), deps.telemetry.getUsageSummary({ from: hour }), deps.telemetry.getBreakdown({ from: hour }, "model")]);
+  const top = [...models.rows].sort((left, right) => right.requests - left.requests).slice(0, 5);
+  const ratio = recent.requests === 0 ? null : (recent.requests - recent.errors) / recent.requests;
+  const spin = live ? SPIN[frame % SPIN.length] ?? "⠋" : "⏸";
+  const text = `${E.chartUp} <b>Trafik</b> ${spin}\n\n<b>${E.clock} 5 menit</b>\nRequest ${recent.requests} · error ${recent.errors}\n${ratio === null ? "Belum ada request" : `${bar(ratio)} ${Math.round(ratio * 100)}% sukses`}\nRata-rata ${Math.round(recent.avgDurationMs)} ms · p95 ${Math.round(recent.p95DurationMs)} ms\n${DIV}\n<b>${E.calendar} 1 jam</b>\nRequest ${lastHour.requests} · error ${lastHour.errors} · token ${tokens(lastHour.totalTokens)}\n${DIV}\n<b>${E.brain} Model teratas (1 jam)</b>\n${top.length === 0 ? "-" : top.map((row) => `<code>${esc(row.name)}</code> · ${row.requests} req · ${row.errors} err`).join("\n")}`;
+  const keyboard: Keyboard = [
+    [live ? { text: "⏹ Hentikan live", callback_data: "a:traffic:stop", style: "danger" } : { text: "🛰 Live", callback_data: "a:traffic:live", style: "success" }],
+    [{ text: "🔄 Muat ulang", callback_data: "a:traffic" }, ADMIN_HOME],
+  ];
+  return { text, keyboard };
+}
+
+/** Live-capable orders-to-review frame (auto-refreshes when `live`). */
+async function ordersFrame(deps: BotDeps, frame: number, live: boolean): Promise<Frame> {
+  const orders = await deps.store.ordersToReview();
+  const spin = live ? SPIN[frame % SPIN.length] ?? "⠋" : "⏸";
+  const text = orders.length === 0
+    ? `${E.order} <b>Pesanan</b> ${spin}\n\n${E.ok} Semua pesanan sudah diproses.`
+    : `${E.order} <b>Pesanan perlu dicek</b> (${orders.length}) ${spin}\n<i>Pilih pesanan untuk melihat bukti pembayarannya.</i>`;
+  const keyboard: Keyboard = [
+    ...orders.map((order): InlineButton[] => [{ text: `${order.status === "fulfilling" ? "⚠️" : "🧾"} ${order.id} · ${order.packageName} · ${idr(order.amountIdr)}`, callback_data: `a:ord:${order.id}` }]),
+    [live ? { text: "⏹ Hentikan live", callback_data: "a:orders:stop", style: "danger" } : { text: "🛰 Live", callback_data: "a:orders:live", style: "success" }],
+    [{ text: "🔄 Muat ulang", callback_data: "a:orders" }, ADMIN_HOME],
+  ];
+  return { text, keyboard };
+}
+
+function reviewButtons(order: StoreOrder): Keyboard {
+  return [
+    [{ text: order.status === "fulfilling" ? "🔁 Coba proses lagi" : "✅ Setujui", callback_data: `a:ok:${order.id}`, style: "success" }, { text: "❌ Tolak", callback_data: `a:no:${order.id}`, style: "danger" }],
+    [{ text: "👤 Lihat pembeli", callback_data: `a:u:${order.telegramId}` }],
+    [ORDERS],
+  ];
+}
+
+function orderCaption(order: StoreOrder): string {
+  return `${E.order} <b>Pesanan</b> <code>${esc(order.id)}</code>\n\n${E.users} <code>${order.telegramId}</code>\n${E.buy} ${esc(order.packageName)}${order.renewApiKeyId === null ? "" : " · perpanjangan"}\n${E.money} <b>${idr(order.amountIdr)}</b>${order.promoCode === null ? "" : `\n${E.promo} ${esc(order.promoCode)}`}\n${E.clock} ${dateTime(order.createdAt)}${order.status === "fulfilling" ? `\n\n${E.warn} Proses sempat tertahan. Coba lagi aman, key tidak akan dobel.` : ""}`;
+}
+
+async function showOrderReview(deps: BotDeps, target: Target, orderId: string): Promise<void> {
+  const order = await deps.store.getOrder(orderId);
+  if (order === null) return show(deps, target, "Pesanan tidak ditemukan.", [[ORDERS]]);
+  if (order.proofFileId !== null && order.proofFileId !== "free-promo") {
+    await deps.client.call("sendPhoto", { chat_id: target.chatId, photo: order.proofFileId, caption: orderCaption(order), parse_mode: "HTML", reply_markup: { inline_keyboard: reviewButtons(order) } });
+    return;
+  }
+  await show(deps, target, orderCaption(order), reviewButtons(order));
+}
+
+/** Marks a review card as finished, so no admin acts on it again. */
+async function closeReviewCard(deps: BotDeps, target: Target, line: string): Promise<void> {
+  if (target.messageId === null) return;
+  await deps.client.call("editMessageReplyMarkup", { chat_id: target.chatId, message_id: target.messageId, reply_markup: { inline_keyboard: [[{ text: line, callback_data: "a:orders" }]] } }).catch(() => undefined);
+}
+
+async function approveOrder(deps: BotDeps, target: Target, orderId: string, adminId: number): Promise<void> {
+  const order = await deps.store.claimForFulfilment(orderId, adminId);
+  if (order === null) {
+    await closeReviewCard(deps, target, "ℹ️ Sudah diproses");
+    return send(deps, target.chatId, `Pesanan <code>${esc(orderId)}</code> sudah diproses admin lain atau tidak bisa disetujui.`, [[ORDERS]]);
+  }
+  try {
+    await fulfilOrder(deps, order);
+    await toast(deps, target, "Pesanan disetujui, key terkirim");
+    await closeReviewCard(deps, target, "✅ Disetujui");
+    await send(deps, target.chatId, `${E.party} Pesanan <code>${esc(orderId)}</code> selesai. Key sudah dikirim ke pembeli.`, [[ORDERS, ADMIN_HOME]]);
+  } catch (error) {
+    console.error(`[telegram] fulfilment failed for ${orderId}: ${String(error)}`);
+    await send(deps, target.chatId, `❌ Pesanan <code>${esc(orderId)}</code> gagal diproses. Tekan Coba proses lagi dari menu Pesanan; key tidak akan dobel.`, [[ORDERS]]);
+  }
+}
+
+async function rejectOrder(deps: BotDeps, target: Target, orderId: string, reason: string, adminId: number): Promise<void> {
+  const order = await deps.store.closeOrder(orderId, ["awaiting_review", "fulfilling", "awaiting_payment"], "rejected", adminId);
+  if (order === null) return send(deps, target.chatId, "Pesanan sudah diproses dan tidak bisa ditolak.", [[ORDERS]]);
+  await send(deps, order.telegramId, `${E.reject} <b>Pesanan ditolak</b>\n<code>${esc(order.id)}</code>\n\n${E.info} Alasan: ${esc(reason)}`, [[{ text: "🛒 Pesan lagi", callback_data: `b:pkg:${order.packageId}`, style: "success" }, { text: "🆘 Bantuan", callback_data: "h:help" }]]).catch(() => undefined);
+  await send(deps, target.chatId, `Pesanan <code>${esc(order.id)}</code> ditolak. Pembeli sudah diberi tahu.`, [[ORDERS, ADMIN_HOME]]);
+}
+
+async function showPackages(deps: BotDeps, target: Target): Promise<void> {
+  const packages = await deps.store.listPackages(true);
+  await show(deps, target, `${E.buy} <b>Paket</b>\n<i>Perubahan langsung tampil di bot &amp; website.</i>\n${E.infinity} Semua paket token unlimited.`, [
+    ...packages.map((pkg): InlineButton[] => [{ text: `${pkg.active ? "🟢" : "⚪️"}${pkg.recommended ? "⭐" : ""} ${pkg.name} · ${idr(pkg.priceIdr)} · ${pkg.activeDays} hari`, callback_data: `a:pkg:${pkg.id}` }]),
+    [{ text: "➕ Paket baru", callback_data: "a:pnew", style: "success" }],
+    [ADMIN_HOME],
+  ]);
+}
+
+async function showPackage(deps: BotDeps, target: Target, pkg: StorePackage): Promise<void> {
+  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${E.infinity} Token unlimited\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
+    ...Object.entries(PACKAGE_FIELDS).reduce<InlineButton[][]>((rows, [field, meta], index) => {
+      const button: InlineButton = { text: meta.label, callback_data: `a:pe:${pkg.id}:${field}` };
+      if (index % 2 === 0) rows.push([button]);
+      else rows.at(-1)?.push(button);
+      return rows;
+    }, []),
+    [{ text: pkg.active ? "🙈 Sembunyikan" : "👁 Jual lagi", callback_data: `a:pt:${pkg.id}:active` }, { text: pkg.recommended ? "☆ Lepas ⭐" : "⭐ Rekomendasi", callback_data: `a:pt:${pkg.id}:recommended` }],
+    [{ text: "⬅️ Paket", callback_data: "a:pkgs" }],
+  ]);
+}
+
+async function showPromos(deps: BotDeps, target: Target): Promise<void> {
+  const promos = await deps.store.listPromos(false);
+  await show(deps, target, `${E.promo} <b>Promo</b>\n<i>Kelola kode diskon buat pembeli.</i>\n\n${promos.length === 0 ? "Belum ada promo." : promos.map((promo) => `${promo.active ? "🟢" : "⚪️"} <code>${esc(promo.code)}</code> · <b>${promo.percent}%</b> · dipakai ${promo.used}${promo.maxUses === null ? "" : `/${promo.maxUses}`}${promo.expiresAt === null ? "" : `\n   ${E.clock} sampai ${dateTime(promo.expiresAt)}`}${promo.isPublic ? "" : " · 🤫 rahasia"}`).join(`\n${DIV}\n`)}`, [
+    ...promos.slice(0, 10).map((promo): InlineButton[] => [{ text: `${promo.active ? "⏸ Matikan" : "▶️ Aktifkan"} ${promo.code}`, callback_data: `a:pmt:${promo.code}` }, { text: "📋 Salin", copy_text: { text: promo.code } }]),
+    [{ text: "➕ Promo baru", callback_data: "a:pmn", style: "success" }],
+    [ADMIN_HOME],
+  ]);
+}
+
+/** Promo wizard: each step picks one value with a button; the callback carries the choices so far. */
+async function promoWizard(deps: BotDeps, target: Target, admin: BotUser, args: readonly string[]): Promise<void> {
+  const [code, percent, uses, days, visibility] = args;
+  const back: InlineButton = { text: "⬅️ Batal", callback_data: "a:promos" };
+  const header = `🎟 <b>Promo baru</b> <code>${esc(code)}</code>`;
+  if (percent === undefined) {
+    return show(deps, target, `${header}\nLangkah 2 dari 5: besar diskon`, [[10, 20, 30, 50].map((value): InlineButton => ({ text: `${value}%`, callback_data: `a:pmw:${code}:${value}` })), [back]]);
+  }
+  if (uses === undefined) {
+    return show(deps, target, `${header} · ${percent}%\nLangkah 3 dari 5: batas pemakaian`, [[10, 50, 100].map((value): InlineButton => ({ text: `${value}x`, callback_data: `a:pmw:${code}:${percent}:${value}` })).concat({ text: "Tanpa batas", callback_data: `a:pmw:${code}:${percent}:-` }), [back]]);
+  }
+  if (days === undefined) {
+    return show(deps, target, `${header} · ${percent}%\nLangkah 4 dari 5: durasi promo`, [[1, 3, 7, 30].map((value): InlineButton => ({ text: `${value} hari`, callback_data: `a:pmw:${code}:${percent}:${uses}:${value}` })), [{ text: "Tanpa batas waktu", callback_data: `a:pmw:${code}:${percent}:${uses}:-` }], [back]]);
+  }
+  if (visibility === undefined) {
+    return show(deps, target, `${header} · ${percent}%\nLangkah 5 dari 5: tampilkan di menu Promo?`, [[{ text: "📢 Publik", callback_data: `a:pmw:${code}:${percent}:${uses}:${days}:public`, style: "success" }, { text: "🤫 Rahasia", callback_data: `a:pmw:${code}:${percent}:${uses}:${days}:secret` }], [back]]);
+  }
+  const created = await deps.store.createPromo({ code: code ?? "", percent: Number(percent), maxUses: uses === "-" ? null : Number(uses), days: days === "-" ? null : Number(days), isPublic: visibility === "public" });
+  await toast(deps, target, created ? `Promo ${code} dibuat` : "Kode sudah dipakai", !created);
+  await deps.store.setState(admin.telegramId, null);
+  return showPromos(deps, target);
+}
+
+async function showUsers(deps: BotDeps, target: Target, admin: BotUser): Promise<void> {
+  const users = await deps.store.recentUsers(8);
+  await deps.store.setState(admin.telegramId, "user_find");
+  await show(deps, target, `${E.users} <b>Pembeli</b>\n\n${E.search} Kirim <b>ID Telegram</b> atau <b>@username</b> untuk mencari, atau pilih dari pengguna terbaru di bawah.`, [
+    ...users.map((user): InlineButton[] => [{ text: `${user.isBanned ? "🚫 " : ""}${user.firstName || "Tanpa nama"}${user.username === null ? "" : ` @${user.username}`}`, callback_data: `a:u:${user.telegramId}` }]),
+    [ADMIN_HOME],
+  ]);
+}
+
+async function showUser(deps: BotDeps, target: Target, user: BotUser): Promise<void> {
+  const [keys, orders] = await Promise.all([deps.store.keysOf(user.telegramId), deps.store.ordersOf(user.telegramId, 5)]);
+  const paid = orders.filter((order) => order.status === "paid").reduce((sum, order) => sum + order.amountIdr, 0);
+  await show(deps, target, `${E.users} <b>${esc(user.firstName || "Tanpa nama")}</b> ${user.username === null ? "" : `@${esc(user.username)}`}\n<code>${user.telegramId}</code>${user.isBanned ? `\n${E.cancel} Diblokir` : ""}${user.isBlocked ? "\n🔕 Memblokir bot" : ""}\n${E.calendar} Bergabung ${dateTime(user.createdAt)}\n${E.money} Belanja 5 pesanan terakhir: <b>${idr(paid)}</b>\n${DIV}\n<b>${E.key} Key</b>\n${keys.length === 0 ? "-" : keys.map((key) => `${key.expiredAt === null ? (key.active ? "🟢" : "⏸") : "⌛"} <code>${esc(key.keyPrefix)}…</code> ${esc(key.packageName)} · s/d ${dateTime(key.expiresAt)}`).join("\n")}\n\n<b>${E.order} Pesanan terakhir</b>\n${orders.length === 0 ? "-" : orders.map((order) => `<code>${esc(order.id)}</code> ${esc(order.packageName)} · ${order.status}`).join("\n")}`, [
+    ...keys.slice(0, 6).map((key): InlineButton[] => [{ text: `➕ Hari ${key.keyPrefix}…`, callback_data: `a:kadd:${key.apiKeyId}` }, { text: "⛔ Cabut", callback_data: `a:krev:${key.apiKeyId}`, style: "danger" }]),
+    [{ text: "🎁 Beri paket", callback_data: `a:gift:${user.telegramId}`, style: "success" }, { text: "✉️ Kirim pesan", callback_data: `a:msg:${user.telegramId}` }],
+    [user.isBanned ? { text: "✅ Buka blokir", callback_data: `a:unban:${user.telegramId}` } : { text: "🚫 Blokir", callback_data: `a:ban:${user.telegramId}`, style: "danger" }],
+    [{ text: "⬅️ Pembeli", callback_data: "a:users" }, ADMIN_HOME],
+  ]);
+}
+
+async function showSettings(deps: BotDeps, target: Target): Promise<void> {
+  const [qris, maintenance, note, support, welcome] = await Promise.all(["qris_file_id", "maintenance", "payment_note", "support_contact", "welcome_text"].map((key) => deps.store.getSetting(key)));
+  const check = (ok: boolean): string => (ok ? "✅" : "▫️");
+  await show(deps, target, `${E.gear} <b>Pengaturan</b>\n\n${E.card} Pembayaran: <b>${deps.gateway === null ? "QRIS statis + cek admin" : "Saweria otomatis"}</b>\n${check(qris !== null)} Gambar QRIS\n${check(note !== null)} Instruksi bayar custom\n${check(welcome !== null)} Teks sambutan custom\n${check(support !== null)} Kontak bantuan${support === null ? "" : `: ${esc(support)}`}\n${DIV}\n${maintenance === "on" ? `🔴 <b>Mode perawatan aktif</b>` : `🟢 <b>Bot melayani pembeli</b>`}`, [
+    [{ text: "🖼 Gambar QRIS", callback_data: "a:sqris" }, { text: "📝 Instruksi bayar", callback_data: "a:spay" }],
+    [{ text: "👋 Teks sambutan", callback_data: "a:swel" }, { text: "☎️ Kontak", callback_data: "a:ssup" }],
+    [maintenance === "on" ? { text: "🟢 Matikan perawatan", callback_data: "a:smt", style: "success" } : { text: "🔴 Mode perawatan", callback_data: "a:smt", style: "danger" }],
+    [{ text: "👮 Kelola admin", callback_data: "a:admins" }],
+    [ADMIN_HOME],
+  ]);
+}
+
+async function showAdmins(deps: BotDeps, target: Target): Promise<void> {
+  const ids = await adminIds(deps);
+  await show(deps, target, `${E.shield} <b>Admin</b>\n<i>Siapa saja yang bisa membuka panel penjual.</i>\n\n${ids.map((id) => `${E.users} <code>${id}</code>${deps.config.adminIds.includes(id) ? ` · ${E.crown} pemilik` : ""}`).join("\n")}`, [
+    ...ids.filter((id) => !deps.config.adminIds.includes(id)).map((id): InlineButton[] => [{ text: `➖ Hapus ${id}`, callback_data: `a:adm-:${id}`, style: "danger" }]),
+    [{ text: "➕ Tambah admin", callback_data: "a:adm+" }],
+    [{ text: "⬅️ Pengaturan", callback_data: "a:set" }],
+  ]);
+}
+
+async function runBroadcast(deps: BotDeps, adminChat: number, fromChat: number, messageId: number, audience: "all" | "active"): Promise<void> {
+  const recipients = await deps.store.broadcastAudience(audience);
+  const progress = await deps.client.call<{ message_id: number }>("sendMessage", { chat_id: adminChat, text: `📣 Mengirim broadcast…\n${bar(0)} 0/${recipients.length}` });
+  let delivered = 0;
+  let failed = 0;
+  for (const [index, chatId] of recipients.entries()) {
+    try {
+      await deps.client.call("copyMessage", { chat_id: chatId, from_chat_id: fromChat, message_id: messageId });
+      delivered += 1;
+    } catch (error) {
+      failed += 1;
+      if (error instanceof TelegramApiError && error.code === 403) await deps.store.setBlocked(chatId);
+      if (error instanceof TelegramApiError && error.retryAfterSeconds !== null) await Bun.sleep(error.retryAfterSeconds * 1000);
+    }
+    if ((index + 1) % 25 === 0) {
+      await deps.client.call("editMessageText", { chat_id: adminChat, message_id: progress.message_id, text: `📣 Mengirim broadcast…\n${bar((index + 1) / recipients.length)} ${index + 1}/${recipients.length}` }).catch(() => undefined);
+    }
+    await Bun.sleep(40); // Stays under Telegram's limit of about 30 messages per second.
+  }
+  await show(deps, { chatId: adminChat, messageId: progress.message_id }, `${E.broadcast} <b>Broadcast selesai</b>\n\n${E.ok} Terkirim: <b>${delivered}</b>\n${E.reject} Gagal: <b>${failed}</b>`, [[ADMIN_HOME]]);
+}
+
+/**
+ * Routes an admin callback. The caller has already verified admin rights.
+ *
+ * @param deps Bot dependencies.
+ * @param target Where to respond.
+ * @param admin The acting admin.
+ * @param data Callback data.
+ * @returns Resolves once handled.
+ */
+export async function handleAdminCallback(deps: BotDeps, target: Target, admin: BotUser, data: string): Promise<void> {
+  const [, action, a, b, ...rest] = data.split(":");
+  const prompt = async (state: string, text: string, stateData: Readonly<Record<string, unknown>> = {}, back = "a:home"): Promise<void> => {
+    await deps.store.setState(admin.telegramId, state, stateData);
+    await show(deps, target, text, [[{ text: "⬅️ Batal", callback_data: back }]]);
+  };
+  await deps.store.setState(admin.telegramId, null);
+  stopLive(target.chatId);
+  switch (action) {
+    case "home":
+      return showAdminHome(deps, target);
+    case "live":
+      return a === "stop" ? showMonitorStopped(deps, target) : startLiveMonitor(deps, target);
+    case "orders":
+      return a === "live"
+        ? startAutoRefresh(deps, target, (f, l) => ordersFrame(deps, f, l))
+        : renderOnce(deps, target, (f, l) => ordersFrame(deps, f, l));
+    case "tm":
+      return renderOnce(deps, target, () => topModelsBoard(deps, a ?? "1"));
+    case "tb":
+      return renderOnce(deps, target, () => topBuyersBoard(deps));
+    case "ord":
+      return showOrderReview(deps, target, a ?? "");
+    case "ok":
+      return approveOrder(deps, target, a ?? "", admin.telegramId);
+    case "no":
+      return show(deps, target, `${E.reject} <b>Tolak pesanan</b> <code>${esc(a)}</code>\n<i>Alasan akan dikirim ke pembeli.</i>`, [
+        ...REJECT_REASONS.map((reason, index): InlineButton[] => [{ text: reason, callback_data: `a:nr:${a}:${index}` }]),
+        [{ text: "✍️ Tulis alasan lain", callback_data: `a:nw:${a}` }],
+        [{ text: "⬅️ Batal", callback_data: `a:ord:${a}` }],
+      ]);
+    case "nr":
+      await closeReviewCard(deps, target, "❌ Ditolak");
+      return rejectOrder(deps, target, a ?? "", REJECT_REASONS[Number(b)] ?? "-", admin.telegramId);
+    case "nw":
+      return prompt("reject_reason", `✍️ Kirim alasan penolakan pesanan <code>${esc(a)}</code>.`, { orderId: a }, "a:orders");
+    case "stats": {
+      const [stats, sales, daily] = await Promise.all([deps.store.stats(), deps.store.salesByPackage(30), deps.store.revenueByDay(7)]);
+      const top = sales[0]?.revenue ?? 0;
+      const byDay = new Map(daily.map((row) => [row.day, row.revenue]));
+      const last7: Array<{ label: string; revenue: number }> = [];
+      for (let i = 6; i >= 0; i--) {
+        const key = new Date(Date.now() - i * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+        last7.push({ label: key.slice(5), revenue: byDay.get(key) ?? 0 });
+      }
+      const maxRev = Math.max(1, ...last7.map((day) => day.revenue));
+      const chart = last7.map((day) => `<code>${day.label}</code> ${bar(day.revenue / maxRev)} ${idr(day.revenue)}`).join("\n");
+      return show(deps, target, `${E.stats} <b>Laporan</b>\n\n<b>${E.money} Omzet</b>\nHari ini   ${idr(stats.revenueToday)}\n7 hari     ${idr(stats.revenue7d)}\n30 hari    <b>${idr(stats.revenue30d)}</b>\nPesanan lunas 30 hari: <b>${stats.ordersPaid30d}</b>\n${DIV}\n<b>${E.chartUp} Omzet 7 hari</b>\n${chart}\n${DIV}\n<b>${E.trophy} Paket terlaris (30 hari)</b>\n${sales.length === 0 ? "-" : sales.map((row, index) => `${["🥇", "🥈", "🥉"][index] ?? "•"} ${esc(row.name)} · ${row.orders}x · ${idr(row.revenue)}\n${bar(top === 0 ? 0 : row.revenue / top)}`).join("\n")}\n${DIV}\n<b>${E.users} Pelanggan</b>\nPengguna ${stats.users} · baru 7 hari ${stats.newUsers7d}\nKey aktif ${stats.activeKeys}`, [[{ text: "🏆 Top model", callback_data: "a:tm:7" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }], [{ text: "🔄 Muat ulang", callback_data: "a:stats" }, ADMIN_HOME]]);
+    }
+    case "traffic":
+      return a === "live"
+        ? startAutoRefresh(deps, target, (f, l) => trafficFrame(deps, f, l))
+        : renderOnce(deps, target, (f, l) => trafficFrame(deps, f, l));
+    case "health": {
+      const [health, models] = await Promise.all([deps.store.providerHealth(), deps.catalog.list()]);
+      return show(deps, target, `${E.brain} <b>Provider</b>\n${E.gem} Model dijual: <b>${models.length}</b>\n\n${health.length === 0 ? "Belum ada akun provider aktif." : health.map((row) => `${row.healthy > 0 ? "🟢" : "🟠"} <b>${esc(row.provider)}</b>\n${E.shield} ${row.healthy}/${row.accounts} akun sehat · ${models.filter((model) => model.provider === row.provider).length} model`).join(`\n${DIV}\n`)}\n\n<i>${E.info} Tambah provider lewat console web.</i>`, [[{ text: "🔄 Muat ulang", callback_data: "a:health" }, ADMIN_HOME]]);
+    }
+    case "pkgs":
+      return showPackages(deps, target);
+    case "pkg": {
+      const pkg = await deps.store.getPackage(a ?? "");
+      return pkg === null ? showPackages(deps, target) : showPackage(deps, target, pkg);
+    }
+    case "pt": {
+      await deps.store.togglePackage(a ?? "", b === "recommended" ? "recommended" : "active");
+      const pkg = await deps.store.getPackage(a ?? "");
+      await toast(deps, target, "Paket diperbarui");
+      return pkg === null ? showPackages(deps, target) : showPackage(deps, target, pkg);
+    }
+    case "pe": {
+      const field = PACKAGE_FIELDS[b ?? ""];
+      if (field === undefined) return showPackages(deps, target);
+      return prompt("pkg_field", field.prompt, { pkgId: a, field: b }, `a:pkg:${a}`);
+    }
+    case "pnew":
+      return prompt("pkg_new", "📦 <b>Paket baru</b>\nLangkah 1 dari 4: kirim nama paket.", { step: "name" }, "a:pkgs");
+    case "promos":
+      return showPromos(deps, target);
+    case "pmt":
+      await deps.store.togglePromo(a ?? "");
+      await toast(deps, target, "Promo diperbarui");
+      return showPromos(deps, target);
+    case "pmn":
+      return prompt("promo_new", "🎟 <b>Promo baru</b>\nLangkah 1 dari 5: kirim kode promo, misalnya <code>MERDEKA</code>.", {}, "a:promos");
+    case "pmw":
+      return promoWizard(deps, target, admin, [a ?? "", ...(b === undefined ? [] : [b]), ...rest]);
+    case "bc":
+      return prompt("broadcast", "📣 <b>Broadcast</b>\n\nKirim pesannya sekarang. Teks, foto, atau media lain bisa dipakai. Pesan dipreview dulu sebelum dikirim.");
+    case "bcall":
+    case "bcact": {
+      const fromChat = Number(a);
+      const messageId = Number(b);
+      if (!Number.isSafeInteger(fromChat) || !Number.isSafeInteger(messageId)) return;
+      await toast(deps, target, "Broadcast dimulai");
+      // Runs in the background so the bot keeps answering during a long broadcast.
+      void runBroadcast(deps, target.chatId, fromChat, messageId, action === "bcall" ? "all" : "active").catch((error: unknown) => console.error(`[telegram] broadcast failed: ${String(error)}`));
+      return;
+    }
+    case "users":
+      return showUsers(deps, target, admin);
+    case "u": {
+      const user = await deps.store.getUser(Number(a));
+      return user === null ? show(deps, target, "Pengguna tidak ditemukan.", [[ADMIN_HOME]]) : showUser(deps, target, user);
+    }
+    case "ban":
+    case "unban": {
+      await deps.store.setBanned(Number(a), action === "ban");
+      await toast(deps, target, action === "ban" ? "Pengguna diblokir" : "Blokir dibuka");
+      const user = await deps.store.getUser(Number(a));
+      return user === null ? showAdminHome(deps, target) : showUser(deps, target, user);
+    }
+    case "gift": {
+      const packages = await deps.store.listPackages(true);
+      return show(deps, target, `${E.promo} <b>Beri paket gratis</b>\nUntuk <code>${esc(a)}</code>. Key langsung dikirim ke pembeli.`, [...packages.map((pkg): InlineButton[] => [{ text: pkg.name, callback_data: `a:gp:${a}:${pkg.id}` }]), [{ text: "⬅️ Kembali", callback_data: `a:u:${a}` }]]);
+    }
+    case "gp": {
+      const pkg = await deps.store.getPackage(b ?? "");
+      if (pkg === null) return;
+      const order = await deps.store.createOrder({ telegramId: Number(a), pkg, free: true });
+      if (typeof order === "string") return;
+      await fulfilOrder(deps, order);
+      await toast(deps, target, "Paket terkirim");
+      return send(deps, target.chatId, `${E.party} Paket ${esc(pkg.name)} sudah dikirim ke <code>${esc(a)}</code>.`, [[{ text: "👤 Lihat pembeli", callback_data: `a:u:${a}` }]]);
+    }
+    case "msg":
+      return prompt("user_message", `✉️ Kirim pesan untuk <code>${esc(a)}</code>.`, { userId: Number(a) });
+    case "kadd":
+      return prompt("key_adjust", "📅 Kirim jumlah hari tambahan, misalnya <code>7</code>.", { keyId: a });
+    case "krev": {
+      const key = await deps.store.getKey(a ?? "");
+      if (key === null) return;
+      return show(deps, target, `⛔ <b>Cabut key</b> <code>${esc(key.keyPrefix)}…</code>?\nKey langsung berhenti bekerja dan pembeli diberi tahu.`, [[{ text: "⚠️ Ya, cabut", callback_data: `a:krevY:${a}`, style: "danger" }], [{ text: "⬅️ Batal", callback_data: `a:u:${key.telegramId}` }]]);
+    }
+    case "krevY": {
+      const key = await deps.store.getKey(a ?? "");
+      if (key === null) return;
+      await deps.apiKeys.revoke(key.apiKeyId);
+      await deps.store.markKeyExpired(key.apiKeyId);
+      await send(deps, key.telegramId, `⛔ Key <code>${esc(key.keyPrefix)}…</code> dicabut oleh admin. Hubungi bantuan jika ada pertanyaan.`, [[{ text: "🆘 Bantuan", callback_data: "h:help" }]]).catch(() => undefined);
+      await toast(deps, target, "Key dicabut");
+      return send(deps, target.chatId, "Key sudah dicabut.", [[{ text: "👤 Lihat pembeli", callback_data: `a:u:${key.telegramId}` }]]);
+    }
+    case "set":
+      return showSettings(deps, target);
+    case "sqris":
+      return prompt("set_qris", "🖼 Kirim foto QRIS statis. Dipakai saat gateway Saweria mati atau belum dipasang.", {}, "a:set");
+    case "spay":
+      return prompt("set_text", "📝 Kirim instruksi pembayaran baru.", { key: "payment_note" }, "a:set");
+    case "swel":
+      return prompt("set_text", "👋 Kirim teks sambutan baru.", { key: "welcome_text" }, "a:set");
+    case "ssup":
+      return prompt("set_text", "☎️ Kirim kontak bantuan, misalnya @username.", { key: "support_contact" }, "a:set");
+    case "smt": {
+      const current = await deps.store.getSetting("maintenance");
+      await deps.store.setSetting("maintenance", current === "on" ? null : "on");
+      await toast(deps, target, current === "on" ? "Bot melayani pembeli lagi" : "Mode perawatan aktif", true);
+      return showSettings(deps, target);
+    }
+    case "admins":
+      return showAdmins(deps, target);
+    case "adm+":
+      return prompt("admin_add", "👮 Kirim ID Telegram admin baru. Orang itu bisa melihat ID-nya dengan /id di bot ini.", {}, "a:admins");
+    case "adm-": {
+      const removed = Number(a);
+      const extra = (await adminIds(deps)).filter((id) => id !== removed && !deps.config.adminIds.includes(id));
+      await deps.store.setSetting("admin_ids", extra.length === 0 ? null : extra.join(","));
+      await toast(deps, target, "Admin dihapus");
+      return showAdmins(deps, target);
+    }
+    default:
+      return showAdminHome(deps, target);
+  }
+}
+
+/**
+ * Handles a message while an admin is in a prompt state.
+ *
+ * @param deps Bot dependencies.
+ * @param admin The acting admin, including state.
+ * @param message Raw Telegram message.
+ * @returns Whether the message was consumed.
+ */
+export async function handleAdminState(deps: BotDeps, admin: BotUser, message: TelegramMessage): Promise<boolean> {
+  const chatId = message.chat.id;
+  const target: Target = { chatId, messageId: null };
+  const text = message.text?.trim() ?? "";
+  const data = admin.stateData;
+  const invalid = (hint: string): Promise<void> => send(deps, chatId, `❌ Format tidak valid. ${hint}`, [[{ text: "⬅️ Batal", callback_data: "a:home" }]]);
+  switch (admin.state) {
+    case "reject_reason": {
+      await deps.store.setState(admin.telegramId, null);
+      await rejectOrder(deps, target, String(data.orderId ?? ""), text || "-", admin.telegramId);
+      return true;
+    }
+    case "pkg_field": {
+      const pkgId = String(data.pkgId ?? "");
+      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips";
+      let value: string | number | null;
+      if (field === "name") value = text.length >= 1 && text.length <= 40 ? text : null;
+      else if (field === "price") value = parseIdr(text);
+      else {
+        const parsed = /^\d+$/.test(text) ? Number(text) : null;
+        value = parsed !== null && (parsed > 0 || field === "rpm" || field === "ips") && parsed <= 100_000 ? parsed : null;
+      }
+      if (value === null) {
+        await invalid(PACKAGE_FIELDS[field]?.prompt ?? "");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips") && value === 0 ? null : value);
+      const pkg = await deps.store.getPackage(pkgId);
+      if (pkg !== null) await showPackage(deps, target, pkg);
+      return true;
+    }
+    case "pkg_new": {
+      const cancel: Keyboard = [[{ text: "⬅️ Batal", callback_data: "a:pkgs" }]];
+      const step = String(data.step ?? "name");
+      if (step === "name") {
+        if (text === "" || text.length > 40) {
+          await invalid("Nama 1 sampai 40 karakter.");
+          return true;
+        }
+        await deps.store.setState(admin.telegramId, "pkg_new", { step: "price", name: text });
+        await send(deps, chatId, `📦 <b>${esc(text)}</b>\nLangkah 2 dari 4: kirim harga, misalnya <code>13500</code>.`, cancel);
+        return true;
+      }
+      if (step === "price") {
+        const price = parseIdr(text);
+        if (price === null) {
+          await invalid("Contoh: <code>13500</code>.");
+          return true;
+        }
+        await deps.store.setState(admin.telegramId, "pkg_new", { ...data, step: "days", price });
+        await send(deps, chatId, "📦 Langkah 3 dari 4: kirim masa aktif dalam hari.", cancel);
+        return true;
+      }
+      const number = /^\d+$/.test(text) ? Number(text) : 0;
+      if (number <= 0 || number > 100_000) {
+        await invalid("Kirim angka lebih dari 0.");
+        return true;
+      }
+      if (step === "days") {
+        await deps.store.setState(admin.telegramId, "pkg_new", { ...data, step: "parallel", days: number });
+        await send(deps, chatId, "📦 Langkah 4 dari 4: kirim jumlah request paralel.", cancel);
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      const name = String(data.name);
+      const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 10) || "paket"}-${crypto.randomUUID().slice(0, 4)}`;
+      await deps.store.createPackage({ id, name, priceIdr: Number(data.price), activeDays: Number(data.days), maxConcurrent: number });
+      const pkg = await deps.store.getPackage(id);
+      if (pkg !== null) await showPackage(deps, target, pkg);
+      return true;
+    }
+    case "promo_new": {
+      const code = text.toUpperCase();
+      if (!/^[A-Z0-9_-]{2,16}$/.test(code)) {
+        await invalid("Kode 2 sampai 16 huruf atau angka, tanpa spasi.");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      await promoWizard(deps, target, admin, [code]);
+      return true;
+    }
+    case "broadcast": {
+      await deps.store.setState(admin.telegramId, null);
+      await deps.client.call("copyMessage", { chat_id: chatId, from_chat_id: chatId, message_id: message.message_id });
+      const [all, active] = await Promise.all([deps.store.broadcastAudience("all"), deps.store.broadcastAudience("active")]);
+      await send(deps, chatId, "👆 <b>Preview broadcast</b>\nKirim ke siapa?", [
+        [{ text: `👥 Semua pengguna (${all.length})`, callback_data: `a:bcall:${chatId}:${message.message_id}`, style: "primary" }],
+        [{ text: `🔑 Pemilik key aktif (${active.length})`, callback_data: `a:bcact:${chatId}:${message.message_id}` }],
+        [{ text: "⬅️ Batal", callback_data: "a:home" }],
+      ]);
+      return true;
+    }
+    case "user_find": {
+      await deps.store.setState(admin.telegramId, null);
+      const user = await deps.store.findUser(text);
+      if (user === null) await send(deps, chatId, "Pengguna tidak ditemukan. Pembeli harus pernah memulai bot.", [[{ text: "🔎 Cari lagi", callback_data: "a:users" }, ADMIN_HOME]]);
+      else await showUser(deps, target, user);
+      return true;
+    }
+    case "user_message": {
+      await deps.store.setState(admin.telegramId, null);
+      const userId = Number(data.userId);
+      try {
+        await send(deps, userId, `💬 <b>Pesan dari admin</b>\n\n<blockquote>${esc(text)}</blockquote>`, [[{ text: "↩️ Balas", callback_data: "h:write" }]]);
+        await send(deps, chatId, "✅ Pesan terkirim.", [[{ text: "👤 Lihat pembeli", callback_data: `a:u:${userId}` }, ADMIN_HOME]]);
+      } catch {
+        await send(deps, chatId, "❌ Pesan gagal terkirim. Pengguna mungkin memblokir bot.", [[ADMIN_HOME]]);
+      }
+      return true;
+    }
+    case "key_adjust": {
+      const days = Number(text);
+      if (!Number.isInteger(days) || days <= 0) {
+        await invalid("Contoh: <code>7</code>");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      const keyId = String(data.keyId ?? "");
+      await deps.store.extendKey(keyId, days);
+      const key = await deps.store.getKey(keyId);
+      if (key !== null) await send(deps, key.telegramId, `🎁 Key <code>${esc(key.keyPrefix)}…</code> diperpanjang ${days} hari oleh admin.`).catch(() => undefined);
+      await send(deps, chatId, "✅ Key diperbarui.", [[ADMIN_HOME]]);
+      return true;
+    }
+    case "set_qris": {
+      const photo = message.photo?.at(-1)?.file_id;
+      if (photo === undefined) {
+        await invalid("Kirim dalam bentuk foto.");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      await deps.store.setSetting("qris_file_id", photo);
+      await showSettings(deps, target);
+      return true;
+    }
+    case "set_text": {
+      if (text === "") {
+        await invalid("Kirim teks.");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      await deps.store.setSetting(String(data.key ?? ""), text);
+      await showSettings(deps, target);
+      return true;
+    }
+    case "admin_add": {
+      if (!/^\d+$/.test(text)) {
+        await invalid("Kirim ID angka.");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      const extra = (await adminIds(deps)).filter((id) => !deps.config.adminIds.includes(id));
+      await deps.store.setSetting("admin_ids", [...new Set([...extra, Number(text)])].join(","));
+      await showAdmins(deps, target);
+      return true;
+    }
+    default:
+      return false;
+  }
+}

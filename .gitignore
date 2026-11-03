@@ -1,0 +1,39 @@
+# ── Secrets: never commit ───────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+certs/
+*.pem
+*.key
+keys.json
+Caddyfile
+
+# ── Runtime data & generated state ──────────────────────────────────────
+data/
+upstream.json
+relays.json
+relay_urls.txt
+relay-*/
+persona.md
+*.sqlite
+*.sqlite-*
+*.log
+
+# ── Dependencies & build output ─────────────────────────────────────────
+node_modules/
+dashboard/node_modules/
+dashboard/dist/
+dist/
+coverage/
+*.bun-build
+.vercel
+
+# ── Local backups & archives ────────────────────────────────────────────
+*.bak-*
+*.zip
+
+# ── OS / editor ─────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

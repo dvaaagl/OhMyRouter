@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { LandingPage } from "../../src/apps/landing/page";
+
+const STORE = {
+  botUrl: "https://t.me/test_bot",
+  packages: [{ id: "reguler", name: "Reguler", priceIdr: 13500, activeDays: 14, parallelRequests: 3, recommended: true }],
+};
+
+let store: { botUrl: string | null; packages: typeof STORE.packages } = STORE;
+
+function mockCatalog(response: () => Promise<unknown>): void {
+  vi.stubGlobal("fetch", vi.fn((url: string) => (url === "/v1/store" ? Promise.resolve({ ok: true, json: () => Promise.resolve(store) }) : response())));
+}
+
+const okCatalog = (data: unknown[]) => () => Promise.resolve({ ok: true, json: () => Promise.resolve({ object: "list", data }) });
+
+describe("LandingPage", () => {
+  beforeEach(() => {
+    window.localStorage?.clear?.();
+    document.documentElement.dataset.theme = "dark";
+    store = STORE;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  test("states the offer and lists live models from the public catalog", async () => {
+    mockCatalog(okCatalog([{ id: "openai/gpt-x", provider: "openai", name: null, contextTokens: 256000 }]));
+    render(<LandingPage />);
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Satu key.");
+    expect(await screen.findByText("openai/gpt-x")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith("/v1/catalog", expect.anything());
+    expect(screen.getByText("256K konteks")).toBeInTheDocument();
+  });
+
+  test("shows an honest empty state instead of invented models", async () => {
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    expect(await screen.findByText(/Belum ada model aktif/)).toBeInTheDocument();
+  });
+
+  test("offers a retry when the catalog fails", async () => {
+    mockCatalog(() => Promise.resolve({ ok: false, status: 500 }));
+    render(<LandingPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Coba lagi" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/v1/catalog")).toHaveLength(2));
+  });
+
+  test("keeps buy buttons disabled until the bot is configured", async () => {
+    store = { ...STORE, botUrl: null };
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
+    for (const button of screen.getAllByRole("button", { name: "Beli via Telegram" })) expect(button).toBeDisabled();
+  });
+
+  test("shows store packages and deep-links each one to the bot", async () => {
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
+    expect(screen.getByText("Unlimited")).toBeInTheDocument();
+    const links = await screen.findAllByRole("link", { name: "Beli via Telegram" });
+    expect(links.map((link) => link.getAttribute("href"))).toContain("https://t.me/test_bot?start=buy_reguler");
+  });
+
+  test("switches language and theme", async () => {
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Ganti bahasa ke English" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One key.");
+    expect(document.documentElement.lang).toBe("en");
+    fireEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    await screen.findByText(/No active models yet/);
+  });
+});

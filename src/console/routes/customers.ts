@@ -1,0 +1,50 @@
+import type { Elysia } from "elysia";
+
+import { errorResponse, jsonResponse } from "../../api/errors.js";
+import { toResponse } from "../../api/guard.js";
+import { providerRoutingFor } from "../../proxy/routing/provider-routing.js";
+import type { ConsoleDependencies } from "../api.js";
+import type { createCustomersService } from "../services/customers.js";
+import type { createRelayDeployService } from "../services/relay-deploy.js";
+
+type Handler = (ctx: any /* Elysia ctx */) => unknown;
+type Router = { get(path: string, handler: Handler): unknown; patch(path: string, handler: Handler): unknown; post(path: string, handler: Handler): unknown; put(path: string, handler: Handler): unknown };
+
+/**
+ * Registers customer key management and anti-reseller notice routes.
+ *
+ * @param app Elysia application.
+ * @param deps Console dependencies.
+ */
+export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies): void {
+  const router = app as unknown as Router;
+  const service = (deps.services as unknown as { customers?: ReturnType<typeof createCustomersService> }).customers;
+  const unavailable = (): Response => errorResponse(501, "capability_unsupported", "customer management not configured");
+  router.get("/console/api/customers", async () => (service === undefined ? unavailable() : jsonResponse(await service.list())));
+  router.patch("/console/api/customers/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.update(params.id, body))));
+  router.post("/console/api/customers/:id/rotate", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.rotate(params.id))));
+  router.post("/console/api/customers/:id/revoke", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.revoke(params.id))));
+  router.post("/console/api/customers/:id/reset-ips", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.resetIps(params.id))));
+  const relay = (deps.services as unknown as { relayDeploy?: ReturnType<typeof createRelayDeployService> }).relayDeploy;
+  router.post("/console/api/proxies/relay/vercel", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.startVercel(body))));
+  router.post("/console/api/proxies/relay/cloudflare", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.startCloudflare(body))));
+  router.post("/console/api/proxies/relay/cloudflare/test", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.testCloudflare(body))));
+  router.get("/console/api/proxies/relay/jobs/:id", ({ params }) => {
+    const job = relay?.status(params.id) ?? null;
+    return job === null ? errorResponse(404, "model_not_found", "relay job not found") : jsonResponse(job);
+  });
+  const rebranding = deps.services.rebranding;
+  router.get("/console/api/rebranding", async () => (rebranding === undefined ? unavailable() : jsonResponse(await rebranding.get())));
+  router.put("/console/api/rebranding", async ({ body }) => (rebranding === undefined ? unavailable() : toResponse(await rebranding.save(body))));
+  const routing = deps.pool === undefined ? null : providerRoutingFor(deps.pool);
+  router.get("/console/api/routing/settings", () => (routing === null ? unavailable() : jsonResponse({ roundRobinAll: routing.roundRobinAll })));
+  router.put("/console/api/routing/settings", async ({ body }) => {
+    if (routing === null) return unavailable();
+    const enabled = (body as { roundRobinAll?: unknown } | null)?.roundRobinAll;
+    if (typeof enabled !== "boolean") return errorResponse(400, "invalid_request", "roundRobinAll must be true or false");
+    await routing.setRoundRobinAll(enabled);
+    return jsonResponse({ roundRobinAll: enabled });
+  });
+  router.get("/console/api/reseller-notice", async () => (service === undefined ? unavailable() : jsonResponse(await service.getNotice())));
+  router.put("/console/api/reseller-notice", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.saveNotice(body))));
+}

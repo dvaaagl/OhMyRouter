@@ -1,0 +1,144 @@
+/** One model name customers see, and the real model behind it. */
+export interface RebrandEntry {
+  readonly id: string;
+  readonly target: string;
+  readonly name: string;
+  /** Advertised only; 0 falls back to the provider catalog. The provider's real limit still applies. */
+  readonly contextLength: number;
+  readonly maxOutput: number;
+  readonly vision: boolean;
+}
+
+/** Stored rebranding settings. */
+export interface RebrandConfig {
+  readonly enabled: boolean;
+  readonly brand: string;
+  readonly entries: readonly RebrandEntry[];
+}
+
+/** What to do with a model name a customer requested. */
+export type RebrandDecision =
+  | { readonly kind: "inactive" }
+  | { readonly kind: "target"; readonly target: string }
+  | { readonly kind: "not_found" };
+
+const SETTING_KEY = "rebranding";
+const MAX_ENTRIES = 1000;
+const EMPTY: RebrandConfig = { enabled: false, brand: "", entries: [] };
+
+const whole = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 100_000_000 ? value : 0);
+
+/**
+ * Validates rebranding settings from an admin.
+ *
+ * @param input Untrusted value.
+ * @returns The clean config, or an error message.
+ */
+export function parseRebrandConfig(input: unknown): RebrandConfig | string {
+  if (typeof input !== "object" || input === null) return "invalid rebranding settings";
+  const { enabled, brand, entries } = input as Record<string, unknown>;
+  if (typeof enabled !== "boolean") return "enabled must be true or false";
+  if (!Array.isArray(entries)) return "entries must be a list";
+  if (entries.length > MAX_ENTRIES) return `at most ${MAX_ENTRIES} models are allowed`;
+  const seen = new Set<string>();
+  const clean: RebrandEntry[] = [];
+  for (const [index, raw] of entries.entries()) {
+    const row = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const target = typeof row.target === "string" ? row.target.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(id)) return `row ${index + 1}: the model name can only use letters, numbers, and . _ : / -`;
+    if (!/^[^/\s]+\/\S+$/.test(target)) return `row ${index + 1}: the target must look like provider/model`;
+    if (id === target) return `row ${index + 1}: the model name must differ from its target`;
+    if (seen.has(id)) return `row ${index + 1}: "${id}" is already used`;
+    seen.add(id);
+    const capabilities = (typeof row.capabilities === "object" && row.capabilities !== null ? row.capabilities : {}) as Record<string, unknown>;
+    clean.push({ id, target, name: typeof row.name === "string" ? row.name.trim().slice(0, 80) : "", contextLength: whole(row.contextLength), maxOutput: whole(row.maxOutput), vision: row.vision === true || capabilities.vision === true });
+  }
+  // An active empty list would publish no models and block every request.
+  if (enabled && clean.length === 0) return "add at least one model before enabling rebranding";
+  return { enabled, brand: typeof brand === "string" ? brand.trim().slice(0, 60) : "", entries: clean };
+}
+
+type Pool = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, unknown>>>;
+
+/** Holds the white-label model list and translates requested names. */
+export class RebrandingStore {
+  private config: RebrandConfig = EMPTY;
+  private byId = new Map<string, RebrandEntry>();
+
+  constructor(private readonly pool: Pool) {}
+
+  private apply(config: RebrandConfig): void {
+    this.config = config;
+    this.byId = new Map(config.entries.map((entry) => [entry.id, entry]));
+  }
+
+  /**
+   * Loads settings. Broken stored settings count as off, so they cannot stop the gateway.
+   *
+   * @returns Resolves once loaded.
+   */
+  async load(): Promise<void> {
+    const row = (await this.pool`SELECT value FROM store_settings WHERE key = ${SETTING_KEY}`)[0];
+    let parsed: RebrandConfig | string = EMPTY;
+    if (row !== undefined) {
+      try {
+        parsed = parseRebrandConfig(JSON.parse(String(row.value)));
+      } catch {
+        parsed = EMPTY;
+      }
+    }
+    this.apply(typeof parsed === "string" ? EMPTY : parsed);
+  }
+
+  /**
+   * Saves settings; they apply to the next request.
+   *
+   * @param config Validated settings.
+   * @returns Resolves once stored.
+   */
+  async save(config: RebrandConfig): Promise<void> {
+    await this.pool`INSERT INTO store_settings (key, value) VALUES (${SETTING_KEY}, ${JSON.stringify(config)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+    this.apply(config);
+  }
+
+  /** The current settings. */
+  get(): RebrandConfig {
+    return this.config;
+  }
+
+  /** Whether customers currently see only the rebranded list. */
+  isActive(): boolean {
+    return this.config.enabled && this.config.entries.length > 0;
+  }
+
+  /**
+   * Translates a model name from an API key request. While active, the list is closed:
+   * real model names are refused, so customers cannot go around it.
+   *
+   * @param model Requested model.
+   * @returns The decision.
+   */
+  resolve(model: string): RebrandDecision {
+    if (!this.isActive()) return { kind: "inactive" };
+    const entry = this.byId.get(model);
+    return entry === undefined ? { kind: "not_found" } : { kind: "target", target: entry.target };
+  }
+}
+
+const instances = new WeakMap<object, RebrandingStore>();
+
+/**
+ * Gets the rebranding store shared across the app for one database pool.
+ *
+ * @param pool PostgreSQL pool.
+ * @returns The shared store.
+ */
+export function rebrandingFor(pool: object): RebrandingStore {
+  let instance = instances.get(pool);
+  if (instance === undefined) {
+    instance = new RebrandingStore(pool as unknown as Pool);
+    instances.set(pool, instance);
+  }
+  return instance;
+}
