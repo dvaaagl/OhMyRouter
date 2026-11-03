@@ -1024,7 +1024,7 @@ html[data-theme-wipe]::view-transition-new(root) {
   --lg-blur: 22px;
   --lg-blur-2: 30px;
   --lg-sat: 1.8;
-  --lg-select: rgba(99, 102, 241, 0.22);
+  --lg-select: rgba(79, 70, 229, 0.2);
 
   --surface-1: rgba(255, 255, 255, 0.94);
   --surface-2: rgba(255, 255, 255, 0.97);
@@ -1036,9 +1036,13 @@ html[data-theme-wipe]::view-transition-new(root) {
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-tertiary: #5b6678;
-  --accent: #1f2937;
-  --accent-soft: rgba(15, 23, 42, 0.06);
-  --focus-ring: #1f2937;
+  --accent: #4f46e5;
+  --accent-fill: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --focus-ring: #4f46e5;
+  --lg-thead: rgba(246, 248, 252, 0.84);
   --green-soft: rgba(34, 160, 94, 0.12);
   --red-soft: rgba(220, 70, 60, 0.11);
   --orange-soft: rgba(15, 23, 42, 0.05);
@@ -1066,7 +1070,7 @@ html[data-glass-enabled="true"]:not(.dark) {
   --surface-active: rgba(15, 23, 42, 0.09);
   --border-subtle: rgba(15, 23, 42, 0.08);
   --border-strong: rgba(15, 23, 42, 0.13);
-  --accent-soft: rgba(15, 23, 42, 0.06);
+  --accent-soft: rgba(79, 70, 229, 0.1);
   --green-soft: rgba(34, 160, 94, 0.12);
   --red-soft: rgba(220, 70, 60, 0.11);
   --orange-soft: rgba(15, 23, 42, 0.05);
@@ -1092,7 +1096,7 @@ html[data-glass-enabled="true"]:not(.dark) {
   --lg-rim: rgba(255, 255, 255, 0.09);
   --lg-spec: rgba(255, 255, 255, 0.16);
   --lg-shade: rgba(0, 0, 0, 0.3);
-  --lg-select: rgba(129, 140, 248, 0.36);
+  --lg-select: rgba(143, 138, 255, 0.34);
 
   --surface-1: rgba(22, 24, 32, 0.92);
   --surface-2: rgba(28, 30, 40, 0.95);
@@ -1104,9 +1108,13 @@ html[data-glass-enabled="true"]:not(.dark) {
   /* :root above re-declares this for light mode at equal specificity, so pin the dark value. */
   --text-secondary: #a1a1a6;
   --text-primary: #f5f5f7;
-  --accent: #f5f5f7;
-  --focus-ring: #f5f5f7;
-  --accent-soft: rgba(245, 245, 247, 0.12);
+  --accent: #8f8aff;
+  --accent-fill: #625bea;
+  --accent-hover: #6f68f5;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(143, 138, 255, 0.16);
+  --focus-ring: #8f8aff;
+  --lg-thead: rgba(18, 20, 30, 0.84);
   --green-soft: rgba(76, 147, 104, 0.18);
   --red-soft: rgba(201, 81, 69, 0.18);
   --orange-soft: rgba(245, 245, 247, 0.1);
@@ -1209,5 +1217,125 @@ body::before {
   .glass-2,
   .motion-dialog-panel.card-elevated {
     background: var(--surface-1);
+  }
+}
+
+/* ── Accent, motion, tables, type ─────────────────────────────────────────── */
+
+:root {
+  --lg-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body {
+  /* Inter's single-storey a, open digits and a flat-topped 1 read cleaner in dense data. */
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Primary action: a lit glass cap over the accent, and one light sweep on hover. */
+.btn-accent {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(110deg, transparent 34%, rgba(255, 255, 255, 0.38) 50%, transparent 66%);
+  background-size: 100% 100%, 260% 100%;
+  background-position: 0 0, 160% 0;
+  background-repeat: no-repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 1px 1px rgba(15, 23, 42, 0.12),
+    0 8px 18px -8px color-mix(in srgb, var(--accent-fill) 75%, transparent);
+  transition:
+    background-position 760ms var(--lg-ease),
+    background-color 160ms ease-out,
+    box-shadow 260ms var(--lg-ease),
+    transform 150ms ease-out;
+}
+.btn-accent:hover {
+  background-position: 0 0, -60% 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 1px 1px rgba(15, 23, 42, 0.12),
+    0 12px 24px -10px color-mix(in srgb, var(--accent-fill) 85%, transparent);
+}
+
+/* Navigation: the active route's icon takes the accent; the sliding pill gets a lit edge. */
+nav a[data-active="true"] svg,
+a[data-active="true"] > svg {
+  color: var(--accent);
+}
+[class~="bg-[var(--active-pill)]"][aria-hidden="true"] {
+  box-shadow: inset 0 1px 0 var(--lg-spec), 0 1px 1px rgba(15, 23, 42, 0.05), 0 6px 16px -10px rgba(15, 23, 42, 0.35);
+}
+
+/* Interactive panes lift toward the light; static panes stay still. */
+.card-solid,
+.glass {
+  transition: box-shadow 260ms var(--lg-ease), border-color 260ms var(--lg-ease), transform 260ms var(--lg-ease);
+}
+:is(.card-solid, .glass):is(.cursor-pointer, [class*="hover:-translate-y"]):hover {
+  border-color: color-mix(in srgb, var(--lg-rim) 60%, var(--accent) 40%);
+  box-shadow:
+    inset 0 1px 0 var(--lg-spec),
+    inset 0 -1px 0 var(--lg-shade),
+    var(--shadow-card),
+    0 18px 36px -18px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.card-solid.cursor-pointer:hover {
+  transform: translateY(-2px);
+}
+
+/* Tables: aligned numerals, a frosted header that stays put while the body scrolls. */
+.card-solid table,
+.glass table {
+  font-variant-numeric: tabular-nums;
+}
+.card-solid thead th,
+.glass thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--lg-thead);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 -1px 0 var(--inner-border);
+}
+.card-solid tbody tr,
+.glass tbody tr {
+  transition: background-color 160ms ease-out;
+}
+
+/* Status badges carry a dot, so state reads before the word. */
+.badge-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
+  flex-shrink: 0;
+}
+
+/* Headline numbers and page titles: tighter, steadier. */
+h1 {
+  letter-spacing: -0.025em;
+}
+.glass .text-lg.font-bold,
+.glass .text-xl.font-bold,
+.card-solid .text-2xl.font-bold {
+  letter-spacing: -0.035em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-accent,
+  .card-solid,
+  .glass,
+  .card-solid tbody tr,
+  .glass tbody tr {
+    transition: none;
+  }
+  .card-solid.cursor-pointer:hover {
+    transform: none;
   }
 }

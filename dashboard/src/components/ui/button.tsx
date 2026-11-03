@@ -5,7 +5,7 @@ export type ButtonVariant = "default" | "secondary" | "ghost" | "danger" | "outl
 export type ButtonSize = "sm" | "md" | "icon";
 
 const variants: Record<ButtonVariant, string> = {
-  default: "bg-[var(--accent)] text-[var(--accent-foreground)] hover:opacity-90 dark:bg-[#3a3a3e] dark:text-white dark:hover:bg-[#404045]",
+  default: "btn-accent bg-[var(--accent-fill)] text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]",
   secondary: "bg-[var(--hover)] text-[var(--text-1)] border border-[var(--inner-border)] hover:bg-[var(--active-pill)]",
   ghost: "text-[var(--text-2)] hover:bg-[var(--hover)] hover:text-[var(--text-1)]",
   danger: "bg-[var(--red)] text-white hover:opacity-90",

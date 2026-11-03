@@ -346,7 +346,7 @@ const ProviderCard = memo(function ProviderCard({ provider }: { provider: Provid
       {isFounding && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-10 top-4 rotate-45 bg-[var(--accent)]/65 px-10 py-0.5 text-center text-[10px] font-bold uppercase tracking-widest text-[var(--accent-foreground)] shadow-md backdrop-blur-[2px]"
+          className="pointer-events-none absolute -right-10 top-4 rotate-45 bg-[var(--accent-fill)]/85 px-10 py-0.5 text-center text-[10px] font-bold uppercase tracking-widest text-[var(--accent-foreground)] shadow-md backdrop-blur-[2px]"
         >
           Friend
         </div>

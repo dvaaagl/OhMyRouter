@@ -388,7 +388,7 @@ export function ConfiguredModelPicker({
               const existsInCatalog = rebrandEntries.some((e) => e.id === trimmed) || flatFiltered.some((e) => e.qualified === trimmed) || filteredAliases.some((a) => a.alias === trimmed) || filteredCombos.some((c) => c.name === trimmed);
               if (existsInCatalog) return null;
               return (
-                <button type="button" onClick={() => selectValue(trimmed)} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[var(--accent-hover)]">+ Add</button>
+                <button type="button" onClick={() => selectValue(trimmed)} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md bg-[var(--accent-fill)] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[var(--accent-hover)]">+ Add</button>
               );
             })()}
           </div>

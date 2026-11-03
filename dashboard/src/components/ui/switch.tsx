@@ -21,7 +21,7 @@ export function Switch({
       className={cn(
         "relative h-5 w-9 shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] disabled:opacity-40",
         checked
-          ? "border-transparent bg-[var(--accent)] dark:bg-[#3a3a3e] dark:border-[#3a3a3e]"
+          ? "border-transparent bg-[var(--accent-fill)]"
           : "border-[var(--inner-border)] bg-[var(--track)]"
       )}
     >

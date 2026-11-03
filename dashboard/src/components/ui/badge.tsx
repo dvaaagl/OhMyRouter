@@ -5,10 +5,10 @@ type Tone = "default" | "ok" | "err" | "warn" | "info" | "accent";
 
 const tones: Record<Tone, string> = {
   default: "bg-[var(--hover)] text-[var(--text-2)] border-[var(--inner-border)]",
-  ok: "bg-[var(--green-soft)] text-[var(--green)] border-transparent",
-  err: "bg-[var(--red-soft)] text-[var(--red)] border-transparent",
-  warn: "bg-[var(--orange-soft)] text-[var(--orange)] border-transparent",
-  info: "bg-[var(--teal-soft)] text-[var(--teal)] border-transparent",
+  ok: "badge-dot bg-[var(--green-soft)] text-[var(--green)] border-transparent",
+  err: "badge-dot bg-[var(--red-soft)] text-[var(--red)] border-transparent",
+  warn: "badge-dot bg-[var(--orange-soft)] text-[var(--orange)] border-transparent",
+  info: "badge-dot bg-[var(--teal-soft)] text-[var(--teal)] border-transparent",
   accent: "bg-[var(--accent-soft)] text-[var(--accent)] border-transparent",
 };
 
