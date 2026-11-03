@@ -10,6 +10,7 @@ This folder documents how to build the router from an empty repository to a prod
 | [04-data-model.md](04-data-model.md) | PostgreSQL configuration schema and SQLite/D1 telemetry schema |
 | [05-api-contract.md](05-api-contract.md) | Public `/v1` surfaces, health endpoints, error envelope, console API |
 | [06-deploy-and-operations.md](06-deploy-and-operations.md) | Docker/Caddy/Cloudflare deployment, operations, incident lessons |
+| [omop-header-oc-bridge.md](omop-header-oc-bridge.md) | Complete opencode-bridge header reference: every hop, gate anchors, sessions, responses, env, troubleshooting (placeholders only) |
 | [CREDITS-AND-LICENSE.md](CREDITS-AND-LICENSE.md) | Author, credits and license (GPL-3.0, © Oh My Omop) |
 
 ```mermaid
