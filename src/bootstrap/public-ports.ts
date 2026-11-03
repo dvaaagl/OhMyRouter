@@ -91,10 +91,13 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
     const disabled = new Set(modelRows.map((row) => `${slugById.get(row.provider) ?? row.provider}/${row.model_id}`));
     const visible: RebrandEntry[] = [];
     const hidden: RebrandEntry[] = [];
+    const servable = (target: string): boolean => {
+      const provider = target.slice(0, target.indexOf("/"));
+      return (active.has(provider) || registry.get(provider)?.metadata.credentialKind === "none") && !disabled.has(target);
+    };
+    // A name stays listed while its target or any of its fallbacks can answer.
     for (const entry of rebranding.get().entries) {
-      const provider = entry.target.slice(0, entry.target.indexOf("/"));
-      const servable = active.has(provider) || registry.get(provider)?.metadata.credentialKind === "none";
-      (servable && !disabled.has(entry.target) ? visible : hidden).push(entry);
+      ([entry.target, ...(entry.fallbacks ?? [])].some(servable) ? visible : hidden).push(entry);
     }
     return { visible, hidden };
   };

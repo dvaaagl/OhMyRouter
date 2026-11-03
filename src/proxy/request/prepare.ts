@@ -241,6 +241,9 @@ function selectWireSurface(adapter: Adapter, candidate: RouteCandidate, request:
 
 function normalizeProviderError(error: unknown): InternalFailure {
   if (isInternalFailure(error)) return normalizeInternalFailure(error);
+  // Request validation errors carry no `source`, so without this they surfaced as a 502 "[object Object]".
+  // They are the client's mistake, not a provider failure, so their own message is kept for the client.
+  if (isProtocolError(error)) return internalFailureFromUnknown(error);
   if (error instanceof ProtocolCodecError) return normalizeInternalFailure(internalFailureFromUnknown(error));
   const sanitized = sanitizeMessage(error instanceof Error ? error.message : String(error));
   return normalizeInternalFailure({

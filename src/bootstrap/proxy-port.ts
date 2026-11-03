@@ -1,7 +1,7 @@
 import { PROVIDER_EGRESS } from "../proxy/policy/profiles.js";
 import { resolveProviderProxy } from "../proxy/routing/account-proxy.js";
 import { decryptProxyPassword, proxyUrl } from "../proxy/transport/proxy-entry.js";
-import { rebrandingFor } from "../proxy/routing/rebranding.js";
+import { rebrandingFor, withFallbackRoutes } from "../proxy/routing/rebranding.js";
 import { providerRoutingFor } from "../proxy/routing/provider-routing.js";
 import { resellerNoticeFor } from "../proxy/notice.js";
 import { createConfigRepositories } from "../persistence/persistence-api.js";
@@ -20,12 +20,13 @@ import { isRouteAllowed } from "../api/guard.js";
 import { createInternalFailure } from "../proxy/errors.js";
 import { getMontanaConfigRuntime, montanaKeyId, montanaPersonaSnapshot } from "../runtime/montana-config.js";
 import { CredentialSelector, createAccountManager, deprioritizeCoolingCandidates, recordRouteCooldown } from "../proxy/routing/account.js";
+import { ProviderCircuit, countsAgainstProvider, deprioritizeOpenProviders } from "../proxy/routing/provider-circuit.js";
 import type { PublicDependencies } from "../api/v1.js";
 import { levelFor, renderTraceLine, buildContext, renderMontanaLog } from "./request-log-format.js";
 import type { Adapter } from "../proxy/types/request.js";
 import type { AnthropicCompatibilityProfile, CompatibilityProfile, CompatibilityRequestRule } from "../proxy/types/provider.js";
 import { mapWithConcurrency } from "../runtime/runtime.js";
-import { runtimeMemoryLimits } from "../runtime/limits.js";
+import { runtimeMemoryLimits, upstreamTimeouts } from "../runtime/limits.js";
 import { NetworkSelector } from "../proxy/transport/network.js";
 import { RelayCircuitBreaker } from "../proxy/transport/relay-circuit.js";
 import type { RuntimeConfig } from "../runtime/runtime.js";
@@ -237,6 +238,16 @@ export async function createProxyPort(
   const repositories = routeRepositories ?? createConfigRepositories(pool);
   const relaySecretService = createRelaySecretService(pool);
   const accountManager = createAccountManager();
+  // Holds back a provider whose recent attempts mostly failed, so requests reach a fallback first.
+  const providerCircuit = new ProviderCircuit({
+    onChange: (providerId, open, detail) => {
+      const msg = open
+        ? `circuit open | ${providerId} | ${detail.failures}/${detail.attempts} attempts failed in the last minute | tried last for 60s`
+        : `circuit closed | ${providerId} | recovered`;
+      console.warn(`[router] ${msg}`);
+      void telemetry?.writeLogs([{ level: open ? "warn" : "info", scope: "routing", msg, context: { event: open ? "circuit_open" : "circuit_closed", providerId, ...detail } }]).catch(() => {});
+    },
+  });
   const admission = new ApiKeyAdmission({
     consumeOneTimeTokens: (id, tokens) => {
       const montanaRuntime = getMontanaConfigRuntime();
@@ -285,8 +296,8 @@ export async function createProxyPort(
   })();
   const requestLimits = {
     maxBodyBytes: runtimeMemoryLimits.requestBodyBytes,
-    connectTimeoutMs: 30_000,
-    firstByteTimeoutMs: 60_000,
+    connectTimeoutMs: upstreamTimeouts.connectMs,
+    firstByteTimeoutMs: upstreamTimeouts.firstByteMs,
     idleTimeoutMs: 60_000,
     totalTimeoutMs: 10 * 60_000,
   } as const;
@@ -367,12 +378,17 @@ export async function createProxyPort(
     telemetry: telemetryWriter,
     onRouteFailure: async (candidate: import("../proxy/types/routing.js").RouteCandidate, error: import("../proxy/types/error-types.js").InternalFailure, selected: import("../proxy/request/prepare.js").RouteAttemptSelection | null) => {
       await recordRouteCooldown(accountManager, candidate, error, selected?.accountId);
+      if (countsAgainstProvider(error)) providerCircuit.record(candidate.providerId, true);
       if (error.routeScope === "proxy" && selected?.proxyId !== null && selected?.proxyId !== undefined && relayIds.has(selected.proxyId)) {
         relayCircuit.recordFailure(selected.proxyId);
       }
     },
     onRouteSuccess: async (candidate: import("../proxy/types/routing.js").RouteCandidate, selected: import("../proxy/request/prepare.js").RouteAttemptSelection | null) => {
-      if (selected?.accountId !== null && selected?.accountId !== undefined) await accountManager.clearModelLock(selected.accountId, candidate.modelId);
+      if (selected?.accountId !== null && selected?.accountId !== undefined) {
+        await accountManager.clearModelLock(selected.accountId, candidate.modelId);
+        await accountManager.recordSuccess(selected.accountId);
+      }
+      providerCircuit.record(candidate.providerId, false);
       if (selected?.proxyId !== null && selected?.proxyId !== undefined && relayIds.has(selected.proxyId)) {
         relayCircuit.recordSuccess(selected.proxyId);
       }
@@ -458,6 +474,11 @@ export async function createProxyPort(
           ? orderAccountsForConversation(conversationKey, accounts as unknown as ReadonlyArray<{ readonly accountId: string }>) as unknown as readonly T[]
           : providerRouting.orderAccounts(providerId, accounts);
       let plan = createRoutePlan({ requestedModel: mappedModel, snapshot, affinityKey: affinity, rotationTick, orderAccounts, sourceSurface: request.sourceSurface, stream: request.stream, requiredCapabilities, rawRequestedModel: request.model, mappedModel, routeSessionStore });
+      // A rebranded name may list fallback models; their routes queue behind the main target's.
+      if (rebrand?.kind === "target" && rebrand.fallbacks.length > 0) {
+        const fallbackPlans = rebrand.fallbacks.map((fallback) => createRoutePlan({ requestedModel: fallback, snapshot, affinityKey: affinity, rotationTick, orderAccounts, sourceSurface: request.sourceSurface, stream: request.stream, requiredCapabilities, rawRequestedModel: request.model, mappedModel: fallback, routeSessionStore }));
+        plan = withFallbackRoutes(plan, fallbackPlans);
+      }
       if (request.tools.some(isWebSearchTool)) {
         plan = { ...plan, webSearch: true } as typeof plan;
         const firstCandidate = plan.candidates[0];
@@ -479,7 +500,7 @@ export async function createProxyPort(
           }
         }
       }
-      return { ...plan, candidates: Object.freeze([...deprioritizeCoolingCandidates(plan.candidates, accountManager)]) } as typeof plan;
+      return { ...plan, candidates: Object.freeze([...deprioritizeOpenProviders(deprioritizeCoolingCandidates(plan.candidates, accountManager), providerCircuit)]) } as typeof plan;
     },
   } as unknown as import("../proxy/request/prepare.js").ProxyRequestDependencies;
   let passthroughRouteDependencies: import("../proxy/request/prepare.js").ProxyRequestDependencies | null = routeDependencies;

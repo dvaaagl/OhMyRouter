@@ -18,6 +18,8 @@ interface Entry {
   contextLength: number;
   maxOutput: number;
   vision: boolean;
+  /** Real models tried in order when every key of `target` fails. */
+  fallbacks?: string[];
 }
 
 interface Config {
@@ -30,6 +32,9 @@ interface RebrandingResponse extends Config {
   readonly hidden: readonly string[];
   readonly catalog: readonly CatalogModel[];
 }
+
+/** Splits "a/b, c/d" into a clean list of up to four models. */
+const parseFallbackList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((item) => item.trim()).filter((item) => item.length > 0))].slice(0, 4);
 
 const blank = (): Entry => ({ id: "", target: "", name: "", contextLength: 0, maxOutput: 0, vision: false });
 
@@ -120,6 +125,17 @@ export function RebrandingPage() {
                 <div className="w-36"><Label htmlFor={`rebrand-context-${index}`}>Context shown</Label><Input id={`rebrand-context-${index}`} type="number" min={0} placeholder="Auto" value={entry.contextLength || ""} onChange={(event) => update(index, { contextLength: Number(event.target.value) })} /></div>
                 <div className="w-36"><Label htmlFor={`rebrand-output-${index}`}>Max output shown</Label><Input id={`rebrand-output-${index}`} type="number" min={0} placeholder="Auto" value={entry.maxOutput || ""} onChange={(event) => update(index, { maxOutput: Number(event.target.value) })} /></div>
                 <label className="flex h-10 items-center gap-2 text-sm"><input type="checkbox" checked={entry.vision} onChange={(event) => update(index, { vision: event.target.checked })} /> Vision</label>
+                <div className="min-w-[16rem] flex-1">
+                  <Label htmlFor={`rebrand-fallbacks-${index}`}>Fallback models</Label>
+                  <Input
+                    id={`rebrand-fallbacks-${index}`}
+                    key={`${index}:${(entry.fallbacks ?? []).join(",")}`}
+                    list="rebrand-active-models"
+                    placeholder="provider/model, provider/model"
+                    defaultValue={(entry.fallbacks ?? []).join(", ")}
+                    onBlur={(event) => update(index, { fallbacks: parseFallbackList(event.target.value).filter((item) => item !== entry.target) })}
+                  />
+                </div>
                 {hidden.has(entry.id) && <Badge tone="warn">Hidden: no active key or model is off</Badge>}
                 <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-label={`Remove ${entry.id || `row ${index + 1}`}`} onClick={() => setDraft({ ...draft, entries: draft.entries.filter((_, i) => i !== index) })}><X size={14} /> Remove</Button>
               </div>
@@ -129,7 +145,8 @@ export function RebrandingPage() {
             <Button type="button" variant="secondary" size="sm" onClick={() => setDraft({ ...draft, entries: [...draft.entries, blank()] })}><Plus size={12} /> Add model</Button>
             <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save settings"}</Button>
           </div>
-          <p className="text-xs text-[var(--text-3)]">Context and max output are only what customers are told. The real model's limits still apply.</p>
+          <datalist id="rebrand-active-models">{catalog.map((model) => <option key={model.id} value={model.id} />)}</datalist>
+          <p className="text-xs text-[var(--text-3)]">Context and max output are only what customers are told. The real model's limits still apply. Fallback models (up to 4) are tried in order when every key of the real model fails.</p>
         </div>
       </Card>
     </form>

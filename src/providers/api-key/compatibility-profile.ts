@@ -10,6 +10,8 @@ export function compatibilityProfileFrom(value: unknown): CompatibilityProfile |
     requestRules?: readonly CompatibilityRequestRule[];
     responseMetadata?: readonly ("request-id" | "system-fingerprint" | "service-tier" | "model")[];
     upstreamStream?: boolean;
+    connectTimeoutMs?: number;
+    firstByteTimeoutMs?: number;
   } = {};
   const query = stringRecord(value.query, 128, 2_048);
   if (value.query !== undefined && query === undefined) return undefined;
@@ -33,7 +35,22 @@ export function compatibilityProfileFrom(value: unknown): CompatibilityProfile |
   if (value.requestRules !== undefined && requestRules === undefined) return undefined;
   if (requestRules !== undefined) profile.requestRules = requestRules;
   if (value.upstreamStream === true) profile.upstreamStream = true;
+  const connectTimeoutMs = timeoutMs(value.connectTimeoutMs);
+  if (connectTimeoutMs !== undefined) profile.connectTimeoutMs = connectTimeoutMs;
+  const firstByteTimeoutMs = timeoutMs(value.firstByteTimeoutMs);
+  if (firstByteTimeoutMs !== undefined) profile.firstByteTimeoutMs = firstByteTimeoutMs;
   return Object.keys(profile).length === 0 ? undefined : profile;
+}
+
+/**
+ * Reads a per-provider timeout, clamped to 2–300 seconds; anything that is not a finite number is ignored.
+ *
+ * @param value Untrusted value in milliseconds.
+ * @returns The clamped timeout, or undefined.
+ */
+function timeoutMs(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.min(300_000, Math.max(2_000, Math.round(value)));
 }
 
 export function anthropicProfileFrom(value: unknown): AnthropicCompatibilityProfile | undefined {

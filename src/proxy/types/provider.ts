@@ -362,6 +362,13 @@ export interface CompatibilityProfile {
    * complete, so long answers would otherwise hit connect or gateway timeouts.
    */
   readonly upstreamStream?: boolean;
+  /**
+   * Per-provider override of the wait for response headers, in ms (2,000–300,000). Raise it for
+   * upstreams that send headers late on long prompts; lower it to give up on a dead endpoint sooner.
+   */
+  readonly connectTimeoutMs?: number;
+  /** Per-provider override of the wait for the first body byte after headers, in ms (2,000–300,000). */
+  readonly firstByteTimeoutMs?: number;
 }
 
 export type AnthropicBetaName =

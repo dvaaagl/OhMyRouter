@@ -13,6 +13,7 @@ services:
       dockerfile: Dockerfile
     image: omop-router:latest
     restart: unless-stopped
+    mem_limit: 1g
     init: true
     env_file: .env
     volumes:

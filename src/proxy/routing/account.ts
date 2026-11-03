@@ -505,6 +505,21 @@ export function cooldownDurationMs(kind: CooldownKind): number {
   return 30 * 1000;
 }
 
+const QUOTA_COOLDOWN_BASE_MS = 60 * 1000;
+const QUOTA_COOLDOWN_MAX_MS = 30 * 60 * 1000;
+
+/**
+ * Cooldown for an exhausted quota, doubling with each failure in a row: 1, 2, 4, 8, 16, then 30 minutes.
+ * A spent key would otherwise be tried first again every minute and cost each of those requests a failed attempt.
+ *
+ * @param strikes Quota failures in a row, starting at 1.
+ * @returns Cooldown in milliseconds.
+ */
+export function quotaCooldownMs(strikes: number): number {
+  const exponent = Math.max(0, Math.min(10, Math.floor(strikes) - 1));
+  return Math.min(QUOTA_COOLDOWN_MAX_MS, QUOTA_COOLDOWN_BASE_MS * 2 ** exponent);
+}
+
 // ---------------------------------------------------------------------------
 // Bounded in-memory health/cooldown cache (local fallback when Redis absent)
 // ---------------------------------------------------------------------------
@@ -521,6 +536,8 @@ interface HealthEntry {
 export class AccountManager {
   private readonly health = new Map<string, HealthEntry>();
   private readonly locks = new Map<string, number | null>();
+  /** Quota failures in a row, per account or per account and model. */
+  private readonly quotaStrikes = new Map<string, number>();
 
   constructor(private readonly ports: AccountEligibilityPorts | null) {}
 
@@ -535,6 +552,15 @@ export class AccountManager {
       const keys = [...this.locks.keys()].slice(0, toDelete);
       for (const k of keys) this.locks.delete(k);
     }
+    if (this.quotaStrikes.size > MAX_TRACKED_LOCKS) {
+      const keys = [...this.quotaStrikes.keys()].slice(0, this.quotaStrikes.size - MAX_TRACKED_LOCKS);
+      for (const k of keys) this.quotaStrikes.delete(k);
+    }
+  }
+
+  /** Quota failures in a row recorded for this account, or this account and model. */
+  quotaStrikesOf(accountId: string, modelId?: string): number {
+    return this.quotaStrikes.get(modelId === undefined ? accountId : `${accountId}:${modelId}`) ?? 0;
   }
 
   isHealthy(accountId: string, nowMs: number): boolean {
@@ -581,6 +607,7 @@ export class AccountManager {
   }
 
   async recordSuccess(accountId: string): Promise<void> {
+    this.quotaStrikes.delete(accountId);
     this.health.set(accountId, { status: "healthy", cooldownUntilMs: null, consecutiveFailures: 0 });
     if (this.ports) await this.ports.setHealth(accountId, { status: "healthy", cooldownUntil: null, consecutiveFailures: 0, updatedAt: new Date().toISOString() });
     this.evictIfNeeded();
@@ -588,7 +615,13 @@ export class AccountManager {
 
   async recordFailure(accountId: string, kind: ApplicationErrorKind, failureCode?: ProviderFailureCode, modelId?: string): Promise<void> {
     const cooldownKind = classifyCooldown(kind, failureCode);
-    const duration = cooldownDurationMs(cooldownKind);
+    let duration = cooldownDurationMs(cooldownKind);
+    if (kind === "quota_exceeded") {
+      const strikeKey = modelId ? `${accountId}:${modelId}` : accountId;
+      const strikes = (this.quotaStrikes.get(strikeKey) ?? 0) + 1;
+      this.quotaStrikes.set(strikeKey, strikes);
+      duration = quotaCooldownMs(strikes);
+    }
     const untilMs = Date.now() + duration;
     const status: RouteStatus = cooldownKind === "permanent" ? "error" : "cooling_down";
     if (modelId && cooldownKind !== "permanent") {
@@ -605,6 +638,7 @@ export class AccountManager {
 
   async clearModelLock(accountId: string, modelId: string): Promise<void> {
     this.locks.delete(`${accountId}:${modelId}`);
+    this.quotaStrikes.delete(`${accountId}:${modelId}`);
     if (this.ports) await this.ports.setModelLock(accountId, modelId, { lockedUntil: null, reason: null });
   }
 
@@ -623,6 +657,7 @@ export function createAccountManager(ports: AccountEligibilityPorts | null = nul
 
 /**
  * Remembers that a key hit its rate or quota limit for one model, so later requests try other keys first.
+ * A 402 means the key's balance is spent, which no model on that key can use, so it cools down the whole key.
  * Authentication failures are left out: a 24-hour lock would outlive a token refresh or a replaced key.
  *
  * @param manager Cooldown state.
@@ -634,11 +669,15 @@ export function createAccountManager(ports: AccountEligibilityPorts | null = nul
 export async function recordRouteCooldown(
   manager: AccountManager,
   candidate: { readonly modelId: string },
-  error: { readonly kind: ApplicationErrorKind; readonly routeScope: string | null },
+  error: { readonly kind: ApplicationErrorKind; readonly routeScope: string | null; readonly statusCode?: number | null },
   accountId: string | null | undefined,
 ): Promise<void> {
   if (accountId === null || accountId === undefined || error.routeScope !== "account") return;
   if (error.kind !== "provider_rate_limited" && error.kind !== "quota_exceeded") return;
+  if (error.kind === "quota_exceeded" && error.statusCode === 402) {
+    await manager.recordFailure(accountId, error.kind);
+    return;
+  }
   await manager.recordFailure(accountId, error.kind, undefined, candidate.modelId);
 }
 

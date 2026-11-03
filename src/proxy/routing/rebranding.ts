@@ -7,6 +7,11 @@ export interface RebrandEntry {
   readonly contextLength: number;
   readonly maxOutput: number;
   readonly vision: boolean;
+  /**
+   * Real models tried, in order, after every key of `target` has failed. Each looks like `provider/model`.
+   * Lets one customer-facing name survive one provider going down.
+   */
+  readonly fallbacks?: readonly string[];
 }
 
 /** Stored rebranding settings. */
@@ -19,11 +24,13 @@ export interface RebrandConfig {
 /** What to do with a model name a customer requested. */
 export type RebrandDecision =
   | { readonly kind: "inactive" }
-  | { readonly kind: "target"; readonly target: string }
+  | { readonly kind: "target"; readonly target: string; readonly fallbacks: readonly string[] }
   | { readonly kind: "not_found" };
 
 const SETTING_KEY = "rebranding";
 const MAX_ENTRIES = 1000;
+const MAX_FALLBACKS = 4;
+const QUALIFIED_MODEL = /^[^/\s]+\/\S+$/;
 const EMPTY: RebrandConfig = { enabled: false, brand: "", entries: [] };
 
 const whole = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 100_000_000 ? value : 0);
@@ -47,16 +54,40 @@ export function parseRebrandConfig(input: unknown): RebrandConfig | string {
     const id = typeof row.id === "string" ? row.id.trim() : "";
     const target = typeof row.target === "string" ? row.target.trim() : "";
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(id)) return `row ${index + 1}: the model name can only use letters, numbers, and . _ : / -`;
-    if (!/^[^/\s]+\/\S+$/.test(target)) return `row ${index + 1}: the target must look like provider/model`;
+    if (!QUALIFIED_MODEL.test(target)) return `row ${index + 1}: the target must look like provider/model`;
     if (id === target) return `row ${index + 1}: the model name must differ from its target`;
     if (seen.has(id)) return `row ${index + 1}: "${id}" is already used`;
     seen.add(id);
+    const fallbacks = parseFallbacks(row.fallbacks, target);
+    if (typeof fallbacks === "string") return `row ${index + 1}: ${fallbacks}`;
     const capabilities = (typeof row.capabilities === "object" && row.capabilities !== null ? row.capabilities : {}) as Record<string, unknown>;
-    clean.push({ id, target, name: typeof row.name === "string" ? row.name.trim().slice(0, 80) : "", contextLength: whole(row.contextLength), maxOutput: whole(row.maxOutput), vision: row.vision === true || capabilities.vision === true });
+    clean.push({ id, target, name: typeof row.name === "string" ? row.name.trim().slice(0, 80) : "", contextLength: whole(row.contextLength), maxOutput: whole(row.maxOutput), vision: row.vision === true || capabilities.vision === true, ...(fallbacks.length > 0 ? { fallbacks } : {}) });
   }
   // An active empty list would publish no models and block every request.
   if (enabled && clean.length === 0) return "add at least one model before enabling rebranding";
   return { enabled, brand: typeof brand === "string" ? brand.trim().slice(0, 60) : "", entries: clean };
+}
+
+/**
+ * Validates a row's fallback list: up to four distinct `provider/model` values, none equal to the target.
+ *
+ * @param value Untrusted list, or nothing.
+ * @param target The row's main target.
+ * @returns The clean list, or an error message.
+ */
+function parseFallbacks(value: unknown, target: string): readonly string[] | string {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return "fallbacks must be a list";
+  const clean: string[] = [];
+  for (const raw of value) {
+    const fallback = typeof raw === "string" ? raw.trim() : "";
+    if (fallback.length === 0) continue;
+    if (!QUALIFIED_MODEL.test(fallback)) return `fallback "${fallback}" must look like provider/model`;
+    if (fallback === target || clean.includes(fallback)) continue;
+    clean.push(fallback);
+  }
+  if (clean.length > MAX_FALLBACKS) return `at most ${MAX_FALLBACKS} fallbacks are allowed`;
+  return clean;
 }
 
 type Pool = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, unknown>>>;
@@ -122,8 +153,32 @@ export class RebrandingStore {
   resolve(model: string): RebrandDecision {
     if (!this.isActive()) return { kind: "inactive" };
     const entry = this.byId.get(model);
-    return entry === undefined ? { kind: "not_found" } : { kind: "target", target: entry.target };
+    return entry === undefined ? { kind: "not_found" } : { kind: "target", target: entry.target, fallbacks: entry.fallbacks ?? [] };
   }
+}
+
+/**
+ * Appends fallback routes after a rebranded target's own routes, in fallback order, skipping duplicates.
+ * When the target has no usable route, the first fallback plan with routes becomes the base, so the
+ * returned plan's metadata describes something that can answer.
+ *
+ * @param plan Route plan for the target.
+ * @param fallbackPlans Route plans for each fallback, in order.
+ * @returns The combined plan; the input plan unchanged when no fallback adds a route.
+ */
+export function withFallbackRoutes<C extends { readonly id: string }, P extends { readonly candidates: readonly C[] }>(plan: P, fallbackPlans: readonly P[]): P {
+  const seen = new Set(plan.candidates.map((candidate) => candidate.id));
+  const extra: C[] = [];
+  for (const fallbackPlan of fallbackPlans) {
+    for (const candidate of fallbackPlan.candidates) {
+      if (seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      extra.push(candidate);
+    }
+  }
+  if (extra.length === 0) return plan;
+  const base = plan.candidates.length === 0 ? (fallbackPlans.find((item) => item.candidates.length > 0) ?? plan) : plan;
+  return { ...base, candidates: Object.freeze([...plan.candidates, ...extra]) };
 }
 
 const instances = new WeakMap<object, RebrandingStore>();

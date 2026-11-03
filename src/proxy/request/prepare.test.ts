@@ -69,3 +69,39 @@ describe("prepareProxyRequest production compression", () => {
     expect((prepared.request.messages[1]?.content[0] as { text: string }).text).toBe("client developer");
   });
 });
+
+describe("normalizeProviderError request validation", () => {
+  test("keeps a request validation error a 400 with its own message", async () => {
+    const { normalizeProviderError } = await import("./prepare.js");
+    const { protocolError } = await import("../errors.js");
+    const failure = normalizeProviderError(protocolError("messages[0].content", "content must be a string or an array"));
+    expect(failure.kind).toBe("invalid_request");
+    expect(failure.statusCode).toBe(400);
+    expect(failure.retryable).toBe(false);
+    expect(failure.safeMessage).toContain("content must be a string or an array");
+    expect(failure.safeMessage).not.toContain("[object Object]");
+  });
+
+  test("a broken body thrown from prepare is a client error, not a 502", async () => {
+    const { normalizeProviderError } = await import("./prepare.js");
+    let thrown: unknown = null;
+    try {
+      await prepareProxyRequest({
+        request: { endpoint: "/v1/chat/completions", surface: "openai-chat", headers: new Headers({ "content-type": "application/json" }), body: "{\"model\":\"m\",\"messages\":[", signal: new AbortController().signal },
+        authorization: { apiKeyId: null, trustedIdentity: null },
+      }, {
+        requestLimits: { maxBodyBytes: 1024 * 1024, connectTimeoutMs: 30_000, firstByteTimeoutMs: 60_000, idleTimeoutMs: 60_000, totalTimeoutMs: 600_000 },
+        providers: { get: () => undefined },
+        accounts: new CredentialSelector({ getCredential: async () => null }),
+        network: new NetworkSelector(),
+        accountCandidates: async () => [],
+        resolveRoutes: async () => ({ affinity: { namespace: "api_key", value: "test" }, candidates: [], diagnostics: [], snapshotRevision: 1 }),
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    const failure = normalizeProviderError(thrown);
+    expect(failure.statusCode).toBe(400);
+    expect(failure.kind).toBe("invalid_request");
+  });
+});

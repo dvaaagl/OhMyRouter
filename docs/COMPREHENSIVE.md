@@ -528,6 +528,30 @@ CARTETHYIA_RATE_LIMIT_WINDOW_MS=60000   # [1_000-86_400_000] fallback 60000 (60s
 
 Owned by `src/runtime/runtime.ts:resolveLimits` and `src/runtime/limits.ts:runtimeMemoryLimits` (`boundedIntegerFromEnv` 100 / 60000). `.env.example` lists them under “Global rate limit” as commented overrides (`#CARTETHYIA_RATE_LIMIT_MAX_REQUESTS=200` / `#CARTETHYIA_RATE_LIMIT_WINDOW_MS=60000` in the template — runtime default is 100/60000, template shows a common operator override). Not to be confused with per-IP `BRUTEFORCE_*/SUSPICIOUS_*/OPEN_ENDPOINT_RATE_LIMIT_PER_MIN/CONSOLE_RATE_LIMIT_PER_MIN` in “Security and rate limits” which are `src/api/guard.ts` + `src/persistence/repositories/security.ts`.
 
+
+## Upstream failover waits
+
+```dotenv
+CARTETHYIA_CONNECT_TIMEOUT_MS=10000      # [2_000-60_000] fallback 10000 (10s)
+CARTETHYIA_FIRST_BYTE_TIMEOUT_MS=30000   # [5_000-300_000] fallback 30000 (30s)
+```
+
+Owned by `src/runtime/limits.ts:upstreamTimeouts` (`boundedInteger`) and consumed as `requestLimits.connectTimeoutMs` / `firstByteTimeoutMs` in `src/bootstrap/proxy-port.ts`, which every adapter passes to `AbortCoordinator`. They bound how long one upstream attempt may stall before the router fails over to the next route: the connect wait runs from sending the request until response headers arrive (including any egress proxy, and upstreams that hold headers back on long prompts), the first-byte wait covers the first body byte after the headers. Previously hard-coded at 30s / 60s, which held buyers for the full wait whenever an upstream or proxy hung. Keep the first-byte wait generous — very large prompts legitimately take a while to start, and a request cut before its first byte is retried elsewhere. Idle (60s) and total (10min) stream limits are unchanged. `.env.example` lists both under “Upstream failover waits”. A custom provider can override either for itself with `connectTimeoutMs` / `firstByteTimeoutMs` in its compatibility profile (`src/providers/api-key/compatibility-profile.ts`, clamped 2s–300s), read in `src/providers/api-key/custom-provider.ts`.
+
+Routing resilience, wired in `src/bootstrap/proxy-port.ts`:
+
+| Mechanism | Owner | Rule |
+|---|---|---|
+| Quota cooldown | `src/proxy/routing/account.ts` (`quotaCooldownMs`, `recordRouteCooldown`) | `quota_exceeded` doubles from 1 min to a 30 min cap per strike; a 402 locks the whole key, a 429 one model; success resets |
+| Provider circuit | `src/proxy/routing/provider-circuit.ts` | ≥8 attempts and ≥60% provider-wide failures in 60s → provider routes go last for 60s; one success closes |
+| Rebrand fallbacks | `src/proxy/routing/rebranding.ts` (`fallbacks`) | Up to 4 `provider/model` routes appended after the target's routes |
+
+```text
+plan = target routes + fallback routes
+     -> deprioritizeCoolingCandidates (cooling keys last)
+     -> deprioritizeOpenProviders (open providers last)
+```
+
 ## Memory-constrained mode
 
 ```dotenv

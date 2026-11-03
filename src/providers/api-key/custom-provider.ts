@@ -149,8 +149,8 @@ export class CustomProviderAdapter implements Adapter {
     const url = compatibilityUrl(baseUrl, anthropic ? "/messages" : "/chat/completions", record.compatibility);
     await assertPublicUrlAtDispatch(url, { label: `Custom provider "${record.name}" base URL` });
     const coordinator = new AbortCoordinator(input.signal, {
-      connectTimeoutMs: input.request.limits.connectTimeoutMs,
-      firstByteTimeoutMs: input.request.limits.firstByteTimeoutMs,
+      connectTimeoutMs: record.compatibility?.connectTimeoutMs ?? input.request.limits.connectTimeoutMs,
+      firstByteTimeoutMs: record.compatibility?.firstByteTimeoutMs ?? input.request.limits.firstByteTimeoutMs,
       idleTimeoutMs: input.request.limits.idleTimeoutMs,
       totalTimeoutMs: Math.min(input.request.limits.totalTimeoutMs, Math.max(1, Math.min(300, record.timeoutSeconds)) * 1000),
     });

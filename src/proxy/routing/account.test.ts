@@ -42,3 +42,49 @@ describe("AccountHealthManager — LRU cache caps", () => {
     expect(await manager.isUsable("acct-1")).toBe(false);
   });
 });
+
+describe("quota cooldown escalation", () => {
+  const target = { providerId: "river", modelId: "m1", surface: "openai-chat", upstreamModelId: "m1", contextWindowTokens: null } as const;
+
+  test("doubles per strike and caps at 30 minutes", async () => {
+    const { quotaCooldownMs } = await import("./account.js");
+    expect(quotaCooldownMs(1)).toBe(60_000);
+    expect(quotaCooldownMs(2)).toBe(120_000);
+    expect(quotaCooldownMs(5)).toBe(16 * 60_000);
+    expect(quotaCooldownMs(6)).toBe(30 * 60_000);
+    expect(quotaCooldownMs(50)).toBe(30 * 60_000);
+  });
+
+  test("a 402 cools down the whole key, for every model", async () => {
+    const { createAccountManager, recordRouteCooldown } = await import("./account.js");
+    const manager = createAccountManager();
+    await recordRouteCooldown(manager, { modelId: "m1" }, { kind: "quota_exceeded", routeScope: "account", statusCode: 402 }, "acc-1");
+    const now = Date.now();
+    expect(manager.isEligible("acc-1", target, now)).toBe(false);
+    expect(manager.isEligible("acc-1", { ...target, modelId: "other" }, now)).toBe(false);
+    expect(manager.isEligible("acc-1", target, now + 61_000)).toBe(true);
+  });
+
+  test("repeated 402s lengthen the cooldown and a success resets it", async () => {
+    const { createAccountManager, recordRouteCooldown } = await import("./account.js");
+    const manager = createAccountManager();
+    for (let i = 0; i < 3; i++) await recordRouteCooldown(manager, { modelId: "m1" }, { kind: "quota_exceeded", routeScope: "account", statusCode: 402 }, "acc-1");
+    expect(manager.quotaStrikesOf("acc-1")).toBe(3);
+    expect(manager.isEligible("acc-1", target, Date.now() + 3 * 60_000)).toBe(false);
+    expect(manager.isEligible("acc-1", target, Date.now() + 4 * 60_000 + 1_000)).toBe(true);
+    await manager.recordSuccess("acc-1");
+    expect(manager.quotaStrikesOf("acc-1")).toBe(0);
+    expect(manager.isEligible("acc-1", target, Date.now())).toBe(true);
+  });
+
+  test("a 429 quota stays per model and a plain rate limit does not escalate", async () => {
+    const { createAccountManager, recordRouteCooldown } = await import("./account.js");
+    const manager = createAccountManager();
+    await recordRouteCooldown(manager, { modelId: "m1" }, { kind: "quota_exceeded", routeScope: "account", statusCode: 429 }, "acc-2");
+    expect(manager.isEligible("acc-2", target, Date.now())).toBe(false);
+    expect(manager.isEligible("acc-2", { ...target, modelId: "other" }, Date.now())).toBe(true);
+    for (let i = 0; i < 4; i++) await recordRouteCooldown(manager, { modelId: "m2" }, { kind: "provider_rate_limited", routeScope: "account", statusCode: 429 }, "acc-2");
+    expect(manager.quotaStrikesOf("acc-2", "m2")).toBe(0);
+    expect(manager.isEligible("acc-2", { ...target, modelId: "m2" }, Date.now() + 61_000)).toBe(true);
+  });
+});

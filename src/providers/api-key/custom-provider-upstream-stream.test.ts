@@ -76,3 +76,28 @@ test("without upstreamStream a non-stream client stays non-stream upstream", asy
   expect(sentBody!.stream === true).toBe(false);
   expect(output.mode).toBe("non_stream");
 });
+
+test("compatibility profile keeps per-provider timeouts, clamped to 2-300 s", () => {
+  expect(compatibilityProfileFrom({ connectTimeoutMs: 20_000, firstByteTimeoutMs: 45_000 })).toEqual({ connectTimeoutMs: 20_000, firstByteTimeoutMs: 45_000 });
+  expect(compatibilityProfileFrom({ connectTimeoutMs: 10 })?.connectTimeoutMs).toBe(2_000);
+  expect(compatibilityProfileFrom({ firstByteTimeoutMs: 9_999_999 })?.firstByteTimeoutMs).toBe(300_000);
+  expect(compatibilityProfileFrom({ connectTimeoutMs: "20000" })).toBeUndefined();
+});
+
+test("a provider's connectTimeoutMs overrides the global header wait", async () => {
+  globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  })) as unknown as typeof fetch;
+  const started = Date.now();
+  let failed = false;
+  try {
+    await adapterFor({ connectTimeoutMs: 2_000 }).call(chatRequest(true));
+  } catch {
+    failed = true;
+  }
+  const elapsed = Date.now() - started;
+  expect(failed).toBe(true);
+  // The global limit in this file is 5 s; the provider override must win.
+  expect(elapsed).toBeGreaterThanOrEqual(1_900);
+  expect(elapsed).toBeLessThan(4_500);
+}, 10_000);

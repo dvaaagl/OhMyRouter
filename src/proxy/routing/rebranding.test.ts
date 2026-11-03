@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createPublicPorts } from "../../bootstrap/public-ports.js";
 import type { PostgresPool } from "../../persistence/pool.js";
 import type { ProviderRegistry } from "../../providers/registry.js";
-import { parseRebrandConfig, rebrandingFor, RebrandingStore } from "./rebranding.js";
+import { parseRebrandConfig, rebrandingFor, RebrandingStore, withFallbackRoutes } from "./rebranding.js";
 
 const entry = { id: "brand-1", target: "real/model-a" };
 
@@ -28,11 +28,27 @@ describe("rebranding config", () => {
   });
 });
 
+describe("rebranding fallbacks", () => {
+  test("keeps a clean, ordered fallback list and resolves it", async () => {
+    const parsed = parseRebrandConfig({ enabled: true, entries: [{ ...entry, fallbacks: [" alt/model-b ", "real/model-a", "alt/model-b", "", "other/model-c"] }] });
+    expect(parsed).toEqual({ enabled: true, brand: "", entries: [{ id: "brand-1", target: "real/model-a", name: "", contextLength: 0, maxOutput: 0, vision: false, fallbacks: ["alt/model-b", "other/model-c"] }] });
+    const store = storeWith(JSON.stringify(parsed));
+    await store.load();
+    expect(store.resolve("brand-1")).toEqual({ kind: "target", target: "real/model-a", fallbacks: ["alt/model-b", "other/model-c"] });
+  });
+
+  test("refuses malformed or too many fallbacks", () => {
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ ...entry, fallbacks: "alt/model-b" }] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ ...entry, fallbacks: ["no-provider"] }] })).toBe("string");
+    expect(typeof parseRebrandConfig({ enabled: false, entries: [{ ...entry, fallbacks: ["a/1", "b/2", "c/3", "d/4", "e/5"] }] })).toBe("string");
+  });
+});
+
 describe("rebranding store", () => {
   test("translates listed names and refuses everything else, including real names", async () => {
     const store = storeWith(JSON.stringify({ enabled: true, entries: [entry] }));
     await store.load();
-    expect(store.resolve("brand-1")).toEqual({ kind: "target", target: "real/model-a" });
+    expect(store.resolve("brand-1")).toEqual({ kind: "target", target: "real/model-a", fallbacks: [] });
     expect(store.resolve("real/model-a")).toEqual({ kind: "not_found" });
   });
 
@@ -90,5 +106,26 @@ describe("customer-facing lists", () => {
   test("uses the default brand when none is set", async () => {
     const port = await ports([{ id: "good", target: "real/model-a" }]);
     expect((await port.models.list({ apiKeyId: "k" }))[0]?.owned_by).toBe("omop");
+  });
+});
+
+describe("withFallbackRoutes", () => {
+  const plan = (requestedModel: string, ids: string[]) => ({ requestedModel, candidates: ids.map((id) => ({ id, providerId: id.split("/")[0] ?? "" })) });
+
+  test("queues fallback routes after the target's, in order, without duplicates", () => {
+    const merged = withFallbackRoutes(plan("main", ["river/a::k1", "river/a::k2"]), [plan("fb1", ["free/b::x", "river/a::k1"]), plan("fb2", ["river/c::k1"])]);
+    expect(merged.candidates.map((c) => c.id)).toEqual(["river/a::k1", "river/a::k2", "free/b::x", "river/c::k1"]);
+    expect(merged.requestedModel).toBe("main");
+  });
+
+  test("uses the first working fallback as the base when the target has no route", () => {
+    const merged = withFallbackRoutes(plan("main", []), [plan("empty", []), plan("fb2", ["free/b::x"])]);
+    expect(merged.candidates.map((c) => c.id)).toEqual(["free/b::x"]);
+    expect(merged.requestedModel).toBe("fb2");
+  });
+
+  test("returns the plan unchanged when fallbacks add nothing", () => {
+    const original = plan("main", ["river/a::k1"]);
+    expect(withFallbackRoutes(original, [plan("fb", ["river/a::k1"])])).toBe(original);
   });
 });

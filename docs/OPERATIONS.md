@@ -488,6 +488,9 @@ Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_ADMIN_IDS` to r
 - **Off:** each request starts from the first key, unless that provider is set to round-robin.
 - **Key order:** priority, then creation time.
 - **Failover, in both modes:** a key that is out of balance, rate limited, or rejected moves the same request to the next key, up to 30 attempts within the request deadline. Failures not caused by the key, such as provider outages, keep the `maxAttempts` budget. A response that has started streaming is never retried.
+- **Quota cooldown:** a key that runs out of quota cools down for 1 minute, doubling with each further quota failure in a row (2, 4, 8, 16, then 30 minutes) until it succeeds again. A 402 (balance spent) cools down the whole key; a 429 quota cools down only that model on the key. Plain rate limits stay at 1 minute. A cooling key is still tried as a last resort, so a provider with one key keeps answering.
+- **Provider circuit:** when at least 8 attempts to one provider in the last minute ran and 60% or more failed for provider-wide reasons (network, timeouts, 5xx, provider unavailable), that provider's routes move behind every other route for 60 seconds. One success closes it at once. It never removes the only route. Opening and closing are logged under scope `routing` (`circuit open` / `circuit closed`). State is per process, in memory.
+- **Per-provider waits:** a custom provider's compatibility profile may set `connectTimeoutMs` (wait for response headers) and `firstByteTimeoutMs` (wait for the first body byte), each clamped to 2,000–300,000 ms. They override `CARTETHYIA_CONNECT_TIMEOUT_MS` / `CARTETHYIA_FIRST_BYTE_TIMEOUT_MS` for that provider only. Raise them for upstreams that send headers late on long prompts; lower them to give up on a dead endpoint sooner.
 
 ## Model rebranding
 
@@ -498,6 +501,7 @@ Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_ADMIN_IDS` to r
 - **Safe fallback:** disabled, empty, corrupt, or invalid settings fall back to the normal catalog.
 - **Responses:** the `model` field reports the customer's name. Generated text is not changed, so a model can still name itself if asked.
 - **Advertised values:** context and max output are informational; the target's real limits apply. A context of 0 uses the provider catalog when known.
+- **Fallback models:** each entry may list up to four `fallbacks` (`provider/model`). Their routes are queued behind the target's, in order, so when every key of the target fails the same request continues on the next model. A name stays listed while its target or any fallback can answer. Fallbacks follow the API key's allow and deny lists like any other route.
 
 ## Provider keys and proxies
 
