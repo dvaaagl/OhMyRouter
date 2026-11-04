@@ -19,6 +19,7 @@ import { registerWireguardRoutes } from "./routes/wireguard.js";
 import { registerPersonaRoutes } from "./routes/persona.js";
 import { registerSystemRoutes } from "./routes/system.js";
 import { registerPlaygroundRoutes } from "./routes/playground.js";
+import { registerRoutingRoutes } from "./routes/routing.js";
 import type { ProxyRequestPort } from "../api/v1.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { RouteSnapshot } from "../persistence/types.js";
@@ -93,6 +94,7 @@ export function createConsoleRouter(deps: ConsoleDependencies): Elysia {
   registerPersonaRoutes(app, deps);
   registerSystemRoutes(app, deps);
   registerPlaygroundRoutes(app, deps);
+  registerRoutingRoutes(app, deps);
 
   return app;
 }

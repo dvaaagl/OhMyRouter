@@ -1,4 +1,4 @@
-import { ShieldCheck, Tags } from "lucide-react";
+import { Activity, ShieldCheck, Tags } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -28,6 +28,7 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { to: "/buyers", label: "Buyers", icon: Users },
       { to: "/combos-routes", label: "Combos", icon: Layers },
       { to: "/quota", label: "Quota Management", icon: Gauge },
+      { to: "/routing-health", label: "Routing Health", icon: Activity },
       { to: "/proxy-requests", label: "Proxy & Requests", icon: SlidersHorizontal },
     ],
   },
@@ -62,6 +63,7 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/reseller-notice": { title: "Anti-Reseller", sub: "Notice added to responses at random intervals", mobileSub: "Response notice" },
   "/buyers": { title: "Buyers", sub: "Opencode buyer keys, licenses, and usage", mobileSub: "Buyer keys" },  "/combos": { title: "Combos & Routes", sub: "Aliases, combos, and fusion routing", mobileSub: "Routing" },
   "/quota": { title: "Quota Management", sub: "Provider account limits and reset windows", mobileSub: "Quota & resets" },
+  "/routing-health": { title: "Routing Health", sub: "Provider circuits and key cooldowns, live", mobileSub: "Circuits & cooldowns" },
   "/proxy-requests": { title: "Proxy & Requests", sub: "Routing and request policy controls", mobileSub: "Proxy controls" },
   "/console-log": { title: "Console Log", sub: "Request and probe activity", mobileSub: "Request activity" },
   "/customization": { title: "Customization", sub: "Background, sidebar icon, and appearance controls", mobileSub: "Appearance" },

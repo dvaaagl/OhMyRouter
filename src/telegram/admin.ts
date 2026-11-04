@@ -6,6 +6,7 @@ import type { TelegramMessage } from "./buyer.js";
 import { fulfilOrder } from "./orders.js";
 import { renderOnce, SPIN, startAutoRefresh, startLiveMonitor, showMonitorStopped, stopLive, type Frame } from "./live.js";
 import type { BotUser, StoreOrder, StorePackage } from "./store.js";
+import { timeLeft } from "./reports.js";
 
 const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a:home" };
 const ORDERS: InlineButton = { text: "📥 Pesanan", callback_data: "a:orders" };
@@ -43,6 +44,7 @@ async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
     [{ text: "📦 Paket", callback_data: "a:pkgs" }, { text: "🎟 Promo", callback_data: "a:promos" }],
     [{ text: "📣 Broadcast", callback_data: "a:bc" }, { text: "📊 Laporan", callback_data: "a:stats" }],
     [{ text: "📈 Trafik", callback_data: "a:traffic" }, { text: "🧠 Provider", callback_data: "a:health" }],
+    [{ text: "⏳ Key akan habis", callback_data: "a:exp" }],
     [{ text: "⚙️ Pengaturan", callback_data: "a:set" }, { text: "🔄 Muat ulang", callback_data: "a:home" }],
     [{ text: "🛒 Lihat sebagai pembeli", callback_data: "m:home" }],
   ]);
@@ -260,14 +262,28 @@ async function showUser(deps: BotDeps, target: Target, user: BotUser): Promise<v
 }
 
 async function showSettings(deps: BotDeps, target: Target): Promise<void> {
-  const [qris, maintenance, note, support, welcome] = await Promise.all(["qris_file_id", "maintenance", "payment_note", "support_contact", "welcome_text"].map((key) => deps.store.getSetting(key)));
+  const [qris, maintenance, note, support, welcome, report] = await Promise.all(["qris_file_id", "maintenance", "payment_note", "support_contact", "welcome_text", "daily_report"].map((key) => deps.store.getSetting(key)));
   const check = (ok: boolean): string => (ok ? "✅" : "▫️");
-  await show(deps, target, `${E.gear} <b>Pengaturan</b>\n\n${E.card} Pembayaran: <b>${deps.gateway === null ? "QRIS statis + cek admin" : "Saweria otomatis"}</b>\n${check(qris !== null)} Gambar QRIS\n${check(note !== null)} Instruksi bayar custom\n${check(welcome !== null)} Teks sambutan custom\n${check(support !== null)} Kontak bantuan${support === null ? "" : `: ${esc(support)}`}\n${DIV}\n${maintenance === "on" ? `🔴 <b>Mode perawatan aktif</b>` : `🟢 <b>Bot melayani pembeli</b>`}`, [
+  await show(deps, target, `${E.gear} <b>Pengaturan</b>\n\n${E.card} Pembayaran: <b>${deps.gateway === null ? "QRIS statis + cek admin" : "Saweria otomatis"}</b>\n${check(qris !== null)} Gambar QRIS\n${check(note !== null)} Instruksi bayar custom\n${check(welcome !== null)} Teks sambutan custom\n${check(support !== null)} Kontak bantuan${support === null ? "" : `: ${esc(support)}`}\n${DIV}\n${maintenance === "on" ? `🔴 <b>Mode perawatan aktif</b>` : `🟢 <b>Bot melayani pembeli</b>`}\n${check(report !== "off")} Laporan harian jam 07.00 WIB`, [
     [{ text: "🖼 Gambar QRIS", callback_data: "a:sqris" }, { text: "📝 Instruksi bayar", callback_data: "a:spay" }],
     [{ text: "👋 Teks sambutan", callback_data: "a:swel" }, { text: "☎️ Kontak", callback_data: "a:ssup" }],
     [maintenance === "on" ? { text: "🟢 Matikan perawatan", callback_data: "a:smt", style: "success" } : { text: "🔴 Mode perawatan", callback_data: "a:smt", style: "danger" }],
+    [{ text: report === "off" ? "📊 Nyalakan laporan harian" : "📊 Matikan laporan harian", callback_data: "a:sdr" }],
     [{ text: "👮 Kelola admin", callback_data: "a:admins" }],
     [ADMIN_HOME],
+  ]);
+}
+
+async function showExpiring(deps: BotDeps, target: Target): Promise<void> {
+  const keys = await deps.store.expiringKeys(3, 15);
+  const users = new Map((await Promise.all([...new Set(keys.map((key) => key.telegramId))].map((id) => deps.store.getUser(id)))).flatMap((user) => (user === null ? [] : [[user.telegramId, user] as const])));
+  const who = (telegramId: number): string => {
+    const user = users.get(telegramId);
+    return user?.username != null ? `@${user.username}` : user?.firstName || String(telegramId);
+  };
+  await show(deps, target, `${E.hourglass} <b>Key akan habis</b> <i>(3 hari ke depan)</i>\n\n${keys.length === 0 ? "Tidak ada key yang habis dalam 3 hari." : keys.map((key) => `${E.key} <code>${esc(key.keyPrefix)}…</code> · ${esc(who(key.telegramId))}\n${esc(key.packageName)} · sisa <b>${timeLeft(key.expiresAt)}</b>`).join(`\n${DIV}\n`)}\n\n<i>${E.info} Pembeli otomatis diingatkan H-3 dan H-1. Tombol di bawah mengirim pengingat tambahan.</i>`, [
+    ...keys.slice(0, 10).map((key): InlineButton[] => [{ text: `🔔 Ingatkan ${who(key.telegramId)}`.slice(0, 60), callback_data: `a:remind:${key.apiKeyId}` }, { text: "👤", callback_data: `a:u:${key.telegramId}` }]),
+    [{ text: "🔄 Muat ulang", callback_data: "a:exp" }, ADMIN_HOME],
   ]);
 }
 
@@ -463,6 +479,24 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       return prompt("set_text", "👋 Kirim teks sambutan baru.", { key: "welcome_text" }, "a:set");
     case "ssup":
       return prompt("set_text", "☎️ Kirim kontak bantuan, misalnya @username.", { key: "support_contact" }, "a:set");
+    case "sdr": {
+      const current = await deps.store.getSetting("daily_report");
+      await deps.store.setSetting("daily_report", current === "off" ? null : "off");
+      await toast(deps, target, current === "off" ? "Laporan harian aktif" : "Laporan harian dimatikan");
+      return showSettings(deps, target);
+    }
+    case "exp":
+      return showExpiring(deps, target);
+    case "remind": {
+      const key = await deps.store.getKey(a ?? "");
+      if (key === null || key.expiredAt !== null) return toast(deps, target, "Key sudah tidak aktif", true);
+      try {
+        await send(deps, key.telegramId, `⏰ <b>Pengingat</b>\nKey <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, [[{ text: "🔁 Perpanjang", callback_data: `k:renew:${key.apiKeyId}` }]]);
+        return await toast(deps, target, "Pengingat terkirim");
+      } catch {
+        return toast(deps, target, "Gagal terkirim, pembeli mungkin memblokir bot", true);
+      }
+    }
     case "smt": {
       const current = await deps.store.getSetting("maintenance");
       await deps.store.setSetting("maintenance", current === "on" ? null : "on");

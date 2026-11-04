@@ -649,6 +649,39 @@ export class AccountManager {
   createEligibilityPredicate(nowMs = Date.now()): (accountId: string, target: RouteTarget) => boolean {
     return (accountId, target) => this.isEligible(accountId, target, nowMs);
   }
+
+  /**
+   * Keys and key+model pairs that are cooling down right now, for health views.
+   *
+   * @param nowMs Current time.
+   * @returns Active cooldowns, soonest to end first.
+   */
+  cooldowns(nowMs = Date.now()): readonly AccountCooldown[] {
+    const out: AccountCooldown[] = [];
+    for (const [accountId, entry] of this.health) {
+      if (entry.cooldownUntilMs === null || entry.cooldownUntilMs <= nowMs) continue;
+      out.push({ accountId, modelId: null, until: new Date(entry.cooldownUntilMs).toISOString(), strikes: this.quotaStrikesOf(accountId), failures: entry.consecutiveFailures });
+    }
+    for (const [key, until] of this.locks) {
+      if (until === null || until <= nowMs) continue;
+      const split = key.indexOf(":");
+      if (split <= 0) continue;
+      const accountId = key.slice(0, split);
+      const modelId = key.slice(split + 1);
+      out.push({ accountId, modelId, until: new Date(until).toISOString(), strikes: this.quotaStrikesOf(accountId, modelId), failures: null });
+    }
+    return out.sort((left, right) => left.until.localeCompare(right.until));
+  }
+}
+
+/** One active cooldown: a whole key when `modelId` is null, else one model on that key. */
+export interface AccountCooldown {
+  readonly accountId: string;
+  readonly modelId: string | null;
+  readonly until: string;
+  /** Quota failures in a row; each one doubles the next cooldown. */
+  readonly strikes: number;
+  readonly failures: number | null;
 }
 
 export function createAccountManager(ports: AccountEligibilityPorts | null = null): AccountManager {

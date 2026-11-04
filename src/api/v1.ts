@@ -1,4 +1,6 @@
 import { Elysia } from "elysia";
+import type { ProviderCircuitState } from "../proxy/routing/provider-circuit.js";
+import type { AccountCooldown } from "../proxy/routing/account.js";
 import { readBoundedJson as readCanonicalBoundedJson } from "../proxy/protocol-request.js";
 
 import { markOverhead, runWithOverheadRequest } from "../runtime/overhead.js";
@@ -69,6 +71,17 @@ export interface ProxyRequestPort {
     apiKeyId: string;
   }): Promise<Response>;
   readonly health?: () => unknown | Promise<unknown>;
+  /** Live routing state (provider circuits and key cooldowns); console only, never public. */
+  readonly routingState?: () => RoutingState;
+  /** Ends a cooldown early: the whole key when `modelId` is null, else that model on the key. */
+  readonly clearCooldown?: (accountId: string, modelId: string | null) => Promise<void>;
+}
+
+/** What the router is holding back right now. Lives in memory and resets on restart. */
+export interface RoutingState {
+  readonly circuits: readonly ProviderCircuitState[];
+  readonly cooldowns: readonly AccountCooldown[];
+  readonly generatedAt: string;
 }
 
 /** One model a visitor can actually buy access to, safe to expose without authentication. */

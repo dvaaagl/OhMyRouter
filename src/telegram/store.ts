@@ -449,6 +449,22 @@ export function createStoreRepository(pool: PostgresPool) {
       const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
       return keys.filter((key): key is OwnedKey => key !== null);
     },
+    /**
+     * Claims keys in their last day that have not been warned since that day began. A key warned
+     * at three days left gets this second reminder; one bought with under a day left gets only this.
+     */
+    async claimLastDayWarnings(): Promise<OwnedKey[]> {
+      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND deleted_at IS NULL AND expires_at > now() AND expires_at <= now() + interval '1 day'
+        AND (warned_at IS NULL OR warned_at < expires_at - interval '1 day') RETURNING api_key_id`;
+      const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
+      return keys.filter((key): key is OwnedKey => key !== null);
+    },
+    /** Running keys that end within the given days, soonest first. */
+    async expiringKeys(withinDays: number, limit = 20): Promise<OwnedKey[]> {
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at
+        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at > now()
+        AND k.expires_at <= now() + make_interval(days => ${withinDays}) ORDER BY k.expires_at LIMIT ${limit}`).map(toKey);
+    },
     async staleUnpaidOrders(hours: number): Promise<StoreOrder[]> {
       return (await q`SELECT * FROM store_orders WHERE status = 'awaiting_payment' AND created_at <= now() - make_interval(hours => ${hours}) LIMIT 100`).map(toOrder);
     },

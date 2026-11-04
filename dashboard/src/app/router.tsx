@@ -111,6 +111,7 @@ export const router = createBrowserRouter(
         { path: "reseller-notice", lazy: lazyPage(() => import("../features/reseller-notice/page"), (m) => m.ResellerNoticePage) },
         { path: "buyers", lazy: lazyPage(() => import("../features/buyers/page"), (m) => m.BuyersPage) },        { path: "combos", element: <Navigate to="/combos-routes" replace /> },
         { path: "quota", lazy: lazyPage(() => import("../features/quota/page"), (m) => m.QuotaPage) },
+        { path: "routing-health", lazy: lazyPage(() => import("../features/routing-health/page"), (m) => m.RoutingHealthPage) },
         { path: "proxy-requests", lazy: lazyPage(() => import("../features/proxy-requests/page"), (m) => m.ProxyRequestsPage) },
         { path: "console-log", lazy: lazyPage(() => import("../features/console-log/page"), (m) => m.ConsoleLogPage) },
         { path: "performance", element: <Navigate to="/usage" replace /> },

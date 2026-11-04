@@ -88,3 +88,29 @@ describe("quota cooldown escalation", () => {
     expect(manager.isEligible("acc-2", { ...target, modelId: "m2" }, Date.now() + 61_000)).toBe(true);
   });
 });
+
+describe("AccountManager.cooldowns", () => {
+  test("lists whole-key and per-model cooldowns with their strikes", async () => {
+    const { createAccountManager } = await import("./account.js");
+    const manager = createAccountManager();
+    await manager.recordFailure("key-a", "quota_exceeded");
+    await manager.recordFailure("key-b", "quota_exceeded", undefined, "org/model-x");
+    await manager.recordFailure("key-b", "quota_exceeded", undefined, "org/model-x");
+    const list = manager.cooldowns();
+    const whole = list.find((entry) => entry.accountId === "key-a");
+    const model = list.find((entry) => entry.accountId === "key-b");
+    expect(whole?.modelId).toBeNull();
+    expect(whole?.strikes).toBe(1);
+    expect(model?.modelId).toBe("org/model-x");
+    expect(model?.strikes).toBe(2);
+    expect(manager.cooldowns(Date.now() + 60 * 60_000)).toEqual([]);
+  });
+
+  test("a success clears the key from the list", async () => {
+    const { createAccountManager } = await import("./account.js");
+    const manager = createAccountManager();
+    await manager.recordFailure("key-a", "quota_exceeded");
+    await manager.recordSuccess("key-a");
+    expect(manager.cooldowns()).toEqual([]);
+  });
+});

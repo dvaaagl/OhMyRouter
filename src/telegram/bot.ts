@@ -6,6 +6,7 @@ import { dateTime, esc } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
 import { createStoreRepository } from "./store.js";
+import { dailyReportDue, dailyReportText, jakartaClock, providerFailureAlerts, timeLeft } from "./reports.js";
 import type { PostgresPool } from "../persistence/pool.js";
 import type { PublicCatalogPort } from "../api/v1.js";
 import type { TelemetryPipeline } from "../persistence/telemetry/pipeline.js";
@@ -91,7 +92,7 @@ const BUYER_COMMANDS = [
   { command: "bantuan", description: "🆘 Hubungi admin" },
   { command: "batal", description: "↩️ Batalkan proses input" },
 ];
-const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS];
+const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS];
 
 /**
  * Processes one Telegram update. Only private chats are served, because keys are sent in messages.
@@ -151,6 +152,13 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
     await setKeyboard(deps, target.chatId, "🛠 Mode penjual aktif.", SELLER_KEYBOARD);
     await handleAdminCallback(deps, target, user, "a:home");
     return;
+  }
+  if (admin && (command === "/grant" || command === "/cari")) {
+    await deps.store.setState(user.telegramId, null);
+    if (argument === undefined || argument.length === 0) return send(deps, target.chatId, `Pakai: <code>${command} 536225972</code> atau <code>${command} @username</code>`);
+    const found = await deps.store.findUser(argument);
+    if (found === null) return send(deps, target.chatId, `Pengguna <code>${esc(argument)}</code> tidak ditemukan. Pembeli harus pernah menekan Start di bot.`);
+    return handleAdminCallback(deps, target, user, command === "/grant" ? `a:gift:${found.telegramId}` : `a:u:${found.telegramId}`);
   }
   if (text === TO_BUYER && admin) {
     await deps.store.setState(user.telegramId, null);
@@ -227,14 +235,63 @@ export async function runMaintenance(deps: BotDeps): Promise<void> {
     await deps.store.markKeyExpired(key.apiKeyId);
     await notify(key.telegramId, `⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.`, key.apiKeyId);
   }
+  // The last-day claim runs first, so a key with under a day left is warned once, not twice.
+  for (const key of await deps.store.claimLastDayWarnings()) {
+    await notify(key.telegramId, `⏰ <b>Besok habis!</b> Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, key.apiKeyId);
+  }
   for (const key of await deps.store.claimExpiryWarnings(3)) {
-    await notify(key.telegramId, `⏰ Key <code>${esc(key.keyPrefix)}…</code> berakhir pada ${dateTime(key.expiresAt)}.`, key.apiKeyId);
+    await notify(key.telegramId, `⏰ Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang lebih awal tidak memotong sisa hari.`, key.apiKeyId);
   }
   for (const stale of await deps.store.staleUnpaidOrders(24)) {
     const closed = await deps.store.closeOrder(stale.id, ["awaiting_payment"], "expired", null);
     if (closed !== null) await send(deps, closed.telegramId, `⌛ Pesanan <code>${esc(closed.id)}</code> kedaluwarsa karena belum dibayar.`).catch(() => undefined);
   }
   await checkAlerts(deps);
+  await sendDailyReport(deps);
+}
+
+/**
+ * Sends admins the morning report once a day after 07:00 Jakarta time, unless turned off.
+ *
+ * @param deps Bot dependencies.
+ * @param now Current time.
+ * @returns Resolves once sent or skipped.
+ */
+export async function sendDailyReport(deps: BotDeps, now = new Date()): Promise<void> {
+  try {
+    const [setting, lastSent] = await Promise.all([deps.store.getSetting("daily_report"), deps.store.getSetting("daily_report_sent")]);
+    if (!dailyReportDue(now, setting, lastSent)) return;
+    const today = jakartaClock(now).date;
+    // Claim the day first, so a slow or failing send never repeats the report every pass.
+    await deps.store.setSetting("daily_report_sent", today);
+    const yesterday = jakartaClock(new Date(now.getTime() - 86_400_000)).date;
+    const from = new Date(now.getTime() - 86_400_000).toISOString();
+    const [stats, daily, usage, models, expiring] = await Promise.all([
+      deps.store.stats(),
+      deps.store.revenueByDay(7),
+      deps.telemetry.getUsageSummary({ from }),
+      deps.telemetry.getBreakdown({ from }, "model").catch(() => ({ rows: [] as Array<{ name: string; requests: number }> })),
+      deps.store.expiringKeys(3, 100),
+    ]);
+    const day = daily.find((row) => row.day === yesterday);
+    const text = dailyReportText({
+      date: today,
+      revenueYesterday: day?.revenue ?? 0,
+      ordersYesterday: day?.orders ?? 0,
+      revenue7d: stats.revenue7d,
+      requests: usage.requests,
+      errors: usage.errors,
+      avgDurationMs: usage.avgDurationMs,
+      topModels: [...models.rows].sort((left, right) => right.requests - left.requests),
+      activeKeys: stats.activeKeys,
+      expiringSoon: expiring.length,
+      pendingReview: stats.pendingReview,
+      newUsers7d: stats.newUsers7d,
+    });
+    await notifyAdmins(deps, text, [[{ text: "📊 Laporan lengkap", callback_data: "a:stats" }, { text: "⏳ Akan habis", callback_data: "a:exp" }]]);
+  } catch (error) {
+    console.warn(`[telegram] daily report failed: ${String(error)}`);
+  }
 }
 
 /**
@@ -247,9 +304,11 @@ async function checkAlerts(deps: BotDeps): Promise<void> {
   try {
     const mutedUntil = await deps.store.getSetting("alert_muted_until");
     if (mutedUntil !== null && Date.parse(mutedUntil) > Date.now()) return;
-    const [recent, health] = await Promise.all([
-      deps.telemetry.getUsageSummary({ from: new Date(Date.now() - 15 * 60_000).toISOString() }),
+    const from = new Date(Date.now() - 15 * 60_000).toISOString();
+    const [recent, health, byProvider] = await Promise.all([
+      deps.telemetry.getUsageSummary({ from }),
       deps.store.providerHealth(),
+      deps.telemetry.getBreakdown({ from }, "provider").catch(() => ({ rows: [] as Array<{ name: string; requests: number; errors: number }> })),
     ]);
     const alerts: string[] = [];
     if (recent.requests >= 20 && recent.errors / recent.requests >= 0.3) {
@@ -258,6 +317,8 @@ async function checkAlerts(deps: BotDeps): Promise<void> {
     for (const provider of health.filter((row) => row.accounts > 0 && row.healthy === 0)) {
       alerts.push(`🔴 Provider <b>${esc(provider.provider)}</b> down: 0/${provider.accounts} akun sehat.`);
     }
+    const down = new Set(health.filter((row) => row.accounts > 0 && row.healthy === 0).map((row) => row.provider));
+    alerts.push(...providerFailureAlerts(byProvider.rows.filter((row) => !down.has(row.name))));
     if (alerts.length === 0) return;
     await notifyAdmins(deps, `🔔 <b>Peringatan sistem</b>\n\n${alerts.join("\n")}\n\n<i>Cek Live monitor / Provider di panel.</i>`);
     await deps.store.setSetting("alert_muted_until", new Date(Date.now() + 30 * 60_000).toISOString());

@@ -476,14 +476,24 @@ const GUIDES: Readonly<Record<string, { readonly label: string; readonly code: (
   curl: { label: "cURL", code: (o) => `curl ${o}/v1/chat/completions \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"MODEL_ID","messages":[{"role":"user","content":"Halo"}]}'` },
   py: { label: "Python", code: (o) => `from openai import OpenAI\n\nclient = OpenAI(base_url="${o}/v1", api_key="YOUR_API_KEY")\nreply = client.chat.completions.create(\n    model="MODEL_ID",\n    messages=[{"role": "user", "content": "Halo"}],\n)\nprint(reply.choices[0].message.content)` },
   claude: { label: "Claude Code", code: (o) => `export ANTHROPIC_BASE_URL="${o}"\nexport ANTHROPIC_AUTH_TOKEN="YOUR_API_KEY"\nclaude` },
+  oc: { label: "opencode", code: (o) => `// ~/.config/opencode/opencode.json\n{\n  "$schema": "https://opencode.ai/config.json",\n  "provider": {\n    "omop": {\n      "npm": "@ai-sdk/openai-compatible",\n      "name": "Oh My Omop",\n      "options": {\n        "baseURL": "${o}/v1",\n        "apiKey": "YOUR_API_KEY"\n      },\n      "models": {\n        "MODEL_ID": { "name": "MODEL_ID" }\n      }\n    }\n  }\n}\n\n// Lalu pilih model: /models -> omop/MODEL_ID` },
+  cline: { label: "Cline / Roo", code: (o) => `API Provider : OpenAI Compatible\nBase URL     : ${o}/v1\nAPI Key      : YOUR_API_KEY\nModel ID     : MODEL_ID\n\n(Settings -> API Configuration)` },
+  node: { label: "Node.js", code: (o) => `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${o}/v1", apiKey: "YOUR_API_KEY" });\nconst reply = await client.chat.completions.create({\n  model: "MODEL_ID",\n  messages: [{ role: "user", content: "Halo" }],\n});\nconsole.log(reply.choices[0].message.content);` },
 };
+
+/** Splits buttons into rows of `size`. */
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  return out;
+}
 
 function showGuide(deps: BotDeps, target: Target, tab: string): Promise<void> {
   const origin = deps.config.publicOrigin.replace(/\/$/, "");
   const selected = GUIDES[tab] ?? GUIDES.curl;
   const code = selected?.code(origin) ?? "";
   return show(deps, target, `${E.guide} <b>Panduan pakai</b>\n<i>Cukup ganti base URL &amp; API key — kodemu yang lama tetap jalan.</i>\n\n${E.globe} <b>Base URL</b>\n<code>${esc(origin)}/v1</code>\n\n${E.idea} <b>Contoh ${esc(selected?.label)}</b>\n<pre>${esc(code)}</pre>\n\n<blockquote expandable>${E.ok} <b>Format yang didukung</b>\nPOST /v1/chat/completions\nPOST /v1/responses\nPOST /v1/messages\n\n${E.brain} Ambil ID model dari menu Model, lalu ganti <code>MODEL_ID</code> &amp; <code>YOUR_API_KEY</code>.</blockquote>`, [
-    Object.entries(GUIDES).map(([id, guide]): InlineButton => ({ text: `${guide === selected ? "✅ " : ""}${guide.label}`, callback_data: `g:guide:${id}` })),
+    ...chunk(Object.entries(GUIDES).map(([id, guide]): InlineButton => ({ text: `${guide === selected ? "✅ " : ""}${guide.label}`, callback_data: `g:guide:${id}` })), 3),
     [{ text: "📋 Salin base URL", copy_text: { text: `${origin}/v1` } }, { text: "🧠 Lihat model", callback_data: "s:models" }],
     [HOME],
   ]);

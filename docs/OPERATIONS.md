@@ -471,10 +471,13 @@ Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_ADMIN_IDS` to r
 - **Expiry:** `api_keys` has no expiry column. A worker in the bot process checks every 5 minutes, warns 3 days ahead, and revokes expired keys. If the bot is disabled, sold keys do not expire.
 - **Payments:** a static QRIS image with admin review by default. See `deploy/saweria-gateway/README.md` for automatic QRIS.
 - **Look:** messages use HTML with Telegram custom emoji (`<tg-emoji>`, palette in `src/telegram/format.ts`). They render because the bot owner has Telegram Premium; buttons cannot carry custom emoji, so they use standard emoji. Texts editable from the bot: `welcome_text`, and per package `pkg_note:<package id>`, both in `store_settings`.
-- **Admin panel:** live monitor (model status, requests per second), Traffic and Orders with auto-refresh, Top models, Top buyers (30 days), report with a 7-day revenue chart, packages, promos, broadcast, settings.
-- **Buyer panel:** key details, live usage, one-tap key test against an allowed model, popular models (30 days, all users), packages and orders.
+- **Admin panel:** live monitor (model status, requests per second), Traffic and Orders with auto-refresh, Top models, Top buyers (30 days), report with a 7-day revenue chart, packages, promos, broadcast, settings, and *Key akan habis* (keys ending within 3 days, with a button that sends the buyer an extra reminder).
+- **Admin commands:** `/cari <id|@username>` opens a buyer, `/grant <id|@username>` opens the free-package picker for them. The buyer must have pressed Start once.
+- **Daily report:** after 07:00 Jakarta time, once a day (`daily_report_sent` holds the date), admins get yesterday's revenue, 24-hour traffic and success rate, top models, active keys, and what needs attention. Settings → *Matikan laporan harian* sets `daily_report` to `off`. Code: `src/telegram/reports.ts`.
+- **Buyer panel:** key details, live usage, one-tap key test against an allowed model, popular models (30 days, all users), packages and orders. The guide has setup snippets for cURL, Python, Node.js, Claude Code, opencode, and Cline / Roo.
+- **Expiry reminders:** buyers are warned at 3 days left and again in the last day, each with a renew button. Both reuse `store_keys.warned_at`: the last-day claim fires when `warned_at` is older than one day before expiry, and runs first so a key bought with under a day left is warned once.
 - **Live screens:** edit the same message every 2.5 s for one minute (`src/telegram/live.ts`); opening another screen stops the previous one.
-- **Alerts:** each maintenance pass checks the last 15 minutes. At least 20 requests with 30% or more failing, or a provider with accounts but none healthy, sends one message to all admins; alerts then stay muted for 30 minutes (`alert_muted_until`).
+- **Alerts:** each maintenance pass checks the last 15 minutes. At least 20 requests with 30% or more failing, a provider with accounts but none healthy, or a provider with 10+ requests and 70% or more failing (spent credit, upstream outage, broken proxy) sends one message to all admins; alerts then stay muted for 30 minutes (`alert_muted_until`).
 
 ## Customer controls and response notice
 
@@ -506,6 +509,8 @@ Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_ADMIN_IDS` to r
 - **Per-provider waits:** a custom provider's compatibility profile may set `connectTimeoutMs` (wait for response headers) and `firstByteTimeoutMs` (wait for the first body byte), each clamped to 2,000–300,000 ms. They override `CARTETHYIA_CONNECT_TIMEOUT_MS` / `CARTETHYIA_FIRST_BYTE_TIMEOUT_MS` for that provider only. Raise them for upstreams that send headers late on long prompts; lower them to give up on a dead endpoint sooner.
 
 ## Model rebranding
+
+**Control → Routing Health** (`GET /console/api/routing/state`, refreshed every 5 s) shows the live provider circuits (attempts and failures in the last 60 s, open or not) and every key cooldown: whole-key (402, spent balance) or one model on a key, with its quota strikes and time left. *Retry now* calls `POST /console/api/routing/cooldowns/clear` with `{accountId, modelId|null}` to end one early. The state lives in memory (`ProviderCircuit.snapshot()`, `AccountManager.cooldowns()`, exposed as `ProxyRequestPort.routingState`) and resets on restart; it is never on the public `/_health`.
 
 **Control → Model Rebranding** (`/console/api/rebranding`) stores a white-label list in `store_settings` under `rebranding`.
 

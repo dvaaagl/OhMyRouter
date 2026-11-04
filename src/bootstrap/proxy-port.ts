@@ -506,6 +506,8 @@ export async function createProxyPort(
   let passthroughRouteDependencies: import("../proxy/request/prepare.js").ProxyRequestDependencies | null = routeDependencies;
   return {
     health: () => relayCircuit.snapshot(),
+    routingState: () => ({ circuits: providerCircuit.snapshot(), cooldowns: accountManager.cooldowns(), generatedAt: new Date().toISOString() }),
+    clearCooldown: (accountId: string, modelId: string | null) => (modelId === null ? accountManager.recordSuccess(accountId) : accountManager.clearModelLock(accountId, modelId)),
     async handle(input) {
       const keyContext = await loadKeyAuthorization(pool, (input as { apiKeyId?: string | null }).apiKeyId ?? null);
       const authorizedInput = {
