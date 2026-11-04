@@ -158,6 +158,26 @@ export class RebrandingStore {
 }
 
 /**
+ * Finds the first target or fallback whose provider part is not a known provider.
+ * A target like "deepseek-ai/DeepSeek-V4.1-Flash" (provider missing) would otherwise be saved and fail every request.
+ *
+ * @param config Validated settings.
+ * @param isKnownProvider Whether a provider id exists.
+ * @returns An error message, or null when every model names a known provider.
+ */
+export function unknownRebrandProvider(config: RebrandConfig, isKnownProvider: (providerId: string) => boolean): string | null {
+  for (const [index, entry] of config.entries.entries()) {
+    for (const model of [entry.target, ...(entry.fallbacks ?? [])]) {
+      const provider = model.slice(0, model.indexOf("/"));
+      if (!isKnownProvider(provider)) {
+        return `row ${index + 1}: "${model}" does not start with a known provider ("${provider}" is not one). Pick the model from the list so it keeps its provider in front, like provider/${model}`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Appends fallback routes after a rebranded target's own routes, in fallback order, skipping duplicates.
  * When the target has no usable route, the first fallback plan with routes becomes the base, so the
  * returned plan's metadata describes something that can answer.

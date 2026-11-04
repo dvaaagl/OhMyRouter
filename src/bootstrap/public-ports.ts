@@ -59,7 +59,8 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       const entries = new Map<string, PublicCatalogEntry>();
       const add = (provider: string, modelId: string, name: string | null, contextTokens: number | null): void => {
         if (!activeProviders.has(provider) || disabled.has(`${provider}/${modelId}`)) return;
-        const id = modelId.includes("/") ? modelId : `${provider}/${modelId}`;
+        // Some providers' own ids contain "/" (e.g. "deepseek-ai/DeepSeek-V4.1-Flash"); they still need the provider in front to route.
+        const id = modelId.startsWith(`${provider}/`) ? modelId : `${provider}/${modelId}`;
         if (!entries.has(id)) entries.set(id, { id, provider, name, contextTokens });
       };
       for (const adapter of registry.list()) {

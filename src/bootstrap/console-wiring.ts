@@ -10,7 +10,7 @@ import { createProvidersService } from "../console/services/providers.js";
 import { createRelayDeployService } from "../console/services/relay-deploy.js";
 import { createProviderProxyService } from "../console/services/provider-proxy.js";
 import { reloadCustomProviders } from "./proxy-port.js";
-import { parseRebrandConfig, rebrandingFor } from "../proxy/routing/rebranding.js";
+import { parseRebrandConfig, rebrandingFor, unknownRebrandProvider } from "../proxy/routing/rebranding.js";
 import { createProxiesService } from "../console/services/proxy-pool.js";
 import { createRoutesService } from "../console/services/access-rules.js";
 import { createSettingsService } from "../console/services/console-settings.js";
@@ -71,6 +71,8 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
       save: async (body: unknown) => {
         const parsed = parseRebrandConfig(body);
         if (typeof parsed === "string") return { ok: false, status: 400, message: parsed };
+        const unknownProvider = unknownRebrandProvider(parsed, (providerId) => deps.registry.get(providerId) !== undefined);
+        if (unknownProvider !== null) return { ok: false, status: 400, message: unknownProvider };
         await rebrandingFor(deps.pool).save(parsed);
         deps.onRouteMutation();
         return { ok: true, status: 200, data: parsed };

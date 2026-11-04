@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createPublicPorts } from "../../bootstrap/public-ports.js";
 import type { PostgresPool } from "../../persistence/pool.js";
 import type { ProviderRegistry } from "../../providers/registry.js";
-import { parseRebrandConfig, rebrandingFor, RebrandingStore, withFallbackRoutes } from "./rebranding.js";
+import { parseRebrandConfig, rebrandingFor, RebrandingStore, unknownRebrandProvider, withFallbackRoutes } from "./rebranding.js";
 
 const entry = { id: "brand-1", target: "real/model-a" };
 
@@ -68,7 +68,7 @@ describe("rebranding store", () => {
 describe("customer-facing lists", () => {
   const registry = {
     get: (id: string) => (id === "free" ? { metadata: { credentialKind: "none" } } : { metadata: { credentialKind: "api_key" } }),
-    list: () => [{ metadata: { id: "real" }, models: { list: [{ id: "model-a", displayName: "Secret Name", context: { inputTokens: 5000 } }] } }],
+    list: () => [{ metadata: { id: "real" }, models: { list: [{ id: "model-a", displayName: "Secret Name", context: { inputTokens: 5000 } }, { id: "org/model-z" }] } }],
   } as unknown as ProviderRegistry;
 
   async function ports(entries: unknown[], brand = "") {
@@ -103,6 +103,13 @@ describe("customer-facing lists", () => {
     expect(await port.rawCatalog()).toContainEqual(expect.objectContaining({ id: "real/model-a" }));
   });
 
+  test("the raw catalog keeps the provider on model ids that contain a slash", async () => {
+    const port = await ports([{ id: "good", target: "real/model-a" }]);
+    const ids = (await port.rawCatalog()).map((model) => model.id);
+    expect(ids).toContain("real/org/model-z");
+    expect(ids).not.toContain("org/model-z");
+  });
+
   test("uses the default brand when none is set", async () => {
     const port = await ports([{ id: "good", target: "real/model-a" }]);
     expect((await port.models.list({ apiKeyId: "k" }))[0]?.owned_by).toBe("omop");
@@ -127,5 +134,24 @@ describe("withFallbackRoutes", () => {
   test("returns the plan unchanged when fallbacks add nothing", () => {
     const original = plan("main", ["river/a::k1"]);
     expect(withFallbackRoutes(original, [plan("fb", ["river/a::k1"])])).toBe(original);
+  });
+});
+
+describe("unknownRebrandProvider", () => {
+  const known = (id: string): boolean => id === "river" || id === "Step";
+  const config = (target: string, fallbacks?: string[]) => ({ enabled: true, brand: "", entries: [{ id: "a", target, name: "", contextLength: 0, maxOutput: 0, vision: false, ...(fallbacks ? { fallbacks } : {}) }] });
+
+  test("accepts targets and fallbacks that start with a known provider", () => {
+    expect(unknownRebrandProvider(config("river/deepseek-ai/DeepSeek-V4.1-Flash-1017", ["Step/step-5-preview"]), known)).toBeNull();
+  });
+
+  test("refuses a target whose provider was dropped, naming the fix", () => {
+    const message = unknownRebrandProvider(config("deepseek-ai/DeepSeek-V4.1-Flash-1017"), known);
+    expect(message).toContain('"deepseek-ai" is not one');
+    expect(message).toContain("provider/deepseek-ai/DeepSeek-V4.1-Flash-1017");
+  });
+
+  test("checks fallbacks too", () => {
+    expect(unknownRebrandProvider(config("river/x", ["Qwen/Qwen3.8-27B-FP8"]), known)).toContain('"Qwen" is not one');
   });
 });
