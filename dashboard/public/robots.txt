@@ -1,0 +1,39 @@
+# Oh My Omop Router Gateway
+# The public landing page, llms.txt and sitemap are open to every search engine and AI assistant.
+# The console, share pages and the API itself are private.
+
+User-agent: *
+Allow: /
+Allow: /llms.txt
+Disallow: /console
+Disallow: /share
+Allow: /v1/catalog
+Allow: /v1/store
+Disallow: /v1/
+
+# AI search and assistant crawlers: welcome on the public pages.
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: anthropic-ai
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bingbot
+User-agent: DuckAssistBot
+User-agent: meta-externalagent
+User-agent: cohere-ai
+User-agent: YouBot
+User-agent: CCBot
+Allow: /
+Disallow: /console
+Disallow: /share
+Allow: /v1/catalog
+Allow: /v1/store
+Disallow: /v1/
+
+Sitemap: https://omop.ai.id/sitemap.xml

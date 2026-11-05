@@ -2,6 +2,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { landingJsonLd, landingStaticHtml } from "./src/apps/landing/seo";
 
 const consoleBaseRedirect: Plugin = {
   name: "cartethyia-console-base-redirect",
@@ -30,9 +31,24 @@ const consoleBaseRedirect: Plugin = {
   },
 };
 
+/** Fills the landing shell with crawlable copy and schema.org data at build and dev time. */
+const landingSeo: Plugin = {
+  name: "cartethyia-landing-seo",
+  transformIndexHtml: {
+    order: "pre",
+    handler(html, context) {
+      if (!context.path.endsWith("landing.html")) return html;
+      return html
+        .replace('<div id="root"></div>', `<div id="root">${landingStaticHtml()}</div>`)
+        .replace("</head>", `    ${landingJsonLd()}
+  </head>`);
+    },
+  },
+};
+
 export default defineConfig({
   base: "/",
-  plugins: [consoleBaseRedirect, react(), tailwindcss()],
+  plugins: [consoleBaseRedirect, landingSeo, react(), tailwindcss()],
   test: {
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
