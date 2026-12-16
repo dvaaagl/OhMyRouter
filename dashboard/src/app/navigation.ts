@@ -1,4 +1,4 @@
-import { Activity, ChartNoAxesColumn, HeartPulse, Images, MessageSquareText, Package, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
+import { Activity, Banknote, ChartNoAxesColumn, HeartPulse, Images, LifeBuoy, MessageSquareText, Package, Receipt, ShieldAlert, ShieldCheck, Tags, TrendingUp } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -21,10 +21,19 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
     ],
   },
   {
-    label: "Control",
+    label: "Store",
     items: [
+      { to: "/orders", label: "Orders & Promos", icon: Receipt },
+      { to: "/support", label: "Support", icon: LifeBuoy },
       { to: "/customers", label: "Customers", icon: Users },
       { to: "/packages", label: "Packages", icon: Package },
+      { to: "/growth", label: "Growth", icon: TrendingUp },
+      { to: "/profit", label: "Profit", icon: Banknote },
+    ],
+  },
+  {
+    label: "Control",
+    items: [
       { to: "/abuse", label: "Abuse & Tokens", icon: ShieldAlert },
       { to: "/reseller-notice", label: "Anti-Reseller", icon: ShieldCheck },
       { to: "/rebranding", label: "Model Rebranding", icon: Tags },
@@ -65,6 +74,10 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/providers": { title: "Providers", sub: "All supported AI providers", mobileSub: "All AI providers" },
   "/combos-routes": { title: "Combos & Routes", sub: "Aliases, combos, and fusion routing", mobileSub: "Routing" },
   "/abuse": { title: "Abuse & Tokens", sub: "Fair use, automatic suspension, unbans and token balances", mobileSub: "Bans & tokens" },
+  "/orders": { title: "Orders & Promos", sub: "Review bot orders and manage discount codes", mobileSub: "Orders & promos" },
+  "/support": { title: "Support", sub: "Tickets buyers open in the bot", mobileSub: "Tickets" },
+  "/growth": { title: "Growth", sub: "Free trial, referrals, compensation and the buyer funnel", mobileSub: "Trial & referrals" },
+  "/profit": { title: "Profit", sub: "Revenue against upstream cost, per package", mobileSub: "Revenue & cost" },
   "/packages": { title: "Packages", sub: "Unlimited and per-token packages sold in the bot and on the website", mobileSub: "Packages" },
   "/customers": { title: "Customers", sub: "Limits, plans, and expiry for keys sold through the bot", mobileSub: "Customer keys" },
   "/rebranding": { title: "Model Rebranding", sub: "Your model names, with real providers hidden", mobileSub: "Model names" },

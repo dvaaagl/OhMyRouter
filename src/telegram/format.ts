@@ -15,7 +15,8 @@ export function esc(value: unknown): string {
  * @returns For example "Rp13.500".
  */
 export function idr(value: number): string {
-  return `Rp${Math.round(value).toLocaleString("id-ID")}`;
+  const rounded = Math.round(value);
+  return `${rounded < 0 ? "-" : ""}Rp${Math.abs(rounded).toLocaleString("id-ID")}`;
 }
 
 /**

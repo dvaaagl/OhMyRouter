@@ -71,6 +71,8 @@ export interface BotUser {
   readonly state: string | null;
   readonly stateData: Record<string, unknown>;
   readonly createdAt: string;
+  /** True only on the update that created this user. */
+  readonly isNew: boolean;
 }
 
 /** A sold key with its live quota. */
@@ -94,6 +96,8 @@ export interface OwnedKey {
   readonly tokenQuota: number | null;
   /** Weighted tokens spent (durable, may lag live use by a few seconds). */
   readonly tokenUsed: number;
+  /** A free trial key; buying a package turns it into a normal one. */
+  readonly isTrial: boolean;
 }
 
 /** Why a promo code cannot be used. */
@@ -187,6 +191,7 @@ function toUser(row: Row): BotUser {
     state: row.state ?? null,
     stateData,
     createdAt: iso(row.created_at),
+    isNew: row.is_new === true,
   };
 }
 
@@ -209,6 +214,7 @@ function toKey(row: Row): OwnedKey {
     fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
     tokenQuota: numOrNull(row.token_quota),
     tokenUsed: Number(row.token_used ?? 0),
+    isTrial: row.is_trial === true,
   };
 }
 
@@ -250,7 +256,7 @@ export function createStoreRepository(pool: PostgresPool) {
     async touchUser(telegramId: number, username: string | null, firstName: string): Promise<BotUser> {
       const rows = await q`INSERT INTO telegram_users (telegram_id, username, first_name) VALUES (${telegramId}, ${username}, ${firstName})
         ON CONFLICT (telegram_id) DO UPDATE SET username = EXCLUDED.username, first_name = EXCLUDED.first_name, is_blocked = false, last_seen_at = now()
-        RETURNING *`;
+        RETURNING *, (xmax = 0) AS is_new`;
       return toUser(rows[0] as Row);
     },
     async getUser(telegramId: number): Promise<BotUser | null> {
@@ -352,6 +358,10 @@ export function createStoreRepository(pool: PostgresPool) {
         VALUES (${input.code}, ${input.percent}, ${input.maxUses}, ${expires}::timestamptz, ${input.isPublic})
         ON CONFLICT (code) DO NOTHING RETURNING code`;
       return rows.length > 0;
+    },
+    /** Returns false when the code does not exist. */
+    async setPromoActive(code: string, active: boolean): Promise<boolean> {
+      return (await q`UPDATE store_promos SET active = ${active} WHERE code = ${code} RETURNING code`).length > 0;
     },
     async togglePromo(code: string): Promise<void> {
       await q`UPDATE store_promos SET active = NOT active WHERE code = ${code}`;
@@ -462,7 +472,7 @@ export function createStoreRepository(pool: PostgresPool) {
         } else {
           await t`UPDATE api_keys SET fair_use_daily_tokens = ${order.fairUseDailyTokens}, token_quota = NULL, token_notice = 0 WHERE id = ${apiKeyId}`;
         }
-        await t`UPDATE store_keys SET expires_at = GREATEST(expires_at, now()) + make_interval(days => ${order.activeDays}), package_name = ${order.packageName}, warned_at = NULL, expired_at = NULL WHERE api_key_id = ${apiKeyId}`;
+        await t`UPDATE store_keys SET expires_at = GREATEST(expires_at, now()) + make_interval(days => ${order.activeDays}), package_name = ${order.packageName}, is_trial = false, warned_at = NULL, expired_at = NULL WHERE api_key_id = ${apiKeyId}`;
         return true;
       }) as Promise<boolean>;
     },
@@ -508,11 +518,12 @@ export function createStoreRepository(pool: PostgresPool) {
       return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at <= now() LIMIT 100`).map(toKey);
     },
-    async markKeyExpired(apiKeyId: string): Promise<void> {
-      await q`UPDATE store_keys SET expired_at = now() WHERE api_key_id = ${apiKeyId} AND expired_at IS NULL`;
+    /** Returns false when the key was already marked, so only one worker pass tells the buyer. */
+    async markKeyExpired(apiKeyId: string): Promise<boolean> {
+      return (await q`UPDATE store_keys SET expired_at = now() WHERE api_key_id = ${apiKeyId} AND expired_at IS NULL RETURNING api_key_id`).length > 0;
     },
     async claimExpiryWarnings(withinDays: number): Promise<OwnedKey[]> {
-      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => ${withinDays}) RETURNING api_key_id`;
+      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND NOT is_trial AND warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => ${withinDays}) RETURNING api_key_id`;
       const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
       return keys.filter((key): key is OwnedKey => key !== null);
     },
@@ -521,7 +532,7 @@ export function createStoreRepository(pool: PostgresPool) {
      * at three days left gets this second reminder; one bought with under a day left gets only this.
      */
     async claimLastDayWarnings(): Promise<OwnedKey[]> {
-      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND deleted_at IS NULL AND expires_at > now() AND expires_at <= now() + interval '1 day'
+      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND deleted_at IS NULL AND NOT is_trial AND expires_at > now() AND expires_at <= now() + interval '1 day'
         AND (warned_at IS NULL OR warned_at < expires_at - interval '1 day') RETURNING api_key_id`;
       const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
       return keys.filter((key): key is OwnedKey => key !== null);
@@ -529,7 +540,7 @@ export function createStoreRepository(pool: PostgresPool) {
     /** Running keys that end within the given days, soonest first. */
     async expiringKeys(withinDays: number, limit = 20): Promise<OwnedKey[]> {
       return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
-        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at > now()
+        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND NOT k.is_trial AND k.expires_at > now()
         AND k.expires_at <= now() + make_interval(days => ${withinDays}) ORDER BY k.expires_at LIMIT ${limit}`).map(toKey);
     },
     async staleUnpaidOrders(hours: number): Promise<StoreOrder[]> {
@@ -541,7 +552,7 @@ export function createStoreRepository(pool: PostgresPool) {
       const row = (await q`SELECT
         (SELECT count(*) FROM telegram_users) AS users,
         (SELECT count(*) FROM telegram_users WHERE created_at > now() - interval '7 days') AS new_users,
-        (SELECT count(*) FROM store_keys WHERE expired_at IS NULL) AS active_keys,
+        (SELECT count(*) FROM store_keys WHERE expired_at IS NULL AND deleted_at IS NULL AND NOT is_trial) AS active_keys,
         (SELECT count(*) FROM store_orders WHERE status = 'awaiting_review') AS pending,
         (SELECT COALESCE(sum(amount_idr), 0) FROM store_orders WHERE status = 'paid' AND paid_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta') AS today,
         (SELECT COALESCE(sum(amount_idr), 0) FROM store_orders WHERE status = 'paid' AND paid_at > now() - interval '7 days') AS week,

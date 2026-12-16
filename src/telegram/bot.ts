@@ -6,7 +6,10 @@ import { adminIds, isAdmin, isPublicUrl, notifyAdmins, send, toast, type BotDeps
 import { dateTime, esc } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
+import { createShopRepository } from "./shop-repo.js";
 import { createStoreRepository } from "./store.js";
+import { trialEndedText } from "./growth.js";
+import { createShopService, type ShopService } from "./shop-service.js";
 import { notifyAbuseEvent } from "./abuse.js";
 import { missingChats, recheckJoin, showJoinGate } from "./join-gate.js";
 import type { AbuseService, AbuseNotice } from "../console/services/abuse.js";
@@ -42,6 +45,8 @@ const BUYER_LABELS: Readonly<Record<string, string>> = {
   "🧠 Model": "s:models",
   "📈 Trafik": "s:traffic",
   "🎁 Promo": "p:list",
+  "🆓 Coba gratis": "f:home",
+  "👥 Undang teman": "r:home",
   "🧾 Pesanan": "o:list",
   "📖 Panduan": "g:guide",
   "🆘 Bantuan": "h:help",
@@ -54,6 +59,10 @@ const ADMIN_LABELS: Readonly<Record<string, string>> = {
   "🎟 Kelola promo": "a:promos",
   "📣 Broadcast": "a:bc",
   "📊 Laporan": "a:stats",
+  "✉️ Tiket": "a:tix",
+  "💰 Keuangan": "a:m:money",
+  "📦 Toko": "a:m:shop",
+  "👥 Pelanggan": "a:m:buyers",
   "🛰 Live monitor": "a:live",
   "📈 Status model": "a:status",
   "⚙️ Pengaturan": "a:set",
@@ -72,8 +81,8 @@ function buyerKeyboard(admin: boolean): Readonly<Record<string, unknown>> {
     keyboard: [
       [{ text: "🛒 Beli paket", style: "success" }, { text: "🔑 Key saya" }],
       [{ text: "📈 Status model", style: "primary" }, { text: "📊 Pemakaian live", style: "primary" }],
-      [{ text: "🧠 Model" }, { text: "📈 Trafik" }, { text: "🎁 Promo" }],
-      [{ text: "🧾 Pesanan" }, { text: "📖 Panduan" }, { text: "🆘 Bantuan" }],
+      [{ text: "🆓 Coba gratis" }, { text: "👥 Undang teman" }],
+      [{ text: "🏠 Menu" }, { text: "📖 Panduan" }, { text: "🆘 Bantuan" }],
       ...(admin ? [[{ text: TO_SELLER, style: "primary" }]] : []),
     ],
     is_persistent: true,
@@ -84,11 +93,10 @@ function buyerKeyboard(admin: boolean): Readonly<Record<string, unknown>> {
 
 const SELLER_KEYBOARD: Readonly<Record<string, unknown>> = {
   keyboard: [
-    [{ text: "📥 Pesanan masuk", style: "primary" }, { text: "👥 Pembeli" }],
+    [{ text: "📥 Pesanan masuk", style: "primary" }, { text: "✉️ Tiket", style: "primary" }],
     [{ text: "🛰 Live monitor", style: "success" }, { text: "📈 Status model", style: "success" }],
-    [{ text: "📦 Paket" }, { text: "🎟 Kelola promo" }, { text: "📣 Broadcast" }],
-    [{ text: "📊 Laporan" }, { text: "⚙️ Pengaturan" }, { text: "🛠 Panel" }],
-    [{ text: TO_BUYER }],
+    [{ text: "📦 Toko" }, { text: "👥 Pelanggan" }, { text: "💰 Keuangan" }],
+    [{ text: "🛠 Panel" }, { text: "⚙️ Pengaturan" }, { text: TO_BUYER }],
   ],
   is_persistent: true,
   resize_keyboard: true,
@@ -102,11 +110,14 @@ async function setKeyboard(deps: BotDeps, chatId: number, text: string, markup: 
 const BUYER_COMMANDS = [
   { command: "start", description: "🏠 Mulai & menu utama" },
   { command: "beli", description: "🛒 Lihat & beli paket" },
+  { command: "trial", description: "🆓 Coba gratis, token unlimited" },
   { command: "key", description: "🔑 Kelola API key kamu" },
   { command: "statusmodel", description: "📈 Status semua model, realtime" },
   { command: "live", description: "📊 Pemakaian key kamu, realtime" },
   { command: "model", description: "🧠 Daftar & ID model" },
   { command: "promo", description: "🎁 Promo yang berjalan" },
+  { command: "undang", description: "👥 Undang teman, dapat bonus" },
+  { command: "tiket", description: "💬 Percakapan dengan admin" },
   { command: "bantuan", description: "🆘 Hubungi admin" },
   { command: "batal", description: "↩️ Batalkan proses input" },
 ];
@@ -205,6 +216,9 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
     return;
   }
   if (command === "/start") await deps.store.recordFunnel(user.telegramId, "START").catch(() => undefined);
+  // Before the join gate, which drops the link's argument. Only accounts new to the bot count.
+  const referrer = command === "/start" && user.isNew ? /^ref_(\d{1,15})$/.exec(argument ?? "")?.[1] : undefined;
+  if (referrer !== undefined) await deps.shop.addReferral(user.telegramId, Number(referrer)).catch(() => undefined);
   if (!admin) {
     const missing = await missingChats(deps, user.telegramId);
     if (missing.length > 0) {
@@ -225,12 +239,19 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
         // Deep links from the website: /start buy_<package>.
         if (argument?.startsWith("buy_")) return handleBuyerCallback(deps, target, user, `b:pkg:${argument.slice(4)}`, admin);
         if (argument === "key") return handleBuyerCallback(deps, target, user, "k:list", admin);
+        if (argument === "trial") return handleBuyerCallback(deps, target, user, "f:home", admin);
         if (argument === "status") return handleBuyerCallback(deps, target, user, "s:status", admin);
         return showHome(deps, target, user, admin);
       case "/menu":
         return showHome(deps, target, user, admin);
       case "/beli":
         return handleBuyerCallback(deps, target, user, "m:buy", admin);
+      case "/trial":
+        return handleBuyerCallback(deps, target, user, "f:home", admin);
+      case "/undang":
+        return handleBuyerCallback(deps, target, user, "r:home", admin);
+      case "/tiket":
+        return admin ? handleAdminCallback(deps, target, user, "a:tix") : handleBuyerCallback(deps, target, user, "h:list", admin);
       case "/key":
         return handleBuyerCallback(deps, target, user, "k:list", admin);
       case "/statusmodel":
@@ -269,14 +290,18 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
  * @returns Resolves once done.
  */
 export async function runMaintenance(deps: BotDeps): Promise<void> {
-  const notify = async (telegramId: number, text: string, renewKeyId: string): Promise<void> => {
-    await send(deps, telegramId, text, [[{ text: "🔁 Perpanjang", callback_data: `k:renew:${renewKeyId}` }]]).catch(async (error: unknown) => {
+  const notify = async (telegramId: number, text: string, renewKeyId: string, label = "🔁 Perpanjang"): Promise<void> => {
+    await send(deps, telegramId, text, [[{ text: label, callback_data: `k:renew:${renewKeyId}` }]]).catch(async (error: unknown) => {
       if (error instanceof TelegramApiError && error.code === 403) await deps.store.setBlocked(telegramId);
     });
   };
   for (const key of await deps.store.keysPastExpiry()) {
     await deps.apiKeys.revoke(key.apiKeyId);
-    await deps.store.markKeyExpired(key.apiKeyId);
+    if (!(await deps.store.markKeyExpired(key.apiKeyId))) continue;
+    if (key.isTrial) {
+      await notify(key.telegramId, trialEndedText(key.keyPrefix), key.apiKeyId, "🛒 Lanjut dengan paket");
+      continue;
+    }
     await notify(key.telegramId, `⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.`, key.apiKeyId);
   }
   // The last-day claim runs first, so a key with under a day left is warned once, not twice.
@@ -374,6 +399,8 @@ async function checkAlerts(deps: BotDeps): Promise<void> {
 /** A running-or-idle bot plus the store surfaces shared with the web. */
 export interface TelegramRuntime {
   readonly enabled: boolean;
+  /** Orders, promos, tickets, trials, compensation and profit for the web console. */
+  readonly shop: ShopService;
   /** Public store data for the website. */
   publicStore(): Promise<PublicStore>;
   /** Null until a webhook secret is configured. */
@@ -430,6 +457,7 @@ export function createTelegramRuntime(input: {
   const deps: BotDeps = {
     client,
     store,
+    shop: createShopRepository(input.pool),
     apiKeys: input.apiKeys,
     catalog: input.catalog,
     telemetry: input.telemetry,
@@ -490,6 +518,7 @@ export function createTelegramRuntime(input: {
 
   return {
     enabled: token !== null,
+    shop: createShopService(deps, token !== null),
     async publicStore() {
       const packages = await store.listPackages();
       return {

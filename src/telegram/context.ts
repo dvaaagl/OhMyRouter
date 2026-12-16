@@ -2,6 +2,7 @@ import type { PublicCatalogPort } from "../api/v1.js";
 import type { TelemetryPipeline } from "../persistence/telemetry/pipeline.js";
 import { TelegramApiError, type Keyboard, type TelegramClient } from "./client.js";
 import type { PaymentGateway } from "./payments.js";
+import type { ShopRepository } from "./shop-repo.js";
 import type { StoreRepository } from "./store.js";
 import type { AbuseService } from "../console/services/abuse.js";
 
@@ -27,6 +28,8 @@ export interface BotConfig {
 export interface BotDeps {
   readonly client: TelegramClient;
   readonly store: StoreRepository;
+  /** Trials, referrals, tickets, compensation and reports. */
+  readonly shop: ShopRepository;
   readonly apiKeys: BotKeyPort;
   readonly catalog: PublicCatalogPort;
   readonly telemetry: Pick<TelemetryPipeline, "getUsageSummary" | "getBreakdown" | "getApiKeyTotals" | "getRequestSamples">;

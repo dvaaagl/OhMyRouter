@@ -3,6 +3,8 @@ import { TelegramApiError } from "./client.js";
 import { adminIds, send, show, toast, type BotDeps, type Target } from "./context.js";
 import { bar, dateTime, DIV, E, esc, idr, parseIdr, tokens } from "./format.js";
 import type { TelegramMessage } from "./buyer.js";
+import { handleGrowthAdminCallback, handleGrowthAdminState } from "./admin-growth.js";
+import { approveOrder, rejectOrder } from "./growth.js";
 import { fulfilOrder } from "./orders.js";
 import { renderOnce, SPIN, startAutoRefresh, startLiveMonitor, showMonitorStopped, stopLive, type Frame } from "./live.js";
 import type { BotUser, StoreOrder, StorePackage } from "./store.js";
@@ -41,20 +43,21 @@ async function readiness(deps: BotDeps): Promise<string[]> {
 }
 
 async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
-  const [stats, issues, traffic] = await Promise.all([
+  const [stats, issues, traffic, waiting] = await Promise.all([
     deps.store.stats(),
     readiness(deps),
     deps.telemetry.getUsageSummary({ from: new Date(Date.now() - 5 * 60_000).toISOString() }).catch(() => null),
+    deps.shop.waitingTickets(),
   ]);
   const pending = stats.pendingReview;
-  await show(deps, target, `${E.gear} <b>Panel penjual</b>\n<i>Ringkasan toko &amp; kontrol penjualan.</i>\n\n${E.money} Omzet hari ini: <b>${idr(stats.revenueToday)}</b>\n${E.order} Perlu dicek: <b>${pending}</b>\n${E.key} Key aktif: <b>${stats.activeKeys}</b>\n${E.users} Pengguna: <b>${stats.users}</b> <i>(+${stats.newUsers7d} minggu ini)</i>\n${E.chartUp} Request 5 menit: <b>${traffic?.requests ?? "-"}</b>\n${DIV}\n${issues.length === 0 ? `${E.ok} <b>Toko siap berjualan</b>` : `${E.warn} <b>Perlu perhatian</b>\n${issues.map((issue) => `• ${esc(issue)}`).join("\n")}`}`, [
-    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "primary" }],
-    [{ text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }],
-    [{ text: `📥 Pesanan${pending > 0 ? ` (${pending})` : ""}`, callback_data: "a:orders", ...(pending > 0 ? { style: "danger" as const } : {}) }, { text: "👥 Pembeli", callback_data: "a:users" }],
-    [{ text: "📦 Paket", callback_data: "a:pkgs" }, { text: "🎟 Promo", callback_data: "a:promos" }],
-    [{ text: "📣 Broadcast", callback_data: "a:bc" }, { text: "📊 Laporan", callback_data: "a:stats" }],
-    [{ text: "📈 Trafik", callback_data: "a:traffic" }, { text: "🧠 Provider", callback_data: "a:health" }],
-    [{ text: "⏳ Key akan habis", callback_data: "a:exp" }, { text: "🚨 Abuse", callback_data: "a:ab" }],
+  const badge = (count: number): string => (count > 0 ? ` (${count})` : "");
+  const urgent = (count: number) => (count > 0 ? { style: "danger" as const } : {});
+  const todo = [...(pending > 0 ? [`${E.order} <b>${pending}</b> pesanan menunggu dicek`] : []), ...(waiting > 0 ? [`${E.help} <b>${waiting}</b> tiket menunggu jawaban`] : []), ...issues.map((issue) => `${E.warn} ${esc(issue)}`)];
+  await show(deps, target, `${E.crown} <b>Panel penjual</b>\n\n<blockquote>${E.money} Omzet hari ini <b>${idr(stats.revenueToday)}</b>\n${E.chartUp} 7 hari <b>${idr(stats.revenue7d)}</b> · 30 hari <b>${idr(stats.revenue30d)}</b>\n${E.key} Key aktif <b>${stats.activeKeys}</b>\n${E.users} Pengguna <b>${stats.users}</b> (+${stats.newUsers7d} minggu ini)\n${E.bolt} Request 5 menit <b>${traffic?.requests ?? "-"}</b></blockquote>\n\n${todo.length === 0 ? `${E.ok} <b>Semua beres, toko siap berjualan.</b>` : `<b>Perlu tindakan</b>\n${todo.join("\n")}`}`, [
+    [{ text: `📥 Pesanan${badge(pending)}`, callback_data: "a:orders", ...urgent(pending) }, { text: `✉️ Tiket${badge(waiting)}`, callback_data: "a:tix", ...urgent(waiting) }],
+    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "success" }],
+    [{ text: "📦 Toko", callback_data: "a:m:shop", style: "primary" }, { text: "👥 Pelanggan", callback_data: "a:m:buyers", style: "primary" }],
+    [{ text: "💰 Keuangan", callback_data: "a:m:money", style: "primary" }, { text: "🧠 Sistem", callback_data: "a:m:system", style: "primary" }],
     [{ text: "⚙️ Pengaturan", callback_data: "a:set" }, { text: "🔄 Muat ulang", callback_data: "a:home" }],
     [{ text: "🛒 Lihat sebagai pembeli", callback_data: "m:home" }],
   ]);
@@ -173,28 +176,23 @@ async function closeReviewCard(deps: BotDeps, target: Target, line: string): Pro
   await deps.client.call("editMessageReplyMarkup", { chat_id: target.chatId, message_id: target.messageId, reply_markup: { inline_keyboard: [[{ text: line, callback_data: "a:orders" }]] } }).catch(() => undefined);
 }
 
-async function approveOrder(deps: BotDeps, target: Target, orderId: string, adminId: number): Promise<void> {
-  const order = await deps.store.claimForFulfilment(orderId, adminId);
-  if (order === null) {
+async function reviewApprove(deps: BotDeps, target: Target, orderId: string, adminId: number): Promise<void> {
+  const result = await approveOrder(deps, orderId, adminId);
+  const id = `<code>${esc(orderId)}</code>`;
+  if (result === "taken") {
     await closeReviewCard(deps, target, "ℹ️ Sudah diproses");
-    return send(deps, target.chatId, `Pesanan <code>${esc(orderId)}</code> sudah diproses admin lain atau tidak bisa disetujui.`, [[ORDERS]]);
+    return send(deps, target.chatId, `Pesanan ${id} sudah diproses admin lain atau tidak bisa disetujui.`, [[ORDERS]]);
   }
-  try {
-    await fulfilOrder(deps, order);
-    await toast(deps, target, "Pesanan disetujui, key terkirim");
-    await closeReviewCard(deps, target, "✅ Disetujui");
-    await send(deps, target.chatId, `${E.party} Pesanan <code>${esc(orderId)}</code> selesai. Key sudah dikirim ke pembeli.`, [[ORDERS, ADMIN_HOME]]);
-  } catch (error) {
-    console.error(`[telegram] fulfilment failed for ${orderId}: ${String(error)}`);
-    await send(deps, target.chatId, `❌ Pesanan <code>${esc(orderId)}</code> gagal diproses. Tekan Coba proses lagi dari menu Pesanan; key tidak akan dobel.`, [[ORDERS]]);
-  }
+  if (result === "failed") return send(deps, target.chatId, `❌ Pesanan ${id} gagal diproses. Tekan Coba proses lagi dari menu Pesanan; key tidak akan dobel.`, [[ORDERS]]);
+  await closeReviewCard(deps, target, "✅ Disetujui");
+  if (result === "undelivered") return send(deps, target.chatId, `${E.warn} Pesanan ${id} lunas dan key aktif, tapi pesan ke pembeli gagal terkirim. Pembeli bisa membukanya dari menu Key saya.`, [[ORDERS, ADMIN_HOME]]);
+  await toast(deps, target, "Pesanan disetujui, key terkirim");
+  await send(deps, target.chatId, `${E.party} Pesanan ${id} selesai. Key sudah dikirim ke pembeli.`, [[ORDERS, ADMIN_HOME]]);
 }
 
-async function rejectOrder(deps: BotDeps, target: Target, orderId: string, reason: string, adminId: number): Promise<void> {
-  const order = await deps.store.closeOrder(orderId, ["awaiting_review", "fulfilling", "awaiting_payment"], "rejected", adminId);
-  if (order === null) return send(deps, target.chatId, "Pesanan sudah diproses dan tidak bisa ditolak.", [[ORDERS]]);
-  await send(deps, order.telegramId, `${E.reject} <b>Pesanan ditolak</b>\n<code>${esc(order.id)}</code>\n\n${E.info} Alasan: ${esc(reason)}`, [[{ text: "🛒 Pesan lagi", callback_data: `b:pkg:${order.packageId}`, style: "success" }, { text: "🆘 Bantuan", callback_data: "h:help" }]]).catch(() => undefined);
-  await send(deps, target.chatId, `Pesanan <code>${esc(order.id)}</code> ditolak. Pembeli sudah diberi tahu.`, [[ORDERS, ADMIN_HOME]]);
+async function reviewReject(deps: BotDeps, target: Target, orderId: string, reason: string, adminId: number): Promise<void> {
+  if (!(await rejectOrder(deps, orderId, reason, adminId))) return send(deps, target.chatId, "Pesanan sudah diproses dan tidak bisa ditolak.", [[ORDERS]]);
+  await send(deps, target.chatId, `Pesanan <code>${esc(orderId)}</code> ditolak. Pembeli sudah diberi tahu.`, [[ORDERS, ADMIN_HOME]]);
 }
 
 async function showPackages(deps: BotDeps, target: Target): Promise<void> {
@@ -354,6 +352,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
     else await showUser(deps, target, user);
   };
   if (await handleAbuseAdminCallback(deps, target, admin.telegramId, action ?? "", [a, b, ...rest].filter((part): part is string => part !== undefined), showUserById)) return;
+  if (await handleGrowthAdminCallback(deps, target, admin, action ?? "", a)) return;
   switch (action) {
     case "home":
       return showAdminHome(deps, target);
@@ -372,7 +371,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
     case "ord":
       return showOrderReview(deps, target, a ?? "");
     case "ok":
-      return approveOrder(deps, target, a ?? "", admin.telegramId);
+      return reviewApprove(deps, target, a ?? "", admin.telegramId);
     case "no":
       return show(deps, target, `${E.reject} <b>Tolak pesanan</b> <code>${esc(a)}</code>\n<i>Alasan akan dikirim ke pembeli.</i>`, [
         ...REJECT_REASONS.map((reason, index): InlineButton[] => [{ text: reason, callback_data: `a:nr:${a}:${index}` }]),
@@ -381,7 +380,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       ]);
     case "nr":
       await closeReviewCard(deps, target, "❌ Ditolak");
-      return rejectOrder(deps, target, a ?? "", REJECT_REASONS[Number(b)] ?? "-", admin.telegramId);
+      return reviewReject(deps, target, a ?? "", REJECT_REASONS[Number(b)] ?? "-", admin.telegramId);
     case "nw":
       return prompt("reject_reason", `✍️ Kirim alasan penolakan pesanan <code>${esc(a)}</code>.`, { orderId: a }, "a:orders");
     case "stats": {
@@ -554,10 +553,11 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
   const text = message.text?.trim() ?? "";
   const data = admin.stateData;
   const invalid = (hint: string): Promise<void> => send(deps, chatId, `❌ Format tidak valid. ${hint}`, [[{ text: "⬅️ Batal", callback_data: "a:home" }]]);
+  if (await handleGrowthAdminState(deps, admin, chatId, text)) return true;
   switch (admin.state) {
     case "reject_reason": {
       await deps.store.setState(admin.telegramId, null);
-      await rejectOrder(deps, target, String(data.orderId ?? ""), text || "-", admin.telegramId);
+      await reviewReject(deps, target, String(data.orderId ?? ""), text || "-", admin.telegramId);
       return true;
     }
     case "pkg_field": {

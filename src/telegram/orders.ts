@@ -3,6 +3,7 @@ import type { Keyboard } from "./client.js";
 import { notifyAdmins, send, type BotDeps } from "./context.js";
 import { dateTime, DIV, E, esc, idr, tokens } from "./format.js";
 import { parsePaymentEvent, verifySignature } from "./payments.js";
+import { settleReferrals } from "./referral.js";
 import type { BotUser, OwnedKey, StoreOrder } from "./store.js";
 
 /**
@@ -135,6 +136,7 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
     const balance = key !== null && key.tokenQuota !== null ? `\n🎟 +${tokens(order.tokenQuota ?? 0)} token. Sisa saldo: <b>${tokens(Math.max(0, key.tokenQuota - key.tokenUsed))}</b> dari ${tokens(key.tokenQuota)}.` : "";
     await send(deps, order.telegramId, `${E.ok} <b>${order.kind === "token" ? "Isi ulang berhasil" : "Perpanjangan berhasil"}</b>\n\nPesanan <code>${esc(order.id)}</code>\nKey <code>${esc(key?.keyPrefix ?? "")}…</code> diperpanjang.${balance}\nAktif sampai ${dateTime(key?.expiresAt ?? null)}.`, [[{ text: "🔑 Key saya", callback_data: "k:list" }]]);
     await notifyPurchase(deps, order, order.renewApiKeyId);
+    await settleReferrals(deps, order);
     return;
   }
   const keyId = `tg-${order.id}`;
@@ -144,7 +146,8 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
     secret = generateApiKeySecret();
     const created = await deps.apiKeys.create({
       id: keyId,
-      name: `Telegram ${order.telegramId} ${order.packageName}`,
+      // Key names are unique, and a buyer may own several keys of the same package.
+      name: `Telegram ${order.telegramId} ${order.packageName} ${order.id}`,
       key: secret,
       maxConcurrentRequests: order.maxConcurrent,
       rateLimitRpm: order.rateLimitRpm,
@@ -165,6 +168,7 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
     [...keyDeliveryButtons(deps, secret ?? ""), [{ text: "🔑 Kelola key", callback_data: `k:show:${keyId}` }, { text: "📖 Cara pakai", callback_data: "g:guide" }]],
   );
   await notifyPurchase(deps, order, keyId);
+  await settleReferrals(deps, order);
 }
 
 /** The result of a webhook call, mapped to HTTP by the public router. */

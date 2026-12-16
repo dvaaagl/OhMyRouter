@@ -164,6 +164,8 @@ export const apiPost = <T>(path: string, body?: unknown, init?: { signal?: Abort
   api<T>(path, { method: "POST", body: body === undefined ? "{}" : JSON.stringify(body), signal: init?.signal });
 export const apiPostForm = <T>(path: string, body: FormData, init?: { signal?: AbortSignal }) =>
   api<T>(path, { method: "POST", body, signal: init?.signal });
+export const apiPut = <T>(path: string, body?: unknown, init?: { signal?: AbortSignal }) =>
+  api<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}), signal: init?.signal });
 export const apiPatch = <T>(path: string, body?: unknown, init?: { signal?: AbortSignal }) =>
   api<T>(path, { method: "PATCH", body: body === undefined ? "{}" : JSON.stringify(body), signal: init?.signal });
 // Sends a body so `content-type: application/json` is set for console mutations.

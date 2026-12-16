@@ -30,6 +30,8 @@ export type Keyboard = ReadonlyArray<ReadonlyArray<InlineButton>>;
 /** The Bot API surface the bot uses. */
 export interface TelegramClient {
   call<T = unknown>(method: string, params?: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<T>;
+  /** Downloads a file a user sent to the bot. Its URL holds the token, so it stays on the server. */
+  download?(fileId: string): Promise<Uint8Array>;
 }
 
 /** Generated images must be uploaded as multipart; a `photoBase64` param selects this. */
@@ -50,7 +52,14 @@ function photoForm(params: Readonly<Record<string, unknown>>, photoBase64: strin
  * @returns The client.
  */
 export function createTelegramClient(token: string, fetchImpl: typeof fetch = fetch): TelegramClient {
-  return {
+  const client: TelegramClient = {
+    async download(fileId) {
+      const file = await client.call<{ file_path?: string }>("getFile", { file_id: fileId });
+      if (file.file_path === undefined) throw new TelegramApiError("getFile", 404, "file has no path", null);
+      const response = await fetchImpl(`https://api.telegram.org/file/bot${token}/${file.file_path}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+      if (response === null || !response.ok) throw new TelegramApiError("download", response?.status ?? 0, "file download failed", null);
+      return new Uint8Array(await response.arrayBuffer());
+    },
     async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}, signal?: AbortSignal): Promise<T> {
       let response: Response;
       try {
@@ -69,4 +78,5 @@ export function createTelegramClient(token: string, fetchImpl: typeof fetch = fe
       throw new TelegramApiError(method, body?.error_code ?? response.status, body?.description ?? "invalid response", body?.parameters?.retry_after ?? null);
     },
   };
+  return client;
 }

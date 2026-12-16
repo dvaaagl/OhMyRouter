@@ -69,6 +69,7 @@ export function withButtonIcons(client: TelegramClient, now: () => number = Date
     console.warn(`[telegram] animated button icons are off: ${reason}`);
   };
   return {
+    ...(client.download === undefined ? {} : { download: client.download }),
     async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}, signal?: AbortSignal): Promise<T> {
       const markup = params.reply_markup as Markup | undefined;
       if (markup === undefined || markup === null || typeof markup !== "object" || (!allowed && now() < retryAt)) return client.call<T>(method, params, signal);

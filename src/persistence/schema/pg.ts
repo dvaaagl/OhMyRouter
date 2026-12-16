@@ -717,6 +717,7 @@ export const storeKeys = pgTable("store_keys", {
   expiresAt: timestamp("expires_at", { withTimezone: true, mode: "string" }).notNull(),
   warnedAt: timestamp("warned_at", { withTimezone: true, mode: "string" }),
   expiredAt: timestamp("expired_at", { withTimezone: true, mode: "string" }),
+  isTrial: boolean("is_trial").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
 

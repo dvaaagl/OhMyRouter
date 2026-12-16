@@ -100,6 +100,16 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
   });
   abuseMonitor.start();
 
+  const telegram = createTelegramRuntime({
+    env: Bun.env,
+    pool,
+    apiKeys: publicPorts.consoleApiKeys,
+    catalog: publicPorts.publicCatalog,
+    telemetry,
+    abuse,
+  });
+  abuseListener = (event) => void telegram.onAbuse(event).catch((error: unknown) => console.warn(`[abuse] notify failed: ${String(error)}`));
+
   const consoleServices = createConsoleServices({
     pool,
     telemetry,
@@ -116,18 +126,8 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     getAccountCredential: repositories.accounts.getCredential,
     registry,
     abuse,
+    shop: telegram.shop,
   });
-
-
-  const telegram = createTelegramRuntime({
-    env: Bun.env,
-    pool,
-    apiKeys: publicPorts.consoleApiKeys,
-    catalog: publicPorts.publicCatalog,
-    telemetry,
-    abuse,
-  });
-  abuseListener = (event) => void telegram.onAbuse(event).catch((error: unknown) => console.warn(`[abuse] notify failed: ${String(error)}`));
 
   const proxyHealth = createProxyHealth(pool, onRouteMutation, telegram.enabled ? (text) => telegram.notifyAdmins(text) : undefined, Bun.env);
 

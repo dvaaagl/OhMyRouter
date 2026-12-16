@@ -7,6 +7,9 @@ import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from
 import { buyerSuspendBlock, buyerUnban } from "./abuse.js";
 import { showModelStatus } from "./model-status.js";
 import { showBuyerUsage } from "./usage-live.js";
+import { handleGrowthBuyerCallback, submitTicket } from "./buyer-growth.js";
+import { trialOffer } from "./growth.js";
+import { timeLeft } from "./reports.js";
 
 const HOME: InlineButton = { text: "🏠 Menu utama", callback_data: "m:home" };
 const KEYS: InlineButton = { text: "🔑 Key saya", callback_data: "k:list" };
@@ -49,41 +52,39 @@ function keyStatus(key: OwnedKey): string {
  * @returns Resolves once shown.
  */
 export async function showHome(deps: BotDeps, target: Target, user: BotUser, admin: boolean): Promise<void> {
-  const [welcome, keys, open, models, packages] = await Promise.all([
+  const [welcome, keys, open, models, packages, trial] = await Promise.all([
     deps.store.getSetting("welcome_text"),
     deps.store.keysOf(user.telegramId),
     deps.store.openOrderOf(user.telegramId),
     Promise.resolve(deps.catalog.list()),
     deps.store.listPackages(),
+    trialOffer(deps, user.telegramId),
   ]);
   const live = keys.filter(running);
   const nearest = [...live].sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))[0];
   const providerCount = new Set(models.map((model) => model.provider)).size;
   const tagline = (welcome ?? "").trim();
   const showTagline = tagline !== "" && !/^welcome bro/i.test(tagline);
-  const head = `${E.wave} Halo, <b>${esc(user.firstName || "kak")}</b>${E.spark}\n${E.rocket} <b>Oh My Omop Router Gateway</b>${showTagline ? `\n<i>${esc(tagline)}</i>` : ""}`;
-  const pitch =
-    `<blockquote>${offerLine(packages)}\n` +
-    `${E.brain} <b>${models.length}</b> model premium dari <b>${providerCount}</b> provider\n` +
-    `${E.bolt} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b>\n` +
-    `${E.gem} Ganti base URL &amp; key — kodemu yang lama tetap jalan</blockquote>`;
-  const firstTime = live.length === 0 && open === null;
-  const summary: string[] = [`${E.key} Key aktif kamu: <b>${live.length}</b>${nearest === undefined ? "" : ` · terdekat habis <b>${daysLeft(nearest.expiresAt)} hari</b> lagi`}`];
-  if (open !== null) summary.push(`${E.order} Pesanan <code>${esc(open.id)}</code>: ${ORDER_STATUS[open.status]}`);
-  const body = firstTime
-    ? `${head}\n\n${pitch}\n\n<b>${E.spark} Cara kerja</b>\n${E.buy} <b>1.</b> Pilih paket &amp; bayar lewat <b>QRIS</b>\n${E.key} <b>2.</b> API key dikirim otomatis ke chat ini\n${E.rocket} <b>3.</b> Pakai di app apa pun (SDK OpenAI/Anthropic, Cursor, Cline, OpenCode)\n\n${E.party} Yuk mulai — tekan <b>Beli paket</b> di bawah!`
-    : `${head}\n\n${pitch}\n\n${DIV}\n${summary.join("\n")}`;
-  const rows: InlineButton[][] = [];
-  if (open !== null) rows.push([{ text: "➡️ Lanjutkan pesanan", callback_data: `o:show:${open.id}`, style: "primary" }]);
-  rows.push([{ text: live.length === 0 ? "🛒 Beli paket" : "🛒 Beli paket lagi", callback_data: "m:buy", style: "success" }]);
-  rows.push([{ text: "📈 Status model", callback_data: "s:status", style: "primary" }, { text: "📊 Pemakaian live", callback_data: "u:live", style: "primary" }]);
-  rows.push([KEYS, { text: "🧠 Model", callback_data: "s:models" }]);
-  rows.push([{ text: "⚡ Trafik gateway", callback_data: "s:traffic" }, { text: "🎁 Promo", callback_data: "p:list" }]);
-  rows.push([ORDERS, { text: "📖 Panduan", callback_data: "g:guide" }]);
-  rows.push([{ text: "🆘 Bantuan", callback_data: "h:help" }, ...(deps.config.botUsername === null ? [] : [{ text: "📤 Bagikan", url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${deps.config.botUsername}`)}&text=${encodeURIComponent("Satu API key untuk banyak model AI, kompatibel OpenAI & Anthropic.")}` }])]);
-  if (isPublicUrl(deps.config.publicOrigin)) rows.push([{ text: "🌐 Website", url: deps.config.publicOrigin }]);
-  if (admin) rows.push([{ text: "🛠 Panel penjual", callback_data: "a:home", style: "primary" }]);
-  await show(deps, target, body, rows);
+  const canTry = typeof trial !== "string";
+  const head = `${E.crown} <b>Oh My Omop</b> · Router Gateway\n${E.wave} Halo, <b>${esc(user.firstName || "kak")}</b>${showTagline ? `\n<i>${esc(tagline)}</i>` : ""}`;
+  const account = [
+    ...(live.length === 0 ? [] : [`${E.key} <b>${live.length}</b> key aktif${nearest === undefined ? "" : ` · habis <b>${timeLeft(nearest.expiresAt)}</b> lagi`}`]),
+    ...(open === null ? [] : [`${E.order} Pesanan <code>${esc(open.id)}</code>\n${ORDER_STATUS[open.status]}`]),
+  ];
+  const offer = `${offerLine(packages)}\n${E.brain} <b>${models.length}</b> model dari <b>${providerCount}</b> provider, satu API key\n${E.bolt} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b>`;
+  const body = account.length === 0
+    ? `${head}\n\n<blockquote>${offer}</blockquote>\n\n<b>Mulai dalam 3 langkah</b>\n${E.buy} 1. ${canTry ? "Klaim free trial atau pilih paket" : "Pilih paket dan bayar lewat QRIS"}\n${E.key} 2. API key dikirim ke chat ini\n${E.rocket} 3. Ganti base URL dan key di aplikasimu`
+    : `${head}\n\n<blockquote>${account.join("\n")}</blockquote>\n\n${offer}`;
+  await show(deps, target, body, [
+    ...(open === null ? [] : [[{ text: "➡️ Lanjutkan pesanan", callback_data: `o:show:${open.id}`, style: "primary" as const }]]),
+    ...(canTry ? [[{ text: `🆓 Coba gratis ${trial.hours} jam`, callback_data: "f:home", style: "success" as const }]] : []),
+    [{ text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }, { text: "🔑 Key saya", callback_data: "k:list", style: "primary" }],
+    [{ text: "🧠 Model", callback_data: "s:models" }, { text: "📈 Status", callback_data: "s:status" }, { text: "📊 Pemakaian", callback_data: "u:live" }],
+    [{ text: "🎁 Promo", callback_data: "p:list" }, { text: "👥 Undang teman", callback_data: "r:home" }],
+    [{ text: "🧾 Pesanan", callback_data: "o:list" }, { text: "📖 Panduan", callback_data: "g:guide" }, { text: "🆘 Bantuan", callback_data: "h:help" }],
+    ...(isPublicUrl(deps.config.publicOrigin) ? [[{ text: "🌐 Website", url: deps.config.publicOrigin }]] : []),
+    ...(admin ? [[{ text: "🛠 Panel penjual", callback_data: "a:home", style: "primary" as const }]] : []),
+  ]);
 }
 
 /** What kinds of package are on sale, in one line. */
@@ -97,8 +98,8 @@ function offerLine(packages: readonly StorePackage[]): string {
 
 /** The billing line of a package card. */
 function packageTerms(pkg: StorePackage): string {
-  if (pkg.kind === "token" && pkg.tokenQuota !== null) return `🎟 Saldo <b>${tokens(pkg.tokenQuota)} token</b> — pakai sampai habis, sisa saldo terbawa saat isi ulang`;
-  return `${E.infinity} <b>Unlimited</b> — bebas pakai sampai masa aktif habis${pkg.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(pkg.fairUseDailyTokens)} token/hari)`}`;
+  if (pkg.kind === "token" && pkg.tokenQuota !== null) return `🎟 Saldo <b>${tokens(pkg.tokenQuota)} token</b>, sisa terbawa saat isi ulang`;
+  return `${E.infinity} <b>Token unlimited</b>${pkg.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(pkg.fairUseDailyTokens)} token/hari)`}`;
 }
 
 /** A short "best for" hint derived from a package's terms. */
@@ -110,22 +111,20 @@ function packageTagline(pkg: StorePackage): string {
 }
 
 function packageCard(pkg: StorePackage, detailed = false): string {
-  const badge = pkg.recommended ? `${E.crown} <b>${esc(pkg.name)}</b>  ·  <b>${idr(pkg.priceIdr)}</b>  ${E.fire}<i>paling laris</i>` : `${E.gem} <b>${esc(pkg.name)}</b>  ·  <b>${idr(pkg.priceIdr)}</b>`;
-  const rate = perDay(pkg.priceIdr, pkg.activeDays);
-  const spec =
-    `${packageTerms(pkg)}\n` +
-    `${E.calendar} ${pkg.kind === "token" ? "Berlaku" : "Aktif"} <b>${pkg.activeDays} hari</b>${rate === "" || pkg.kind === "token" ? "" : ` · ${rate}`}\n` +
-    `${E.bolt} <b>${pkg.maxConcurrent}</b> request paralel${pkg.maxIps === null ? "" : `\n${E.globe} Maksimal <b>${pkg.maxIps}</b> IP aktif`}`;
-  return `${badge}\n<i>${packageTagline(pkg)}</i>${detailed ? "\n" : ""}\n${spec}`;
+  const rate = pkg.kind === "token" ? "" : perDay(pkg.priceIdr, pkg.activeDays);
+  const title = `${pkg.recommended ? E.crown : E.gem} <b>${esc(pkg.name)}</b> · <b>${idr(pkg.priceIdr)}</b>${pkg.recommended ? `  ${E.fire} <i>paling laris</i>` : ""}`;
+  const limits = [`${pkg.maxConcurrent} paralel`, ...(pkg.rateLimitRpm === null ? [] : [`${pkg.rateLimitRpm} request/menit`]), ...(pkg.maxIps === null ? [] : [`maks ${pkg.maxIps} IP`])].join(" · ");
+  const spec = `${packageTerms(pkg)}\n${E.calendar} ${pkg.kind === "token" ? "Berlaku" : "Aktif"} <b>${pkg.activeDays} hari</b>${rate === "" ? "" : ` · ${rate}`}\n${E.bolt} ${limits}`;
+  return `${title}\n${detailed ? `<i>${packageTagline(pkg)}</i>\n` : ""}<blockquote>${spec}</blockquote>`;
 }
 
 async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | null): Promise<void> {
   const packages = await deps.store.listPackages();
   if (packages.length === 0) return show(deps, target, `${E.buy} <b>Paket</b>\n\nBelum ada paket yang dijual saat ini.`, [[HOME]]);
   const title = renewKeyId === null
-    ? `${E.buy} <b>Pilih paket</b>\n<i>♾ Unlimited: bebas pakai sampai masa aktif habis. 🎟 Per token: saldo token, berhenti saat habis.</i>`
+    ? `${E.buy} <b>Pilih paket</b>\n<i>Bayar sekali lewat QRIS, key dikirim ke chat ini ${deps.gateway === null ? "setelah pembayaran dicek" : "begitu pembayaran masuk"}.</i>`
     : `${E.renew} <b>Perpanjang / isi ulang key</b>\n<i>Paket unlimited menambah masa aktif. Paket per token menambah saldo (sisa saldo tetap terbawa) dan masa aktif.</i>`;
-  await show(deps, target, `${title}\n\n${packages.map((pkg) => packageCard(pkg)).join(`\n\n${DIV}\n\n`)}`, [
+  await show(deps, target, `${title}\n\n${packages.map((pkg) => packageCard(pkg)).join("\n")}`, [
     ...packages.map((pkg): InlineButton[] => [{
       text: `${pkg.recommended ? "⭐ " : ""}${pkg.kind === "token" && pkg.tokenQuota !== null ? `🎟 ${tokens(pkg.tokenQuota)} · ` : "♾ "}${pkg.name} · ${idr(pkg.priceIdr)}`,
       callback_data: renewKeyId === null ? `b:pkg:${pkg.id}` : `b:pkg:${pkg.id}:${renewKeyId}`,
@@ -153,7 +152,7 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
     `${E.ok} Akses ${modelCount > 0 ? `<b>${modelCount}</b> model premium` : "<b>semua</b> model aktif"} dengan <b>satu</b> API key\n` +
     `${E.ok} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `Saldo <b>${tokens(pkg.tokenQuota)} token</b> (token cache dihitung jauh lebih murah)` : "<b>Unlimited</b> — bebas pakai sampai masa aktif habis"}\n` +
     `${E.ok} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b> (Chat Completions, Responses, Messages)\n` +
-    `${E.ok} Key dikirim <b>otomatis &amp; instan</b> ke chat begitu pembayaran masuk\n` +
+    `${E.ok} Key dikirim ${deps.gateway === null ? "ke chat ini setelah admin mengecek pembayaran" : "<b>otomatis &amp; instan</b> ke chat begitu pembayaran masuk"}\n` +
     `${E.ok} Jalan di Cursor, Cline, OpenCode, SDK resmi, dan tool lain\n` +
     `${E.shield} Key bisa di-pause, diganti, atau diperpanjang kapan saja`;
   const desc = note === "" ? "" : `\n\n<blockquote>${E.info} ${esc(note)}</blockquote>`;
@@ -261,7 +260,7 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
 async function showKeys(deps: BotDeps, target: Target, telegramId: number): Promise<void> {
   const keys = await deps.store.keysOf(telegramId);
   if (keys.length === 0) return show(deps, target, `${E.key} <b>Key saya</b>\n\nKamu belum punya API key.`, [[{ text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }], [HOME]]);
-  await show(deps, target, `${E.key} <b>Key saya</b>\n<i>Kelola, perpanjang, atau ganti API key kamu.</i>\n\n${keys.map((key) => `${keyStatus(key)} · <b>${esc(key.label ?? key.packageName)}</b>\n<code>${esc(key.keyPrefix)}…</code>${running(key) ? ` · ${E.calendar} ${daysLeft(key.expiresAt)} hari lagi` : ""}`).join(`\n${DIV}\n`)}`, [
+  await show(deps, target, `${E.key} <b>Key saya</b>\n<i>Kelola, perpanjang, atau ganti API key kamu.</i>\n\n${keys.map((key) => `${keyStatus(key)} · <b>${esc(key.label ?? key.packageName)}</b>\n<code>${esc(key.keyPrefix)}…</code>${running(key) ? ` · ${E.calendar} ${timeLeft(key.expiresAt)} lagi` : ""}`).join(`\n${DIV}\n`)}`, [
     ...keys.map((key): InlineButton[] => [{ text: `⚙️ Kelola ${key.label ?? key.packageName} (${key.keyPrefix}…)`, callback_data: `k:show:${key.apiKeyId}` }]),
     [HOME],
   ]);
@@ -280,7 +279,7 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     tokenLine(deps, key),
     DIV,
     `${E.calendar} Aktif sampai <b>${dateTime(key.expiresAt)}</b>`,
-    ...(live ? [`${bar(Math.min(remaining, 30) / 30)} <b>${remaining} hari</b> lagi`] : []),
+    ...(live ? [`${bar(Math.min(remaining, 30) / 30)} <b>${timeLeft(key.expiresAt)}</b> lagi`] : []),
     "",
     `${E.stats} Pemakaian: ${totals === null ? "-" : `<b>${tokens(totals.totalTokens)}</b> token · <b>${totals.totalRequests}</b> request`}`,
     `${E.clock} Terakhir dipakai ${dateTime(key.lastUsedAt)}`,
@@ -428,7 +427,7 @@ async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, act
       await toast(deps, target, "Key aktif kembali");
       return showKey(deps, target, { ...key, active: true });
     case "del":
-      return show(deps, target, `${E.trash} <b>Hapus key ini?</b>\n\nKey langsung berhenti bekerja dan <b>sisa ${daysLeft(key.expiresAt)} hari masa aktifnya hangus</b>. Tindakan ini tidak bisa dibatalkan.`, [[{ text: "⚠️ Ya, hapus permanen", callback_data: `k:delY:${keyId}`, style: "danger" }], [back]]);
+      return show(deps, target, `${E.trash} <b>Hapus key ini?</b>\n\nKey langsung berhenti bekerja dan <b>sisa ${timeLeft(key.expiresAt)} masa aktifnya hangus</b>. Tindakan ini tidak bisa dibatalkan.`, [[{ text: "⚠️ Ya, hapus permanen", callback_data: `k:delY:${keyId}`, style: "danger" }], [back]]);
     case "delY":
       await deps.apiKeys.revoke(keyId);
       await deps.store.markKeyDeleted(keyId);
@@ -557,7 +556,7 @@ async function showHelp(deps: BotDeps, target: Target): Promise<void> {
   ];
   await show(deps, target, `${E.help} <b>Pusat bantuan</b>\n<i>Ketuk pertanyaan untuk membuka jawabannya.</i>\n\n${faq.map(([emo, q, a]) => `<blockquote expandable>${emo} <b>${esc(q)}</b>\n${esc(a)}</blockquote>`).join("\n")}${contact === null ? "" : `\n\n${E.help} Masih bingung? Hubungi ${esc(contact)}`}`, [
     [{ text: "✉️ Tulis pesan ke admin", callback_data: "h:write", style: "primary" }],
-    [HOME],
+    [{ text: "💬 Tiket saya", callback_data: "h:list" }, HOME],
   ]);
 }
 
@@ -576,6 +575,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
   const route = `${scope}:${action}`;
   stopLive(target.chatId);
   if (route === "m:home") return showHome(deps, target, user, admin);
+  if (route === "m:buy" || route === "b:pkg") await deps.store.recordFunnel(user.telegramId, "VIEW_PACKAGES").catch(() => undefined);
   if (route === "m:buy") return showPackages(deps, target, null);
   if (route === "m:drop") {
     await deps.client.call("deleteMessage", { chat_id: target.chatId, message_id: target.messageId }).catch(() => undefined);
@@ -616,6 +616,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
     await toast(deps, target, "Pesanan dibatalkan");
     return send(deps, target.chatId, `${E.cancel} Pesanan <code>${esc(a)}</code> dibatalkan.`, [[{ text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }], [HOME]]);
   }
+  if (await handleGrowthBuyerCallback(deps, target, user, route, a)) return;
   if (scope === "k" && action !== undefined && a !== undefined) return handleKeyAction(deps, target, user, action, a);
 }
 
@@ -668,16 +669,9 @@ export async function handleBuyerState(deps: BotDeps, user: BotUser, message: Te
       await showPackage(deps, target, pkgId, renewKeyId, code, user.telegramId);
       return true;
     }
-    case "support": {
-      if (text === "") {
-        await send(deps, target.chatId, "Kirim pesan bantuan dalam bentuk teks.");
-        return true;
-      }
-      await deps.store.setState(user.telegramId, null);
-      await notifyAdmins(deps, `${E.help} <b>Pesan dari pembeli</b>\n👤 ${esc(user.firstName)} ${user.username === null ? "" : `@${esc(user.username)}`} (<code>${user.telegramId}</code>)\n\n<blockquote>${esc(text)}</blockquote>`, [[{ text: "↩️ Balas", callback_data: `a:msg:${user.telegramId}`, style: "primary" }, { text: "👤 Profil", callback_data: `a:u:${user.telegramId}` }]]);
-      await send(deps, target.chatId, `${E.ok} Pesanmu sudah diteruskan ke admin.`, [[HOME]]);
+    case "support":
+      await submitTicket(deps, user, target.chatId, text);
       return true;
-    }
     case "key_name": {
       const keyId = String(user.stateData.keyId ?? "");
       const owned = await deps.store.getKey(keyId);

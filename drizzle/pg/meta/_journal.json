@@ -218,6 +218,13 @@
       "when": 1793923200000,
       "tag": "031_token_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1794009600000,
+      "tag": "032_shop_growth",
+      "breakpoints": true
     }
   ]
 }

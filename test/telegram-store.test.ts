@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { createApiKeysServices } from "../src/console/services/api-keys.js";
 import { createCustomersService, type CustomerKeyPort } from "../src/console/services/customers.js";
-import { createPostgresPool } from "../src/persistence/pool.js";
+import { createPostgresPool, resetPoolForTests } from "../src/persistence/pool.js";
 import { runMigrations } from "../src/persistence/migrate.js";
 import { handleUpdate, runMaintenance } from "../src/telegram/bot.js";
 import type { TelegramClient } from "../src/telegram/client.js";
 import type { BotDeps } from "../src/telegram/context.js";
 import { handlePaymentWebhook } from "../src/telegram/orders.js";
 import { signBody, type PaymentGateway } from "../src/telegram/payments.js";
+import { createShopRepository } from "../src/telegram/shop-repo.js";
 import { createStoreRepository } from "../src/telegram/store.js";
 
 const url = Bun.env.TEST_DATABASE_URL;
@@ -32,6 +33,7 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
       return { message_id: sent.length } as T;
     },
   };
+  resetPoolForTests(); // Each file closes its own pool.
   const pool = url === undefined ? (null as never) : createPostgresPool({ url });
   const store = url === undefined ? (null as never) : createStoreRepository(pool);
   const apiKeys = url === undefined ? (null as never) : createApiKeysServices(pool);
@@ -46,6 +48,8 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
   const makeDeps = (withGateway: boolean): BotDeps => ({
     client,
     store,
+    shop: createShopRepository(pool),
+    abuse: null,
     apiKeys: apiKeys.consoleApiKeys as unknown as BotDeps["apiKeys"],
     catalog: { list: () => [{ id: "demo/model-a", provider: "demo", name: null, contextTokens: null }] },
     telemetry: {
@@ -72,6 +76,7 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     await pool`DELETE FROM store_orders`;
     await pool`DELETE FROM store_promos`;
     await pool`DELETE FROM store_settings`;
+    for (const table of ["trial_claims", "referrals", "support_tickets"]) await pool.unsafe(`DELETE FROM ${table}`);
     await pool`DELETE FROM telegram_users`;
     await pool`DELETE FROM api_keys WHERE id LIKE 'tg-%'`;
     await text(BUYER, "/start");
@@ -104,6 +109,14 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     await press(ADMIN, `a:ok:${keyId.slice(3)}`);
     expect(lastText(ADMIN)).toContain("sudah diproses");
     expect((await store.keysOf(BUYER)).length).toBe(1);
+  });
+
+  test("a buyer can own two keys of the same package", async () => {
+    await reset();
+    const first = await buyAndApprove();
+    const second = await buyAndApprove();
+    expect(second).not.toBe(first);
+    expect(await store.keysOf(BUYER)).toHaveLength(2);
   });
 
   test("admin actions and other users' keys are refused", async () => {

@@ -287,6 +287,8 @@ export interface ConsolePorts {
   readonly customers?: ReturnType<typeof import("../console/services/customers.js").createCustomersService>;
   /** Fair use, suspension and abuse policy; the same service the Telegram bot uses. */
   readonly abuse?: import("../console/services/abuse.js").AbuseService;
+  /** Orders, promos, tickets, trials, compensation and profit, shared with the Telegram bot. */
+  readonly shop?: import("../telegram/shop-service.js").ShopService;
   readonly buyers: {
     list(): Promise<unknown>;
     get(id: string): Promise<unknown>;

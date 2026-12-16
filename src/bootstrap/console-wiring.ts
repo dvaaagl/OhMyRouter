@@ -47,6 +47,7 @@ export interface ConsoleWiringDependencies {
   readonly getAccountCredential: (accountId: string) => Promise<string | null>;
   readonly registry: ProviderRegistry;
   readonly abuse?: import("../console/services/abuse.js").AbuseService;
+  readonly shop?: import("../telegram/shop-service.js").ShopService;
 }
 
 export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleDependencies["services"] {
@@ -91,6 +92,7 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
     buyers: createBuyersService(deps.pool, deps.consoleApiKeys),
     customers: createCustomersService(deps.pool, deps.consoleApiKeys as unknown as CustomerKeyPort, deps.telemetry),
     ...(deps.abuse === undefined ? {} : { abuse: deps.abuse }),
+    ...(deps.shop === undefined ? {} : { shop: deps.shop }),
     coolify: createCoolifyService(deps.pool),
     proxies: createProxiesService(deps.pool, deps.onRouteMutation),
     settings: createSettingsService(deps.pool, () => {

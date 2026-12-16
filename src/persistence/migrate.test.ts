@@ -75,18 +75,18 @@ describe("Drizzle-backed PostgreSQL migrations", () => {
     const before = await getMigrationStatus(pool);
     expect(before.ok).toBe(false);
     expect(before.currentVersion).toBeNull();
-    expect(before.expectedVersion).toBe(31);
-    expect(before.pending).toHaveLength(31);
+    expect(before.expectedVersion).toBe(32);
+    expect(before.pending).toHaveLength(32);
     expect(before.pending[0]?.name).toBe("001_initial.sql");
 
     const result = await runMigrations(pool);
-    expect(result).toEqual({ applied: 31, currentVersion: 31 });
-    expect(state.appliedSql).toHaveLength(31);
+    expect(result).toEqual({ applied: 32, currentVersion: 32 });
+    expect(state.appliedSql).toHaveLength(32);
     expect(state.appliedSql[0]).toContain("CREATE TABLE IF NOT EXISTS settings");
 
     const after = await getMigrationStatus(pool);
     expect(after.ok).toBe(true);
-    expect(after.currentVersion).toBe(31);
+    expect(after.currentVersion).toBe(32);
     expect(after.pending).toHaveLength(0);
   });
 
