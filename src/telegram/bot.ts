@@ -1,5 +1,6 @@
 import { handleAdminCallback, handleAdminState } from "./admin.js";
 import { handleBuyerCallback, handleBuyerState, showHome, type TelegramMessage } from "./buyer.js";
+import { plainLabel, withButtonIcons } from "./button-icons.js";
 import { TelegramApiError, createTelegramClient, type TelegramClient } from "./client.js";
 import { adminIds, isAdmin, isPublicUrl, notifyAdmins, send, toast, type BotDeps, type BotKeyPort, type Target } from "./context.js";
 import { dateTime, esc } from "./format.js";
@@ -36,6 +37,8 @@ const WORKER_INTERVAL_MS = 5 * 60_000;
 const BUYER_LABELS: Readonly<Record<string, string>> = {
   "🛒 Beli paket": "m:buy",
   "🔑 Key saya": "k:list",
+  "📈 Status model": "s:status",
+  "📊 Pemakaian live": "u:live",
   "🧠 Model": "s:models",
   "📈 Trafik": "s:traffic",
   "🎁 Promo": "p:list",
@@ -51,16 +54,24 @@ const ADMIN_LABELS: Readonly<Record<string, string>> = {
   "🎟 Kelola promo": "a:promos",
   "📣 Broadcast": "a:bc",
   "📊 Laporan": "a:stats",
+  "🛰 Live monitor": "a:live",
+  "📈 Status model": "a:status",
   "⚙️ Pengaturan": "a:set",
   "🛠 Panel": "a:home",
 };
 const TO_SELLER = "🛠 Mode penjual";
 const TO_BUYER = "🛒 Mode pembeli";
 
+/** Finds a bottom-menu route; labels arrive without their emoji when it is drawn as an icon. */
+function routeOf(labels: Readonly<Record<string, string>>, text: string): string | undefined {
+  return labels[text] ?? Object.entries(labels).find(([label]) => plainLabel(label) === text)?.[1];
+}
+
 function buyerKeyboard(admin: boolean): Readonly<Record<string, unknown>> {
   return {
     keyboard: [
       [{ text: "🛒 Beli paket", style: "success" }, { text: "🔑 Key saya" }],
+      [{ text: "📈 Status model", style: "primary" }, { text: "📊 Pemakaian live", style: "primary" }],
       [{ text: "🧠 Model" }, { text: "📈 Trafik" }, { text: "🎁 Promo" }],
       [{ text: "🧾 Pesanan" }, { text: "📖 Panduan" }, { text: "🆘 Bantuan" }],
       ...(admin ? [[{ text: TO_SELLER, style: "primary" }]] : []),
@@ -74,6 +85,7 @@ function buyerKeyboard(admin: boolean): Readonly<Record<string, unknown>> {
 const SELLER_KEYBOARD: Readonly<Record<string, unknown>> = {
   keyboard: [
     [{ text: "📥 Pesanan masuk", style: "primary" }, { text: "👥 Pembeli" }],
+    [{ text: "🛰 Live monitor", style: "success" }, { text: "📈 Status model", style: "success" }],
     [{ text: "📦 Paket" }, { text: "🎟 Kelola promo" }, { text: "📣 Broadcast" }],
     [{ text: "📊 Laporan" }, { text: "⚙️ Pengaturan" }, { text: "🛠 Panel" }],
     [{ text: TO_BUYER }],
@@ -91,12 +103,14 @@ const BUYER_COMMANDS = [
   { command: "start", description: "🏠 Mulai & menu utama" },
   { command: "beli", description: "🛒 Lihat & beli paket" },
   { command: "key", description: "🔑 Kelola API key kamu" },
-  { command: "status", description: "🧠 Status & ID model" },
+  { command: "statusmodel", description: "📈 Status semua model, realtime" },
+  { command: "live", description: "📊 Pemakaian key kamu, realtime" },
+  { command: "model", description: "🧠 Daftar & ID model" },
   { command: "promo", description: "🎁 Promo yang berjalan" },
   { command: "bantuan", description: "🆘 Hubungi admin" },
   { command: "batal", description: "↩️ Batalkan proses input" },
 ];
-const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS];
+const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "monitor", description: "Live monitor semua trafik" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS];
 
 /**
  * Processes one Telegram update. Only private chats are served, because keys are sent in messages.
@@ -161,7 +175,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
   const [command, argument] = text.split(/\s+/, 2);
   const isCommand = command?.startsWith("/") === true;
 
-  if (command === "/admin" || (text === TO_SELLER && admin)) {
+  if (command === "/admin" || (admin && plainLabel(text) === plainLabel(TO_SELLER))) {
     if (!admin) return;
     await deps.store.setState(user.telegramId, null);
     await setKeyboard(deps, target.chatId, "🛠 Mode penjual aktif.", SELLER_KEYBOARD);
@@ -175,13 +189,13 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
     if (found === null) return send(deps, target.chatId, `Pengguna <code>${esc(argument)}</code> tidak ditemukan. Pembeli harus pernah menekan Start di bot.`);
     return handleAdminCallback(deps, target, user, command === "/grant" ? `a:gift:${found.telegramId}` : `a:u:${found.telegramId}`);
   }
-  if (text === TO_BUYER && admin) {
+  if (admin && plainLabel(text) === plainLabel(TO_BUYER)) {
     await deps.store.setState(user.telegramId, null);
     await setKeyboard(deps, target.chatId, "🛒 Mode pembeli aktif.", buyerKeyboard(true));
     return showHome(deps, target, user, true);
   }
   // Bottom keyboard labels navigate from anywhere and cancel any pending prompt.
-  const adminRoute = admin ? ADMIN_LABELS[text] : undefined;
+  const adminRoute = admin ? routeOf(ADMIN_LABELS, text) : undefined;
   if (adminRoute !== undefined) {
     await deps.store.setState(user.telegramId, null);
     return handleAdminCallback(deps, target, user, adminRoute);
@@ -198,7 +212,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
       return;
     }
   }
-  const buyerRoute = BUYER_LABELS[text];
+  const buyerRoute = routeOf(BUYER_LABELS, text);
   if (buyerRoute !== undefined) {
     await deps.store.setState(user.telegramId, null);
     return handleBuyerCallback(deps, target, user, buyerRoute, admin);
@@ -211,7 +225,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
         // Deep links from the website: /start buy_<package>.
         if (argument?.startsWith("buy_")) return handleBuyerCallback(deps, target, user, `b:pkg:${argument.slice(4)}`, admin);
         if (argument === "key") return handleBuyerCallback(deps, target, user, "k:list", admin);
-        if (argument === "status") return handleBuyerCallback(deps, target, user, "s:models", admin);
+        if (argument === "status") return handleBuyerCallback(deps, target, user, "s:status", admin);
         return showHome(deps, target, user, admin);
       case "/menu":
         return showHome(deps, target, user, admin);
@@ -219,7 +233,14 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
         return handleBuyerCallback(deps, target, user, "m:buy", admin);
       case "/key":
         return handleBuyerCallback(deps, target, user, "k:list", admin);
+      case "/statusmodel":
       case "/status":
+        return admin ? handleAdminCallback(deps, target, user, "a:status") : handleBuyerCallback(deps, target, user, "s:status", admin);
+      case "/live":
+        return handleBuyerCallback(deps, target, user, "u:live", admin);
+      case "/monitor":
+        return admin ? handleAdminCallback(deps, target, user, "a:live") : handleBuyerCallback(deps, target, user, "u:live", admin);
+      case "/model":
         return handleBuyerCallback(deps, target, user, "s:models", admin);
       case "/promo":
         return handleBuyerCallback(deps, target, user, "p:list", admin);
@@ -404,7 +425,7 @@ export function createTelegramRuntime(input: {
   const gatewayUrl = env.PAYMENT_GATEWAY_URL?.trim() || null;
   if (webhookSecret !== null && webhookSecret.length < 32) throw new Error("PAYMENT_WEBHOOK_SECRET must be at least 32 characters");
   const store = createStoreRepository(input.pool);
-  const client = input.client ?? createTelegramClient(token ?? "");
+  const client = withButtonIcons(input.client ?? createTelegramClient(token ?? ""));
   const gateway = input.gateway !== undefined ? input.gateway : gatewayUrl !== null && webhookSecret !== null ? createHttpPaymentGateway(gatewayUrl, webhookSecret) : null;
   const deps: BotDeps = {
     client,

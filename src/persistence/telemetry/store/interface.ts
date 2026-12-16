@@ -168,7 +168,37 @@ export interface CacheSummary {
   readonly hitRate: number;
 }
 
+/** Which recent requests to sample. */
+export interface RequestSampleQuery {
+  /** ISO start of the window. */
+  readonly from: string;
+  /** Only these API keys; an empty list matches nothing. */
+  readonly apiKeyIds?: readonly string[];
+  /** Newest requests kept per model, so a busy model cannot crowd out a quiet one. */
+  readonly perModel?: number;
+  readonly limit?: number;
+}
+
+/** One finished request, with what is needed to judge speed and health. */
+export interface RequestSample {
+  readonly model: string;
+  readonly provider: string | null;
+  readonly apiKeyId: string | null;
+  readonly status: number;
+  readonly errorKind: string | null;
+  readonly durationMs: number | null;
+  /** Time to first token, or to first byte when no token time was recorded. */
+  readonly ttftMs: number | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedTokens: number;
+  readonly reasoningTokens: number;
+  readonly at: string;
+}
+
 export interface TelemetryStore {
+  /** Recent requests, newest first. */
+  getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]>;
   writeBatch(events: readonly TelemetryEvent[]): Promise<void>;
   writeLogs(rows: readonly ConsoleLogInput[]): Promise<void>;
   queryLogs(filter: ConsoleLogQuery): Promise<ConsoleLogPage>;

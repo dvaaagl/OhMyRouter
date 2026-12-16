@@ -7,6 +7,7 @@ import { fulfilOrder } from "./orders.js";
 import { renderOnce, SPIN, startAutoRefresh, startLiveMonitor, showMonitorStopped, stopLive, type Frame } from "./live.js";
 import type { BotUser, StoreOrder, StorePackage } from "./store.js";
 import { timeLeft } from "./reports.js";
+import { showModelStatus } from "./model-status.js";
 import { adminKeyAbuseButtons, handleAbuseAdminCallback, reasonLabel } from "./abuse.js";
 
 const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a:home" };
@@ -47,7 +48,7 @@ async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
   ]);
   const pending = stats.pendingReview;
   await show(deps, target, `${E.gear} <b>Panel penjual</b>\n<i>Ringkasan toko &amp; kontrol penjualan.</i>\n\n${E.money} Omzet hari ini: <b>${idr(stats.revenueToday)}</b>\n${E.order} Perlu dicek: <b>${pending}</b>\n${E.key} Key aktif: <b>${stats.activeKeys}</b>\n${E.users} Pengguna: <b>${stats.users}</b> <i>(+${stats.newUsers7d} minggu ini)</i>\n${E.chartUp} Request 5 menit: <b>${traffic?.requests ?? "-"}</b>\n${DIV}\n${issues.length === 0 ? `${E.ok} <b>Toko siap berjualan</b>` : `${E.warn} <b>Perlu perhatian</b>\n${issues.map((issue) => `• ${esc(issue)}`).join("\n")}`}`, [
-    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "primary" }],
+    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "primary" }],
     [{ text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }],
     [{ text: `📥 Pesanan${pending > 0 ? ` (${pending})` : ""}`, callback_data: "a:orders", ...(pending > 0 ? { style: "danger" as const } : {}) }, { text: "👥 Pembeli", callback_data: "a:users" }],
     [{ text: "📦 Paket", callback_data: "a:pkgs" }, { text: "🎟 Promo", callback_data: "a:promos" }],
@@ -362,6 +363,8 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       return a === "live"
         ? startAutoRefresh(deps, target, (f, l) => ordersFrame(deps, f, l))
         : renderOnce(deps, target, (f, l) => ordersFrame(deps, f, l));
+    case "status":
+      return showModelStatus(deps, target, "admin", Number(a ?? 0), b !== "stop");
     case "tm":
       return renderOnce(deps, target, () => topModelsBoard(deps, a ?? "1"));
     case "tb":

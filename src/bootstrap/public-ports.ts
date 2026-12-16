@@ -50,7 +50,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       const generation = modelCacheGeneration;
       const [accountRows, rawModelRows, customRows] = await Promise.all([
         pool`SELECT DISTINCT provider FROM provider_accounts WHERE active = true` as unknown as Promise<Array<{ provider: string }>>,
-        pool`SELECT provider, model_id, enabled FROM provider_models` as unknown as Promise<Array<{ provider: string; model_id: string; enabled: boolean }>>,
+        pool`SELECT provider, model_id, enabled, metadata_json->'context'->>'inputTokens' AS context FROM provider_models` as unknown as Promise<Array<{ provider: string; model_id: string; enabled: boolean; context: string | null }>>,
         pool`SELECT id, slug, models_json FROM custom_providers` as unknown as Promise<Array<{ id: string; slug: string; models_json: unknown }>>,
       ]);
       // Custom provider models are keyed by provider id, but accounts and routing use the slug.
@@ -68,7 +68,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       for (const adapter of registry.list()) {
         for (const model of adapter.models.list) add(adapter.metadata.id, model.id, model.displayName ?? null, model.context?.inputTokens ?? null);
       }
-      for (const row of modelRows) if (row.enabled) add(row.provider, row.model_id, null, null);
+      for (const row of modelRows) if (row.enabled) add(row.provider, row.model_id, null, row.context === null ? null : Number(row.context));
       for (const row of customRows) {
         for (const model of Array.isArray(row.models_json) ? row.models_json : []) {
           const modelId = typeof model === "string" ? model : (model as { id?: unknown } | null)?.id;
@@ -105,9 +105,20 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
     return { visible, hidden };
   };
 
-  /** Advertised context, falling back to the target model's catalog value. */
-  const contextOf = (entry: RebrandEntry): number | null => {
+  /** Context windows stored with discovered models (including probed ones), by `provider/model`. */
+  const storedContexts = async (): Promise<ReadonlyMap<string, number>> => {
+    const rows = (await pool`
+      SELECT coalesce(c.slug, m.provider) AS provider, m.model_id, m.metadata_json->'context'->>'inputTokens' AS context
+      FROM provider_models m LEFT JOIN custom_providers c ON c.id::text = m.provider
+      WHERE m.metadata_json->'context'->>'inputTokens' IS NOT NULL`) as unknown as Array<{ provider: string; model_id: string; context: string }>;
+    return new Map(rows.map((row) => [`${row.provider}/${row.model_id}`, Number(row.context)]));
+  };
+
+  /** Advertised context, falling back to the target model's stored or catalog value. */
+  const contextOf = (entry: RebrandEntry, stored: ReadonlyMap<string, number>): number | null => {
     if (entry.contextLength > 0) return entry.contextLength;
+    const known = stored.get(entry.target);
+    if (known !== undefined) return known;
     const separator = entry.target.indexOf("/");
     const model = registry.list().find((adapter) => adapter.metadata.id === entry.target.slice(0, separator))?.models.list.find((item) => item.id === entry.target.slice(separator + 1));
     return model?.context?.inputTokens ?? null;
@@ -119,7 +130,8 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
   const publicCatalog: PublicCatalogPort = {
     async list() {
       if (!rebranding.isActive()) return rawCatalog();
-      return (await sortedVisible()).map((entry) => ({ id: entry.id, provider: brandOf(), name: entry.name || null, contextTokens: contextOf(entry) }));
+      const [visible, stored] = await Promise.all([sortedVisible(), storedContexts()]);
+      return visible.map((entry) => ({ id: entry.id, provider: brandOf(), name: entry.name || null, contextTokens: contextOf(entry, stored) }));
     },
   };
 
@@ -156,8 +168,9 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
     async list(authorized: { apiKeyId: string }) {
       const acl = await aclOf(authorized.apiKeyId);
       if (rebranding.isActive()) {
-        return (await sortedVisible()).filter((entry) => acl === null || rebrandAllowed(entry, acl)).map((entry): ModelCatalogEntry => {
-          const context = contextOf(entry);
+        const [visible, stored] = await Promise.all([sortedVisible(), storedContexts()]);
+        return visible.filter((entry) => acl === null || rebrandAllowed(entry, acl)).map((entry): ModelCatalogEntry => {
+          const context = contextOf(entry, stored);
           return {
             id: entry.id,
             object: "model",
@@ -189,7 +202,8 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       const generation = modelCacheGeneration;
       modelPending = (async () => {
         const [dbRows, registryModels] = await Promise.all([
-          pool`SELECT provider, model_id FROM provider_models WHERE enabled = true ORDER BY provider, model_id` as unknown as Promise<Array<{ provider: string; model_id: string }>>,
+          // Custom provider models are stored under the provider id, but requests route by its slug.
+          pool`SELECT coalesce(c.slug, m.provider) AS provider, m.model_id FROM provider_models m LEFT JOIN custom_providers c ON c.id::text = m.provider WHERE m.enabled = true ORDER BY 1, 2` as unknown as Promise<Array<{ provider: string; model_id: string }>>,
           Promise.resolve([...registry.list()].flatMap((adapter) => adapter.models.list.map((model) => ({ provider: adapter.metadata.id, model_id: model.id })))),
         ]);
         const seen = new Set<string>();

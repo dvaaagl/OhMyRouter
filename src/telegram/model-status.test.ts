@@ -1,0 +1,74 @@
+import { expect, test } from "bun:test";
+import type { RequestSample } from "../persistence/telemetry/store/interface.js";
+import type { BotDeps } from "./context.js";
+import { contextLabel, modelStatuses, outcomeOf, percentile, seconds, showModelStatus } from "./model-status.js";
+import { showBuyerUsage } from "./usage-live.js";
+
+const sample = (overrides: Partial<RequestSample> = {}): RequestSample => ({ model: "a", provider: "p", apiKeyId: "k1", status: 200, errorKind: null, durationMs: 2000, ttftMs: 500, inputTokens: 10, outputTokens: 30, cachedTokens: 0, reasoningTokens: 0, at: new Date().toISOString(), ...overrides });
+const entry = (id: string, contextTokens: number | null = null) => ({ id, provider: "omop", name: null, contextTokens });
+const failed = { status: 502, errorKind: "provider_unavailable" };
+
+test("models are ordered green, yellow, red, then white, fastest first", () => {
+  const rows = modelStatuses(["white-b", "dead", "slow", "green-slow", "white-a", "green-fast"].map((id) => entry(id)), [
+    sample({ model: "dead", ...failed }),
+    sample({ model: "slow", durationMs: 20_000 }),
+    sample({ model: "green-slow", durationMs: 8_000 }),
+    sample({ model: "green-fast", durationMs: 1_000 }),
+  ]);
+  expect(rows.map((row) => row.id)).toEqual(["green-fast", "green-slow", "slow", "dead", "white-a", "white-b"]);
+  expect(rows.map((row) => row.level)).toEqual(["good", "good", "slow", "dead", "unknown", "unknown"]);
+});
+
+test("caller mistakes and key limits never make a model look down", () => {
+  expect(outcomeOf(sample({ status: 400, errorKind: "invalid_request" }))).toBeNull();
+  expect(outcomeOf(sample({ status: 499, errorKind: "client_aborted" }))).toBeNull();
+  expect(outcomeOf(sample({ status: 429, errorKind: "provider_rate_limited", provider: null }))).toBeNull();
+  expect(outcomeOf(sample({ status: 429, errorKind: "provider_rate_limited" }))).toBe("failed");
+  expect(outcomeOf(sample({ status: 503, errorKind: "credential_unavailable", provider: null }))).toBe("failed");
+  expect(modelStatuses([entry("a")], [sample({ status: 400, errorKind: "invalid_request" })])[0]?.level).toBe("unknown");
+});
+
+test("samples match qualified and bare model names, and ambiguous names are skipped", () => {
+  expect(modelStatuses([entry("SubQ/x")], [sample({ provider: "SubQ", model: "x" })])[0]?.total).toBe(1);
+  expect(modelStatuses([entry("x")], [sample({ provider: "SubQ", model: "SubQ/x" })])[0]?.total).toBe(1);
+  expect(modelStatuses([entry("one/x"), entry("two/x")], [sample({ provider: null, model: "x" })]).every((row) => row.total === 0)).toBe(true);
+});
+
+test("latency numbers", () => {
+  expect(percentile([5, 1, 3], 0.5)).toBe(3);
+  expect(percentile([], 0.5)).toBeNull();
+  const row = modelStatuses([entry("a")], [sample({ durationMs: 2000, ttftMs: 500, outputTokens: 30, reasoningTokens: 12 })])[0];
+  expect(row?.ttftMs).toBe(500);
+  expect(row?.tokensPerSecond).toBe(20);
+  expect(row?.reasoningTokens).toBe(12);
+  expect([seconds(850), seconds(1900), seconds(12_300)]).toEqual(["850ms", "1.9s", "12s"]);
+  expect([contextLabel(200_000), contextLabel(1_000_000), contextLabel(1_048_576), contextLabel(4_194_304)]).toEqual(["200K", "1M", "1.0M", "4.2M"]);
+});
+
+function fakeDeps(samples: RequestSample[]) {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const queries: Array<Record<string, unknown>> = [];
+  const deps = {
+    client: { call: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return { message_id: 7 }; } },
+    catalog: { list: () => [entry("a", 4_194_304), entry("b")] },
+    telemetry: { getRequestSamples: async (query: Record<string, unknown>) => { queries.push(query); return samples; } },
+    store: { keysOf: async () => [{ apiKeyId: "mine" }] },
+  } as unknown as BotDeps;
+  return { deps, calls, queries };
+}
+
+test("the status board renders for buyers and admins", async () => {
+  const { deps, calls } = fakeDeps([sample()]);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, false);
+  expect(calls[0]?.params.text).toContain("🟢  <code>a</code> · 4.2M  <b>1/1</b> ok · p50 2.0s\n⚪️  <code>b</code>");
+  expect(calls[0]?.params.text).not.toContain("TTFT");
+  expect(calls[1]?.params.text).toContain("TTFT 500ms · p95 2.0s · 20 tok/s");
+});
+
+test("a buyer's live usage only reads that buyer's keys", async () => {
+  const { deps, calls, queries } = fakeDeps([sample({ model: "<x>" })]);
+  await showBuyerUsage(deps, { chatId: 1, messageId: 5 }, 42, false);
+  expect(queries[0]?.apiKeyIds).toEqual(["mine"]);
+  expect(calls[0]?.params.text).toContain("&lt;x&gt;");
+});

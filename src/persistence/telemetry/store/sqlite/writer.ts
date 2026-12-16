@@ -13,12 +13,15 @@ import type {
   PayloadArtifact,
   PayloadRecord,
   ProviderAggregate,
+  RequestSample,
+  RequestSampleQuery,
   TelemetryQuery,
   TelemetryRow,
   TelemetryStore,
   TopIpRow,
   UsageFilter,
 } from "../interface.js";
+import { sampleStatement, storedTime, toRequestSample } from "../samples.js";
 import { createTunedDatabase } from "./connection.js";
 import { ensureTelemetrySchema } from "./schema.js";
 import { retainTelemetryData } from "../../retention.js";
@@ -29,11 +32,11 @@ function buildFilterClause(filter: UsageFilter, params: unknown[]): string {
   let clause = "";
   if (filter.from) {
     clause += " AND created_at >= ?";
-    params.push(filter.from);
+    params.push(storedTime(filter.from));
   }
   if (filter.to) {
     clause += " AND created_at <= ?";
-    params.push(filter.to);
+    params.push(storedTime(filter.to));
   }
   if (filter.provider) {
     clause += " AND provider = ?";
@@ -198,11 +201,11 @@ export class SqliteTelemetryStore implements TelemetryStore {
     }
     if (filter.from) {
       where += " AND created_at >= ?";
-      params.push(filter.from);
+      params.push(storedTime(filter.from));
     }
     if (filter.to) {
       where += " AND created_at <= ?";
-      params.push(filter.to);
+      params.push(storedTime(filter.to));
     }
     if (filter.model) {
       where += " AND model = ?";
@@ -535,6 +538,13 @@ export class SqliteTelemetryStore implements TelemetryStore {
     }
     const rows = this.db.query(sql).all(...params) as Array<Record<string, unknown>>;
     return { rows: rows.map((r) => ({ name: String(r.name ?? "unknown"), requests: Number(r.requests ?? 0), input: Number(r.input ?? 0), output: Number(r.output ?? 0), cached: Number(r.cached ?? 0), total: Number(r.total ?? 0), errors: Number(r.errors ?? 0), costUsd: null })) };
+  }
+
+  async getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]> {
+    if (query.apiKeyIds?.length === 0) return [];
+    await this.ensureReady();
+    const { sql, params } = sampleStatement(query);
+    return (this.db.query(sql).all(...params) as Array<Record<string, unknown>>).map(toRequestSample);
   }
 
   async getCacheSummary(filter: UsageFilter): Promise<CacheSummary> {

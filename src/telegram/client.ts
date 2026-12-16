@@ -20,6 +20,8 @@ export interface InlineButton {
   readonly copy_text?: { readonly text: string };
   /** Button color in supporting clients. */
   readonly style?: "danger" | "success" | "primary";
+  /** Animated custom emoji drawn before the text; set by `withButtonIcons`, not by screens. */
+  readonly icon_custom_emoji_id?: string;
 }
 
 /** Inline keyboard rows. */

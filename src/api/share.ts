@@ -72,7 +72,7 @@ async function modelsForShare(pool: PostgresPool, row: ShareApiKeyRow, registry:
   const providers = [...eligible].filter((provider) => providerAllowlist === null || providerAllowlist.includes(provider)).sort();
   if (providers.length === 0) return [];
 
-  const allPersistedRows = (await pool`SELECT provider, model_id FROM provider_models WHERE enabled = true`) as unknown as Array<{ provider: string; model_id: string }>;
+  const allPersistedRows = (await pool`SELECT coalesce(c.slug, m.provider) AS provider, m.model_id FROM provider_models m LEFT JOIN custom_providers c ON c.id::text = m.provider WHERE m.enabled = true`) as unknown as Array<{ provider: string; model_id: string }>;
   const persistedByProvider = new Map<string, string[]>();
   const providerSet = new Set(providers);
   for (const model of allPersistedRows) {

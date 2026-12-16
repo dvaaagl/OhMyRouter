@@ -29,7 +29,7 @@ export interface BotDeps {
   readonly store: StoreRepository;
   readonly apiKeys: BotKeyPort;
   readonly catalog: PublicCatalogPort;
-  readonly telemetry: Pick<TelemetryPipeline, "getUsageSummary" | "getBreakdown" | "getApiKeyTotals">;
+  readonly telemetry: Pick<TelemetryPipeline, "getUsageSummary" | "getBreakdown" | "getApiKeyTotals" | "getRequestSamples">;
   readonly gateway: PaymentGateway | null;
   readonly config: BotConfig;
   /** Fair use and key suspension, shared with the web console; null when not wired (tests). */
@@ -71,13 +71,18 @@ const MAX_MESSAGE = 4000;
  * @returns Resolves once sent.
  */
 export async function send(deps: BotDeps, chatId: number, text: string, keyboard?: Keyboard): Promise<void> {
-  await deps.client.call("sendMessage", {
+  await sendTracked(deps, chatId, text, keyboard);
+}
+
+async function sendTracked(deps: BotDeps, chatId: number, text: string, keyboard?: Keyboard): Promise<number | null> {
+  const sent = await deps.client.call<{ message_id?: number } | null>("sendMessage", {
     chat_id: chatId,
     text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text,
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
     ...(keyboard === undefined ? {} : { reply_markup: { inline_keyboard: keyboard } }),
   });
+  return sent?.message_id ?? null;
 }
 
 /**
@@ -90,6 +95,19 @@ export async function send(deps: BotDeps, chatId: number, text: string, keyboard
  * @returns Resolves once shown.
  */
 export async function show(deps: BotDeps, target: Target, text: string, keyboard: Keyboard): Promise<void> {
+  await showTracked(deps, target, text, keyboard);
+}
+
+/**
+ * Like {@link show}, but reports which message now holds the screen so it can keep updating.
+ *
+ * @param deps Bot dependencies.
+ * @param target Where to show it.
+ * @param text HTML text.
+ * @param keyboard Inline keyboard.
+ * @returns The message id, or null when Telegram did not return one.
+ */
+export async function showTracked(deps: BotDeps, target: Target, text: string, keyboard: Keyboard): Promise<number | null> {
   if (target.messageId !== null) {
     try {
       await deps.client.call("editMessageText", {
@@ -100,13 +118,13 @@ export async function show(deps: BotDeps, target: Target, text: string, keyboard
         link_preview_options: { is_disabled: true },
         reply_markup: { inline_keyboard: keyboard },
       });
-      return;
+      return target.messageId;
     } catch (error) {
-      if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return;
+      if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return target.messageId;
       // Photo messages cannot become text; fall through and send a new message.
     }
   }
-  await send(deps, target.chatId, text, keyboard);
+  return sendTracked(deps, target.chatId, text, keyboard);
 }
 
 /**

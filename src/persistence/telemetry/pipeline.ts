@@ -5,7 +5,7 @@ import { RingBuffer } from "./buffer/ring.js";
 import { SqliteTelemetryStore } from "./store/sqlite/writer.js";
 import { D1TelemetryStore } from "./store/d1/writer.js";
 import type { TelemetryStore } from "./store/interface.js";
-import type { ApiKeyUsageTotals, BreakdownRow, CacheSummary, ChartBucket, ConsoleLogInput, ConsoleLogPage, ConsoleLogQuery, ConsoleLogRow, OverviewTotals, PayloadArtifact, PayloadRecord, ProviderAggregate, RetentionResult, TelemetryQuery, TelemetryRow, TopIpRow, UsageFilter } from "./store/interface.js";
+import type { ApiKeyUsageTotals, BreakdownRow, CacheSummary, ChartBucket, ConsoleLogInput, ConsoleLogPage, ConsoleLogQuery, ConsoleLogRow, OverviewTotals, PayloadArtifact, PayloadRecord, ProviderAggregate, RequestSample, RequestSampleQuery, RetentionResult, TelemetryQuery, TelemetryRow, TopIpRow, UsageFilter } from "./store/interface.js";
 import { createRedisTelemetryCache, type RedisTelemetryCache } from "./cache/redis.js";
 import { QueryCache, queryCacheKey } from "./cache/query-cache.js";
 
@@ -75,6 +75,8 @@ export interface TelemetryPipeline {
   getChartBuckets(filter: UsageFilter): Promise<{ buckets: ChartBucket[] }>;
   getBreakdown(filter: UsageFilter, dimension: "model" | "provider" | "api_key"): Promise<{ rows: BreakdownRow[] }>;
   getCacheSummary(filter: UsageFilter): Promise<CacheSummary>;
+  /** Recent requests, newest first. */
+  getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]>;
   getTrace(traceId: string): Promise<TelemetryRow | null>;
   getApiKeyTotalsBatch(apiKeyIds: readonly string[]): Promise<Record<string, ApiKeyUsageTotals>>;
   describeStore(): TelemetryStoreDescriptor;
@@ -474,6 +476,9 @@ function createTelemetryPipelineSync(store: TelemetryStore, options: TelemetryPi
     },
     getCacheSummary(filter: UsageFilter): Promise<CacheSummary> {
       return store.getCacheSummary(filter);
+    },
+    getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]> {
+      return store.getRequestSamples(query);
     },
     getTrace(traceId: string): Promise<TelemetryRow | null> {
       return store.getTrace(traceId);

@@ -49,6 +49,7 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     telemetry: {
       getUsageSummary: async () => ({ requests: 10, errors: 1, avgDurationMs: 100, p95DurationMs: 200, inputTokens: 0, cachedTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 }),
       getBreakdown: async () => ({ rows: [] }),
+      getRequestSamples: async () => [],
       getApiKeyTotals: async () => ({ totalTokens: 1200, totalRequests: 3 }),
     },
     gateway: withGateway ? gateway : null,

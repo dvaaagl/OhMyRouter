@@ -14,6 +14,8 @@ import type {
   PayloadArtifact,
   PayloadRecord,
   ProviderAggregate,
+  RequestSample,
+  RequestSampleQuery,
   RetentionResult,
   TelemetryQuery,
   TelemetryRow,
@@ -21,13 +23,14 @@ import type {
   TopIpRow,
   UsageFilter,
 } from "../interface.js";
+import { sampleStatement, storedTime, toRequestSample } from "../samples.js";
 
 const CHUNK_SIZE = 500;
 
 function d1FilterClause(filter: UsageFilter, params: unknown[]): string {
   let clause = "";
-  if (filter.from) { clause += " AND created_at >= ?"; params.push(filter.from); }
-  if (filter.to) { clause += " AND created_at <= ?"; params.push(filter.to); }
+  if (filter.from) { clause += " AND created_at >= ?"; params.push(storedTime(filter.from)); }
+  if (filter.to) { clause += " AND created_at <= ?"; params.push(storedTime(filter.to)); }
   if (filter.provider) { clause += " AND provider = ?"; params.push(filter.provider); }
   if (filter.model) { clause += " AND model = ?"; params.push(filter.model); }
   return clause;
@@ -179,11 +182,11 @@ export class D1TelemetryStore implements TelemetryStore {
     }
     if (filter.from) {
       conditions.push("created_at >= ?");
-      params.push(filter.from);
+      params.push(storedTime(filter.from));
     }
     if (filter.to) {
       conditions.push("created_at <= ?");
-      params.push(filter.to);
+      params.push(storedTime(filter.to));
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     params.push(limit + 1);
@@ -530,6 +533,13 @@ export class D1TelemetryStore implements TelemetryStore {
     const result = await this.execute([{ sql, params }]);
     const rows = result[0]?.results ?? [];
     return { rows: rows.map((r) => ({ name: String(r.name ?? "unknown"), requests: Number(r.requests ?? 0), input: Number((r as Record<string, unknown>).input ?? 0), output: Number((r as Record<string, unknown>).output ?? 0), cached: Number((r as Record<string, unknown>).cached ?? 0), total: Number((r as Record<string, unknown>).total ?? 0), errors: Number((r as Record<string, unknown>).errors ?? 0), costUsd: null })) };
+  }
+
+  async getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]> {
+    if (query.apiKeyIds?.length === 0) return [];
+    const { sql, params } = sampleStatement(query);
+    const result = await this.execute([{ sql, params }]);
+    return (result[0]?.results ?? []).map(toRequestSample);
   }
 
   async getCacheSummary(filter: UsageFilter): Promise<CacheSummary> {

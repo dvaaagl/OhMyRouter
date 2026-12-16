@@ -5,6 +5,8 @@ import { keyDeliveryButtons, keyDeliveryText } from "./orders.js";
 import { renderOnce, startAutoRefresh, stopLive, type Frame } from "./live.js";
 import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from "./store.js";
 import { buyerSuspendBlock, buyerUnban } from "./abuse.js";
+import { showModelStatus } from "./model-status.js";
+import { showBuyerUsage } from "./usage-live.js";
 
 const HOME: InlineButton = { text: "🏠 Menu utama", callback_data: "m:home" };
 const KEYS: InlineButton = { text: "🔑 Key saya", callback_data: "k:list" };
@@ -74,8 +76,9 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   const rows: InlineButton[][] = [];
   if (open !== null) rows.push([{ text: "➡️ Lanjutkan pesanan", callback_data: `o:show:${open.id}`, style: "primary" }]);
   rows.push([{ text: live.length === 0 ? "🛒 Beli paket" : "🛒 Beli paket lagi", callback_data: "m:buy", style: "success" }]);
+  rows.push([{ text: "📈 Status model", callback_data: "s:status", style: "primary" }, { text: "📊 Pemakaian live", callback_data: "u:live", style: "primary" }]);
   rows.push([KEYS, { text: "🧠 Model", callback_data: "s:models" }]);
-  rows.push([{ text: "📈 Trafik live", callback_data: "s:traffic" }, { text: "🎁 Promo", callback_data: "p:list" }]);
+  rows.push([{ text: "⚡ Trafik gateway", callback_data: "s:traffic" }, { text: "🎁 Promo", callback_data: "p:list" }]);
   rows.push([ORDERS, { text: "📖 Panduan", callback_data: "g:guide" }]);
   rows.push([{ text: "🆘 Bantuan", callback_data: "h:help" }, ...(deps.config.botUsername === null ? [] : [{ text: "📤 Bagikan", url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${deps.config.botUsername}`)}&text=${encodeURIComponent("Satu API key untuk banyak model AI, kompatibel OpenAI & Anthropic.")}` }])]);
   if (isPublicUrl(deps.config.publicOrigin)) rows.push([{ text: "🌐 Website", url: deps.config.publicOrigin }]);
@@ -476,7 +479,7 @@ async function showModels(deps: BotDeps, target: Target): Promise<void> {
   const busy = [...activity.values()].filter((row) => row.requests > 0).length;
   await show(deps, target, `${E.brain} <b>Status model</b>\n<i>${totalModels} model dari ${providers.length} provider — semua bisa dipakai dengan satu key.</i>\n\n🟢 Normal   🟠 Ada error   🔴 Bermasalah\n${E.bolt} <b>${busy}</b> provider aktif dipakai (10 menit terakhir)\n\n${E.info} Pilih provider untuk melihat &amp; menyalin ID model.`, [
     ...providers.map(({ provider, ids }, index): InlineButton[] => [{ text: `${icon(provider)} ${provider} · ${ids.length} model${(activity.get(provider)?.requests ?? 0) > 0 ? ` · ${activity.get(provider)?.requests} req` : ""}`, callback_data: `s:prov:${index}:0` }]),
-    [{ text: "🏆 Model populer", callback_data: "s:top" }],
+    [{ text: "📈 Status per model", callback_data: "s:status", style: "primary" }, { text: "🏆 Model populer", callback_data: "s:top" }],
     [{ text: "🔄 Muat ulang", callback_data: "s:models" }, HOME],
   ]);
 }
@@ -580,6 +583,8 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
   }
   if (route === "k:list") return showKeys(deps, target, user.telegramId);
   if (route === "s:models") return showModels(deps, target);
+  if (route === "s:status") return showModelStatus(deps, target, "buyer", Number(a ?? 0), b !== "stop");
+  if (route === "u:live" || route === "u:stop") return showBuyerUsage(deps, target, user.telegramId, action === "live");
   if (route === "s:top") return showTopModels(deps, target);
   if (route === "s:prov") return showProvider(deps, target, Number(a), Number(b));
   if (route === "s:traffic") return showTraffic(deps, target);
