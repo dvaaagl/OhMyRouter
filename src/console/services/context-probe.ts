@@ -207,18 +207,18 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
     if (result.contextTokens !== null) context.inputTokens = result.contextTokens;
     if (result.maxOutputTokens !== null) context.outputTokens = result.maxOutputTokens;
     if (Object.keys(context).length === 0) return false;
-    const probe = JSON.stringify({ at: new Date().toISOString(), method: result.method, exact: result.exact, rejectedAtTokens: result.rejectedAtTokens });
-    const contextJson = JSON.stringify(context);
+    // Bun serializes objects for ::jsonb; a pre-stringified value would land as a JSON string.
+    const probe = { at: new Date().toISOString(), method: result.method, exact: result.exact, rejectedAtTokens: result.rejectedAtTokens };
     const updated = (await pool`
       UPDATE provider_models
       SET metadata_json = jsonb_set(
-            jsonb_set(coalesce(metadata_json, '{}'::jsonb), '{context}', coalesce(metadata_json->'context', '{}'::jsonb) || ${contextJson}::jsonb),
+            jsonb_set(coalesce(metadata_json, '{}'::jsonb), '{context}', (CASE WHEN jsonb_typeof(metadata_json->'context') = 'object' THEN metadata_json->'context' ELSE '{}'::jsonb END) || ${context}::jsonb),
             '{contextProbe}', ${probe}::jsonb),
           updated_at = now()
       WHERE model_id = ${model} AND provider IN (${storageId}, ${provider})
       RETURNING model_id`) as unknown as unknown[];
     if (updated.length > 0) return true;
-    const metadata = JSON.stringify({ context, contextProbe: JSON.parse(probe), categories: ["text"] });
+    const metadata = { context, contextProbe: probe, categories: ["text"] };
     await pool`
       INSERT INTO provider_models (provider, model_id, enabled, source, metadata_json)
       VALUES (${storageId}, ${model}, true, 'manual', ${metadata}::jsonb)
