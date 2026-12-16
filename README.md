@@ -1,5 +1,15 @@
 # OhMyRouter
 
+<p align="center"><img src="image/banner.png" alt="OhMyRouter: self-hosted AI API router with a Telegram store" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/dvaaagl/OhMyRouter/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/dvaaagl/OhMyRouter?style=flat-square&color=8f8aff"></a>
+  <a href="https://github.com/dvaaagl/OhMyRouter/forks"><img alt="Forks" src="https://img.shields.io/github/forks/dvaaagl/OhMyRouter?style=flat-square&color=22d3ee"></a>
+  <a href="https://github.com/dvaaagl/OhMyRouter/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/dvaaagl/OhMyRouter?style=flat-square&color=34d399"></a>
+  <img alt="Bun" src="https://img.shields.io/badge/runtime-Bun%201.4-f9f1e1?style=flat-square">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square">
+</p>
+
 > A self-hosted AI API router with a built-in Telegram store. You sell API keys and your buyers point any OpenAI- or Anthropic-compatible tool at it.
 
 OhMyRouter is one Bun + Elysia server. It answers the OpenAI Chat Completions, OpenAI Responses and Anthropic Messages APIs, routes each request to the provider accounts you configure, translates between protocols on the fly, and meters every key. Around that core it adds the things you need to run a small API business: a Telegram bot that sells packages and delivers keys, free trials, referrals, tickets, fair-use enforcement, maintenance mode and a web console to manage all of it.

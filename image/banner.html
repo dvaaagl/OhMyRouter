@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}
+body{width:1280px;height:640px;overflow:hidden;font-family:Inter,"Segoe UI",system-ui,sans-serif;color:#f5f5f7;
+background:radial-gradient(700px 480px at 0% -10%,rgba(99,102,241,.55),transparent 62%),radial-gradient(640px 460px at 105% 0%,rgba(34,211,238,.35),transparent 60%),radial-gradient(620px 520px at 70% 120%,rgba(217,70,239,.35),transparent 62%),#05060a}
+.wrap{position:absolute;inset:0;padding:72px 80px;display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center}
+.tag{display:inline-flex;gap:8px;align-items:center;font-size:15px;font-weight:600;color:#c7c4ff;background:rgba(143,138,255,.14);border:1px solid rgba(143,138,255,.35);padding:7px 14px;border-radius:999px}
+.dot{width:8px;height:8px;border-radius:50%;background:#34d399;box-shadow:0 0 10px #34d399}
+h1{font-size:84px;letter-spacing:-.045em;line-height:1;margin:22px 0 18px;background:linear-gradient(92deg,#fff 30%,#a5a1ff 75%,#67e8f9);-webkit-background-clip:text;color:transparent}
+p{font-size:22px;line-height:1.45;color:#b4b4bd;max-width:560px}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:30px}
+.chip{font-size:15px;font-weight:600;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+.card{border-radius:22px;background:linear-gradient(155deg,rgba(255,255,255,.1),rgba(255,255,255,.02) 40%),rgba(18,20,28,.6);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 30px 80px -20px rgba(0,0,0,.7);padding:22px 24px;backdrop-filter:blur(20px)}
+.bar{display:flex;gap:7px;margin-bottom:18px}.bar i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+pre{font:500 15.5px/1.7 "Cascadia Code",Consolas,monospace;color:#d4d4dc;white-space:pre}
+.k{color:#8f8aff}.s{color:#6ee7b7}.c{color:#6b6b78}.o{color:#67e8f9}
+.foot{position:absolute;left:80px;bottom:40px;font-size:15px;color:#7d7d88;letter-spacing:.02em}
+</style></head><body><div class="wrap"><div>
+<span class="tag"><span class="dot"></span>Self-hosted AI API router</span>
+<h1>OhMyRouter</h1>
+<p>One endpoint for OpenAI- and Anthropic-compatible tools, with a Telegram store that sells and meters your API keys.</p>
+<div class="chips"><span class="chip">⚡ Bun + Elysia</span><span class="chip">🔀 Multi-provider failover</span><span class="chip">🤖 Telegram store</span><span class="chip">🛡️ Fair-use & abuse control</span><span class="chip">🎨 Glass console</span></div>
+</div><div class="card"><div class="bar"><i></i><i></i><i></i></div><pre><span class="c"># any OpenAI or Anthropic client</span>
+<span class="k">curl</span> https://your-router/v1/chat/completions \
+  -H <span class="s">"Authorization: Bearer omp-•••"</span> \
+  -d <span class="s">'{"model":"savant-latest",
+       "messages":[{"role":"user",
+       "content":"Hello"}]}'</span>
+
+<span class="o">→ 200</span>  routed · translated · metered
+<span class="o">→ /v1/messages</span>   Claude Code ready
+<span class="o">→ /v1/responses</span>  Codex ready</pre></div></div>
+<div class="foot">github.com/dvaaagl/OhMyRouter</div></body></html>
