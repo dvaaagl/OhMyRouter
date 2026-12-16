@@ -83,15 +83,13 @@ export function PackagesPage() {
         maxConcurrent: numberOrNull(draft.maxConcurrent),
         kind: draft.kind,
         tokenQuota: draft.kind === "token" ? numberOrNull(draft.tokenQuota) : null,
-      };
-      if (editing === "new") return apiPost("/packages", body);
-      if (editing === null) throw new Error("Nothing to save");
-      return apiPatch(`/packages/${encodeURIComponent(editing.id)}`, {
-        ...body,
         rateLimitRpm: numberOrNull(draft.rateLimitRpm),
         maxIps: numberOrNull(draft.maxIps),
         fairUseDailyTokens: draft.kind === "unlimited" ? numberOrNull(draft.fairUseDailyTokens) : null,
-      });
+      };
+      if (editing === "new") return apiPost("/packages", body);
+      if (editing === null) throw new Error("Nothing to save");
+      return apiPatch(`/packages/${encodeURIComponent(editing.id)}`, body);
     },
     onSuccess: () => { toast.success("Package saved — the bot and website show it now"); setEditing(null); refresh(); },
     onError,
@@ -169,20 +167,26 @@ export function PackagesPage() {
                 <Input id="pkg-tokens" required inputMode="numeric" placeholder="10000000" value={draft.tokenQuota} onChange={(event) => setDraft({ ...draft, tokenQuota: event.target.value })} />
                 <p className="mt-1 text-[11px] text-[var(--text-3)]">{numberOrNull(draft.tokenQuota) === null ? "Weighted tokens: cache reads count at the abuse policy's cache weight." : `${formatTokens(numberOrNull(draft.tokenQuota) ?? 0)} tokens. A renewal adds this to the key's balance; leftover tokens carry over.`}</p>
               </div>
-            ) : editing !== "new" && (
+            ) : (
               <div>
                 <Label htmlFor="pkg-fairuse">Daily fair use (optional)</Label>
                 <Input id="pkg-fairuse" inputMode="numeric" placeholder="Empty = truly unlimited" value={draft.fairUseDailyTokens} onChange={(event) => setDraft({ ...draft, fairUseDailyTokens: event.target.value })} />
                 <p className="mt-1 text-[11px] text-[var(--text-3)]">Past this many weighted tokens in a day (WIB) the key is suspended automatically.</p>
               </div>
             )}
-            {editing !== "new" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div><Label htmlFor="pkg-rpm">RPM</Label><Input id="pkg-rpm" type="number" min={1} placeholder="Store default" value={draft.rateLimitRpm} onChange={(event) => setDraft({ ...draft, rateLimitRpm: event.target.value })} /></div>
-                <div><Label htmlFor="pkg-ips">Max IPs</Label><Input id="pkg-ips" type="number" min={1} placeholder="No limit" value={draft.maxIps} onChange={(event) => setDraft({ ...draft, maxIps: event.target.value })} /></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="pkg-rpm">RPM (requests per minute)</Label>
+                <Input id="pkg-rpm" type="number" min={1} max={100000} placeholder="Empty = store default" value={draft.rateLimitRpm} onChange={(event) => setDraft({ ...draft, rateLimitRpm: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">Per key. Empty uses the store's default RPM, or no limit if none is set.</p>
               </div>
-            )}
-            <p className="text-xs text-[var(--text-3)]">Changes apply to the next order. Keys already sold keep their terms until renewed.</p>
+              <div>
+                <Label htmlFor="pkg-ips">Max IPs</Label>
+                <Input id="pkg-ips" type="number" min={1} max={100000} placeholder="Empty = no limit" value={draft.maxIps} onChange={(event) => setDraft({ ...draft, maxIps: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">Active IPs per key in the last hour.</p>
+              </div>
+            </div>
+            <p className="text-xs text-[var(--text-3)]">Changes apply to the next order. Keys already sold keep their terms until renewed (edit a single key's RPM in Customers).</p>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
               <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save package"}</Button>

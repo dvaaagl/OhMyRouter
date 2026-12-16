@@ -17,7 +17,7 @@ const PACKAGE_FIELDS: Readonly<Record<string, { readonly label: string; readonly
   price: { label: "💰 Harga", prompt: "Kirim harga dalam rupiah, misalnya 13500." },
   days: { label: "📅 Masa aktif", prompt: "Kirim masa aktif dalam hari." },
   parallel: { label: "⚡ Paralel", prompt: "Kirim jumlah request paralel." },
-  rpm: { label: "🚦 RPM", prompt: "Kirim batas request per menit. Kirim 0 untuk tanpa batas." },
+  rpm: { label: "🚦 RPM", prompt: "Kirim batas request per menit per key, misalnya 60. Kirim 0 untuk tanpa batas (memakai Default RPM toko kalau diatur)." },
   ips: { label: "🌐 Batas IP", prompt: "Kirim jumlah IP aktif per key. Kirim 0 untuk tanpa batas." },
   tokens: { label: "🎟 Jenis / token", prompt: "Kirim jumlah token untuk paket <b>per token</b>, misalnya 10000000 (10 juta). Pembeli bisa pakai sampai saldo habis atau masa aktif lewat.\nKirim <b>0</b> untuk paket <b>unlimited</b> (bebas pakai sampai masa aktif habis)." },
   fairuse: { label: "📏 Batas wajar", prompt: "Khusus paket unlimited. Kirim batas wajar harian dalam token berbobot, misalnya 5000000 (5 juta). Lewat batas = auto-ban. Kirim 0 untuk benar-benar bebas (tanpa batas harian)." },
@@ -420,7 +420,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       return prompt("pkg_field", field.prompt, { pkgId: a, field: b }, `a:pkg:${a}`);
     }
     case "pnew":
-      return prompt("pkg_new", "📦 <b>Paket baru</b>\nLangkah 1 dari 4: kirim nama paket.", { step: "name" }, "a:pkgs");
+      return prompt("pkg_new", "📦 <b>Paket baru</b>\nLangkah 1 dari 5: kirim nama paket.", { step: "name" }, "a:pkgs");
     case "promos":
       return showPromos(deps, target);
     case "pmt":
@@ -589,7 +589,7 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
           return true;
         }
         await deps.store.setState(admin.telegramId, "pkg_new", { step: "price", name: text });
-        await send(deps, chatId, `📦 <b>${esc(text)}</b>\nLangkah 2 dari 4: kirim harga, misalnya <code>13500</code>.`, cancel);
+        await send(deps, chatId, `📦 <b>${esc(text)}</b>\nLangkah 2 dari 5: kirim harga, misalnya <code>13500</code>.`, cancel);
         return true;
       }
       if (step === "price") {
@@ -599,23 +599,29 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
           return true;
         }
         await deps.store.setState(admin.telegramId, "pkg_new", { ...data, step: "days", price });
-        await send(deps, chatId, "📦 Langkah 3 dari 4: kirim masa aktif dalam hari.", cancel);
+        await send(deps, chatId, "📦 Langkah 3 dari 5: kirim masa aktif dalam hari.", cancel);
         return true;
       }
-      const number = /^\d+$/.test(text) ? Number(text) : 0;
-      if (number <= 0 || number > 100_000) {
-        await invalid("Kirim angka lebih dari 0.");
+      const number = /^\d+$/.test(text) ? Number(text) : -1;
+      if (number < (step === "rpm" ? 0 : 1) || number > 100_000) {
+        await invalid(step === "rpm" ? "Kirim angka RPM, atau 0 untuk tanpa batas." : "Kirim angka lebih dari 0.");
         return true;
       }
       if (step === "days") {
         await deps.store.setState(admin.telegramId, "pkg_new", { ...data, step: "parallel", days: number });
-        await send(deps, chatId, "📦 Langkah 4 dari 4: kirim jumlah request paralel.", cancel);
+        await send(deps, chatId, "📦 Langkah 4 dari 5: kirim jumlah request paralel.", cancel);
+        return true;
+      }
+      if (step === "parallel") {
+        await deps.store.setState(admin.telegramId, "pkg_new", { ...data, step: "rpm", parallel: number });
+        await send(deps, chatId, "📦 Langkah 5 dari 5: kirim batas <b>RPM</b> (request per menit per key), misalnya <code>60</code>.\nKirim <code>0</code> untuk tanpa batas (memakai Default RPM toko kalau diatur).", cancel);
         return true;
       }
       await deps.store.setState(admin.telegramId, null);
       const name = String(data.name);
       const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 10) || "paket"}-${crypto.randomUUID().slice(0, 4)}`;
-      await deps.store.createPackage({ id, name, priceIdr: Number(data.price), activeDays: Number(data.days), maxConcurrent: number });
+      await deps.store.createPackage({ id, name, priceIdr: Number(data.price), activeDays: Number(data.days), maxConcurrent: Number(data.parallel) });
+      if (number > 0) await deps.store.updatePackage(id, "rpm", number);
       const pkg = await deps.store.getPackage(id);
       if (pkg !== null) {
         await send(deps, chatId, "✅ Paket dibuat sebagai <b>♾ Unlimited</b>. Untuk menjual per token, tekan <b>🎟 Jenis / token</b>.");

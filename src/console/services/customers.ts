@@ -144,8 +144,23 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       if (!Number.isInteger(parallel) || parallel < 1 || parallel > 100_000) return { ok: false, status: 400, message: "maxConcurrent must be at least 1" };
       if (kind === "token" && (quota === null || !Number.isSafeInteger(quota) || quota <= 0 || quota > 100_000_000_000)) return { ok: false, status: 400, message: "a token package needs tokenQuota above zero" };
       const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 10) || "paket"}-${crypto.randomUUID().slice(0, 4)}`;
+      const optional = (value: unknown, max: number): number | null | undefined => {
+        if (value === undefined || value === null || value === "" || value === 0) return null;
+        const n = Number(value);
+        return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : undefined;
+      };
+      const rpm = optional(v.rateLimitRpm, 100_000);
+      const ips = optional(v.maxIps, 100_000);
+      const fairUse = kind === "token" ? null : optional(v.fairUseDailyTokens, 100_000_000_000);
+      if (rpm === undefined) return { ok: false, status: 400, message: "rateLimitRpm must be a whole number above zero, or empty" };
+      if (ips === undefined) return { ok: false, status: 400, message: "maxIps must be a whole number above zero, or empty" };
+      if (fairUse === undefined) return { ok: false, status: 400, message: "fairUseDailyTokens must be a whole number above zero, or empty" };
       const created = await store.createPackage({ id, name, priceIdr: price, activeDays: days, maxConcurrent: parallel, kind, tokenQuota: quota });
-      return created ? { ok: true, status: 200, data: await store.getPackage(id) } : { ok: false, status: 409, message: "package could not be created" };
+      if (!created) return { ok: false, status: 409, message: "package could not be created" };
+      if (rpm !== null) await store.updatePackage(id, "rpm", rpm);
+      if (ips !== null) await store.updatePackage(id, "ips", ips);
+      if (fairUse !== null) await store.updatePackage(id, "fairuse", fairUse);
+      return { ok: true, status: 200, data: await store.getPackage(id) };
     },
 
     /**
