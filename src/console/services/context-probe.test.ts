@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifyContextAnswer, fillerPrompt, isLengthRejection, parseContextLimit, parseOutputLimit } from "./context-probe.js";
+import { classifyContextAnswer, fillerPrompt, isLengthRejection, parseContextLimit, parseOutputLimit, sharedWindowLimit } from "./context-probe.js";
 
 const err = (message: string) => JSON.stringify({ error: { message, type: "invalid_request_error" } });
 
@@ -17,6 +17,13 @@ test("reads the output cap from a max_tokens rejection", () => {
   expect(parseOutputLimit("max_tokens: 10000000 > 16384, which is the maximum allowed number of output tokens", 10_000_000)).toBe(16384);
   expect(parseOutputLimit("max_completion_tokens must be less than or equal to 32768", 10_000_000)).toBe(32768);
   expect(parseOutputLimit("Unsupported value: 'temperature' must be 1.", 10_000_000)).toBeNull();
+});
+
+test("a max_tokens rejection that names a shared window gives the context for free", () => {
+  // SubQ's real answer, captured in prod.
+  const subq = "max_tokens (10000000) plus the input messages (~4 tokens estimated) cannot fit within subq-savant-latest's context window of 4194304 tokens. The window is shared between input and output — with this input, max_tokens can be at most ~4194300.";
+  expect(sharedWindowLimit(subq, 10_000_000)).toBe(4194304);
+  expect(sharedWindowLimit("max_tokens: 10000000 > 16384, which is the maximum allowed number of output tokens", 10_000_000)).toBeNull();
 });
 
 test("classifies upstream answers", () => {

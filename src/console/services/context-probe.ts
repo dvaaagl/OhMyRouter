@@ -117,6 +117,18 @@ export function parseOutputLimit(message: string, requested: number): number | n
   return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
+/**
+ * The context window a max_tokens rejection names, for hosts whose input and output share one
+ * window ("cannot fit within the context window of 4194304 tokens").
+ *
+ * @param message Upstream error text.
+ * @param requested The max_tokens value that was sent.
+ */
+export function sharedWindowLimit(message: string, requested: number): number | null {
+  if (!/context (?:window|length)/i.test(message)) return null;
+  return parseContextLimit(message, requested);
+}
+
 /** Whether an upstream rejection is about the prompt being too long. */
 export function isLengthRejection(status: number, message: string): boolean {
   if (status === 413) return true;
@@ -238,8 +250,11 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
     let maxOutputTokens: number | null = null;
     const outputAsk = 10_000_000;
     const output = await adapter.rawChat({ credential, modelId: job.model, prompt: "Reply with OK.", maxTokens: outputAsk, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    if (output.status >= 400) maxOutputTokens = parseOutputLimit(errorMessageOf(output.body), outputAsk);
-    log(maxOutputTokens !== null ? `Max output: ${formatTokens(maxOutputTokens)} (stated by upstream).` : "Max output: upstream did not state it.");
+    // Some hosts share one window between input and output and name that window here instead of an output cap.
+    const sharedWindow = output.status >= 400 ? sharedWindowLimit(errorMessageOf(output.body), outputAsk) : null;
+    if (sharedWindow === null && output.status >= 400) maxOutputTokens = parseOutputLimit(errorMessageOf(output.body), outputAsk);
+    if (sharedWindow !== null) log(`Upstream states a shared input+output window of ${formatTokens(sharedWindow)}.`);
+    else log(maxOutputTokens !== null ? `Max output: ${formatTokens(maxOutputTokens)} (stated by upstream).` : "Max output: upstream did not state it.");
 
     const finish = async (partial: Omit<ContextResult, "billedPromptTokens" | "saved" | "maxOutputTokens">): Promise<void> => {
       const result: ContextResult = { ...partial, maxOutputTokens, billedPromptTokens: billed, saved: false };
@@ -249,6 +264,12 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
       job.finishedAt = new Date().toISOString();
       log(saved ? "Saved to the model catalog." : "Nothing new to save.");
     };
+
+    if (sharedWindow !== null) {
+      // Free and exact: no oversized prompt needed (and none billed).
+      await finish({ contextTokens: sharedWindow, rejectedAtTokens: null, exact: true, method: "upstream-error" });
+      return;
+    }
 
     // 3. One oversized request: its rejection usually states the limit for free.
     log(`Sending ~${formatTokens(job.ceiling)} tokens to read the limit from the rejection…`);
