@@ -14,6 +14,7 @@ import type { ProxyRequestLogEvent } from "../proxy/request/prepare.js";
 import type { ProviderUsage } from "../proxy/types/telemetry.js";
 import { createRoutePlan, orderAccountsForConversation } from "../proxy/routing/plan.js";
 import { conversationAffinityKey } from "../proxy/translate/cache.js";
+import { modelPromptsFor } from "../proxy/model-prompts.js";
 import { getPersonaSnapshot } from "../persona/snapshot.js";
 import { applyGlobalPersonaToOpenAIPayload } from "../persona/persona.js";
 import { isRouteAllowed } from "../api/guard.js";
@@ -371,6 +372,8 @@ export async function createProxyPort(
   await providerRouting.load();
   const rebranding = rebrandingFor(pool);
   await rebranding.load();
+  const modelPrompts = modelPromptsFor(pool);
+  await modelPrompts.load();
   const routeDependencies = {
     getProviderRouting: (providerId: string) => providerRouting.get(providerId),
     providers: registry,
@@ -541,6 +544,10 @@ export async function createProxyPort(
         repositories,
         telemetry: telemetryWriter,
         globalPersona: () => montanaPersonaSnapshot() ?? getPersonaSnapshot(),
+        modelPrompt: (requestedModel: string) => {
+          const rebrand = rebranding.resolve(requestedModel);
+          return modelPrompts.promptFor(requestedModel, rebrand.kind === "target" ? rebrand.target : null);
+        },
       } as unknown as import("../proxy/request/prepare.js").ProxyRequestDependencies);
     },
     async passthrough(input: {

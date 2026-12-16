@@ -12,6 +12,7 @@ import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import { formatTokens } from "../../lib/format";
 import { getErrorMessage } from "../../lib/helpers.js";
 import { toast } from "../../lib/toast";
+import { BulkCustomersDialog } from "./bulk-dialog";
 
 interface Plan {
   readonly id: string;
@@ -73,6 +74,8 @@ export function CustomersPage() {
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [newSecret, setNewSecret] = useState<string | null>(null);
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: QUERY_KEY,
@@ -133,12 +136,25 @@ export function CustomersPage() {
     onError: (error) => toast.error(getErrorMessage(error)),
   });
 
+  const removeIp = useMutation({
+    mutationFn: ({ customer, ip }: { customer: Customer; ip: string }) => apiPost(`/customers/${customer.id}/remove-ip`, { ip }),
+    onSuccess: (_result, { ip }) => {
+      toast.success(`${ip} removed`);
+      setEditing((current) => (current === null ? current : { ...current, activeIps: current.activeIps.filter((active) => active !== ip) }));
+      refresh();
+    },
+    onError: (error) => toast.error(getErrorMessage(error)),
+  });
+
   const items = useMemo(() => {
     const needle = search.trim().toLowerCase().replace(/^@/, "");
     const all = data?.items ?? [];
     if (needle === "") return all;
     return all.filter((row) => `${row.firstName} ${row.username ?? ""} ${row.telegramId} ${row.keyPrefix} ${row.plan} ${row.label ?? ""}`.toLowerCase().includes(needle));
   }, [data, search]);
+
+  // Only rows on screen count, so a search never changes customers you cannot see.
+  const chosen = items.filter((row) => selected.has(row.id)).map((row) => row.id);
 
   const open = (customer: Customer): void => {
     setEditing(customer);
@@ -174,6 +190,8 @@ export function CustomersPage() {
             <Input aria-label="Search customers" className="pl-8" placeholder="Search name, @username, ID, or key" value={search} onChange={(event) => setSearch(event.target.value)} />
           </div>
           <Button variant="secondary" size="sm" onClick={() => void refetch()}><RefreshCw size={12} /> Refresh</Button>
+          {items.length > 0 && <Button variant="secondary" size="sm" onClick={() => setSelected(chosen.length === items.length ? new Set() : new Set(items.map((row) => row.id)))}>{chosen.length === items.length ? "Clear selection" : "Select all"}</Button>}
+          {chosen.length > 0 && <Button size="sm" onClick={() => setBulkOpen(true)}>Edit {chosen.length} selected</Button>}
         </div>
       </Card>
 
@@ -200,6 +218,7 @@ export function CustomersPage() {
               const status = statusOf(customer);
               return (
                 <li key={customer.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <input type="checkbox" aria-label={`Select ${customer.firstName || customer.keyPrefix}`} checked={selected.has(customer.id)} onChange={(event) => { const on = event.target.checked; setSelected((current) => { const next = new Set(current); if (on) next.add(customer.id); else next.delete(customer.id); return next; }); }} />
                   <div className="min-w-[240px] flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold">{customer.firstName || "No name"}</span>
@@ -226,6 +245,7 @@ export function CustomersPage() {
         )}
       </Card>
 
+      {bulkOpen && <BulkCustomersDialog ids={chosen} onClose={() => setBulkOpen(false)} onDone={() => { setBulkOpen(false); setSelected(new Set()); refresh(); }} />}
       {editing !== null && draft !== null && (
         <Dialog open onClose={() => setEditing(null)} title={`Edit ${editing.firstName || editing.keyPrefix}`}>
           <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
@@ -252,9 +272,12 @@ export function CustomersPage() {
             </label>
             <div className="rounded-xl border border-[var(--inner-border)] p-3 text-xs text-[var(--text-2)]">
               <div className="flex items-center justify-between gap-2">
-                <span>Active IPs in the last hour: {editing.activeIps.length === 0 ? "none" : editing.activeIps.join(", ")}</span>
-                {editing.activeIps.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => resetIps.mutate(editing)}>Clear</Button>}
+                <span>Active IPs in the last hour: {editing.activeIps.length === 0 ? "none" : editing.activeIps.length}</span>
+                {editing.activeIps.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => resetIps.mutate(editing)}>Clear all</Button>}
               </div>
+              {editing.activeIps.map((ip) => (
+                <div key={ip} className="flex items-center justify-between gap-2"><span className="break-all font-mono">{ip}</span><Button type="button" variant="ghost" size="sm" aria-label={`Remove ${ip}`} disabled={removeIp.isPending} onClick={() => removeIp.mutate({ customer: editing, ip })}>Remove</Button></div>
+              ))}
             </div>
             <div className="flex flex-wrap justify-between gap-2 pt-1">
               <Button type="button" variant="ghost" className="text-[var(--red)]" disabled={revoke.isPending} onClick={() => { if (window.confirm("Revoke this key permanently?")) revoke.mutate(editing); }}>Revoke key</Button>

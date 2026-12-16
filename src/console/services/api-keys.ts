@@ -276,6 +276,31 @@ export function createApiKeysServices(pool: PostgresPool, options: { readonly ca
       cacheApiKey(hash, { id, active: true, revokedAt: null, scopes: null });
       return { ok: true as const, status: 201 as const, data: { id, key } };
     },
+    /**
+     * Creates numbered keys that share the same limits.
+     *
+     * @param body `count` (1 to 200), `name`, and the limits a single key takes.
+     * @returns Every new key with its secret, which is shown only here.
+     */
+    async createBulk(body: unknown) {
+      const { count: rawCount, name: rawName, id: _id, key: _key, ...limits } = (body ?? {}) as Record<string, unknown>;
+      const count = Number(rawCount);
+      const name = typeof rawName === "string" ? rawName.trim() : "";
+      if (!Number.isInteger(count) || count < 1 || count > 200) return { ok: false as const, status: 400 as const, message: "count must be 1 to 200" };
+      if (name === "" || name.length > 60) return { ok: false as const, status: 400 as const, message: "name must be 1 to 60 characters" };
+      for (const field of ["rateLimitRpm", "dailyTokenLimit", "monthlyTokenLimit", "oneTimeTokenLimit", "maxConcurrentRequests"]) {
+        const value = limits[field];
+        if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || (value as number) < 0)) return { ok: false as const, status: 400 as const, message: `${field} must be a whole number` };
+      }
+      const width = String(count).length;
+      const items: Array<{ id: string; name: string; key: string }> = [];
+      for (let index = 1; index <= count; index++) {
+        const label = `${name}-${String(index).padStart(width, "0")}`;
+        const created = await this.create({ ...limits, name: label });
+        items.push({ id: created.data.id, name: label, key: created.data.key });
+      }
+      return { ok: true as const, status: 201 as const, data: { items } };
+    },
     /** Replaces a key's secret; the old secret stops working immediately. Limits and usage are kept. */
     async rotate(id: string) {
       const rows = (await pool`SELECT active, revoked_at FROM api_keys WHERE id = ${id} LIMIT 1`) as unknown as Array<{ active: boolean; revoked_at: unknown }>;

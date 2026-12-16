@@ -36,6 +36,7 @@ import { applyFilterRules } from "../../compression/filter-policy.js";
 import { applyTokenSaver } from "../../compression/token-saver.js";
 import { COMPRESSION_EMERGENCY_MESSAGE_THRESHOLD } from "../../compression/ponytail.js";
 import { applyGlobalPersona } from "../../persona/persona.js";
+import { withModelPrompt } from "../model-prompts.js";
 import type { GlobalPersonaSnapshot } from "../../persona/snapshot.js";
 import { internalFailureFromUnknown, isInternalFailure } from "../errors.js";
 import { headerSnapshotFromHeaders as snapshotFromHeaders, scanTrim } from "../normalize/detection.js";
@@ -209,6 +210,8 @@ export interface ProxyRequestDependencies {
   readonly tokenSaver?: () => TokenSaverConfig;
   readonly filterRules?: () => FilterRuleConfig;
   readonly globalPersona?: () => GlobalPersonaSnapshot | null;
+  /** The operator's system prompt for a requested model, or null. */
+  readonly modelPrompt?: (requestedModel: string) => string | null;
   readonly createPayloadCapture?: (requestId: string) => { save(requestId: string, kind: "client_request" | "provider_request" | "provider_response" | "client_response", artifact: { text: string; truncated: boolean; originalBytes: number; capturedBytes: number }): void } | null;
 }
 
@@ -342,9 +345,14 @@ export async function prepareProxyRequest(input: AuthorizedProxyRequestInput, de
   // Global locked persona: prepend-first system message, before the cache
   // plan so it joins the stable prefix instead of leaking across cache keys.
   const personaSnapshot = dependencies.globalPersona?.() ?? null;
-  const personifiedRequest = personaSnapshot !== null && personaSnapshot.enabled
+  const personaRequest = personaSnapshot !== null && personaSnapshot.enabled
     ? applyGlobalPersona(preparedRequest as unknown as import("../types/request.js").ProxyRequest, personaSnapshot)
     : preparedRequest;
+  // After the persona, which replaces every system message already present.
+  const modelPrompt = dependencies.modelPrompt?.(personaRequest.model) ?? null;
+  const personifiedRequest = modelPrompt === null
+    ? personaRequest
+    : { ...personaRequest, messages: withModelPrompt(personaRequest.messages as unknown as readonly import("../types/content.js").NormalizedMessage[], modelPrompt) } as unknown as typeof personaRequest;
   const admissionBody = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
   const hasApiKey = input.authorization.apiKey !== undefined && input.authorization.apiKey !== null;
   const admissionEstimate = dependencies.admission !== undefined && hasApiKey ? estimateRequestTokens(admissionBody) : 0;

@@ -6,6 +6,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { copyToClipboard, getErrorMessage } from "../../lib/helpers.js";
 import { qk } from "../../lib/query-keys";
+import { BulkKeysDialog } from "./bulk-keys-dialog";
 import { ModelPickerField } from "../../components/model-picker";
 import { ClipboardButton } from "../../components/patterns/clipboard-button";
 import { Card, CardHeader } from "../../components/ui/card";
@@ -388,6 +389,7 @@ function KeyForm({ mode, record, busy, onDone, onClose }: KeyFormProps) {
 export function ApiKeysPanel() {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ApiKeyRecord | null>(null);
   const [revealed, setRevealed] = useState<CreatedKey | null>(null);
   const keysQuery = useQuery({ queryKey: qk.apiKeys.all, queryFn: () => apiGet<{ items: ApiKeyRecord[] }>("/keys") });
@@ -408,6 +410,7 @@ export function ApiKeysPanel() {
   return <>
     <Card className="api-keys-card">
       <CardHeader title="API Keys" sub="Access, budgets, and usage at a glance." icon={KeyRound}>
+        <Button variant="secondary" className="w-full justify-center sm:w-auto" size="sm" onClick={() => setBulkOpen(true)}>Create many</Button>
         <Button className="w-full justify-center sm:w-auto" size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> New key</Button>
       </CardHeader>
       <div className="api-key-stats grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -449,6 +452,7 @@ export function ApiKeysPanel() {
         ))}
       </div>
     </Card>
+    {bulkOpen && <BulkKeysDialog onClose={() => setBulkOpen(false)} />}
     <Dialog open={createOpen} onClose={() => setCreateOpen(false)} title="Create API key" wide>
       <KeyForm
         mode="create"

@@ -26,6 +26,8 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
   const sent: Sent[] = [];
   const client: TelegramClient = {
     async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}) {
+      // Everyone has joined the required channels; join-gate.test.ts covers the gate itself.
+      if (method === "getChatMember") return { status: "member" } as T;
       sent.push({ method, params: { ...params } });
       return { message_id: sent.length } as T;
     },
@@ -276,10 +278,35 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     const promo = (await store.listPromos(false)).find((row) => row.code === "KILAT");
     expect(promo).toMatchObject({ percent: 20, maxUses: 50, isPublic: true });
     await press(ADMIN, "a:pnew");
-    for (const value of ["Ultra Max", "50.000", "30", "10"]) await text(ADMIN, value);
+    for (const value of ["Ultra Max", "50.000", "30", "10", "0"]) await text(ADMIN, value);
     const created = (await store.listPackages(true)).find((pkg) => pkg.name === "Ultra Max");
     expect(created).toMatchObject({ priceIdr: 50000, activeDays: 30, maxConcurrent: 10 });
     await pool`DELETE FROM store_packages WHERE id = ${created?.id ?? ""}`;
+  });
+
+  test("bulk customer changes extend paused keys without resuming them and report unknown ids", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    const customers = createCustomersService(pool, apiKeys.consoleApiKeys as unknown as CustomerKeyPort);
+    await customers.update(keyId, { active: false });
+    const before = Date.parse((await store.getKey(keyId))?.expiresAt ?? "");
+    const result = await customers.bulk({ ids: [keyId, "missing"], extendDays: 3, rateLimitRpm: 77, maxIps: 0 });
+    expect(result.data).toEqual({ updated: 1, failed: [{ id: "missing", message: "customer key not found" }] });
+    expect(Math.abs(Date.parse((await store.getKey(keyId))?.expiresAt ?? "") - before - 3 * 86_400_000)).toBeLessThan(2_000);
+    const row = (await pool`SELECT active, rate_limit_rpm, max_ips FROM api_keys WHERE id = ${keyId}`)[0];
+    expect(row).toEqual({ active: false, rate_limit_rpm: 77, max_ips: null });
+    expect((await customers.bulk({ ids: [keyId], rateLimitRpm: -5 })).ok).toBe(false);
+    expect((await customers.bulk({ ids: [keyId] })).ok).toBe(false);
+  });
+
+  test("bulk keys are distinct, numbered and usable", async () => {
+    const made = await apiKeys.consoleApiKeys.createBulk({ name: "batch", count: 12, rateLimitRpm: 5 });
+    const items = made.ok ? made.data.items : [];
+    expect(items.map((item) => item.name).slice(0, 2)).toEqual(["batch-01", "batch-02"]);
+    expect(new Set(items.map((item) => item.key)).size).toBe(12);
+    expect((await createApiKeysServices(pool).publicApiKeys.getBySecret(items[11]?.key ?? ""))?.id).toBe(items[11]?.id);
+    expect((await apiKeys.consoleApiKeys.createBulk({ name: "x", count: 201 })).ok).toBe(false);
+    for (const item of items) await apiKeys.consoleApiKeys.revoke(item.id);
   });
 
   test("models are paged per provider with copy buttons", async () => {

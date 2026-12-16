@@ -11,6 +11,7 @@ import { createPublicBanAndRateLimitGuard, sseHeaders, computeBodyLimit } from "
 import { applySecurityHeaders, errorResponse, jsonResponse, secureResponse } from "./errors.js";
 import { holdConnectionForUpstream, limitConnectionIdle } from "./connection-timeout.js";
 import type { ApiKeyPort } from "./guard.js";
+import { countMessageTokens } from "./count-tokens.js";
 import { createSurfaceStream } from "../proxy/translate/stream.js";
 import { detectClientFormat, normalizationEndpoint } from "../proxy/translate/cross-surface.js";
 import { internalFailureFromUnknown } from "../proxy/errors.js";
@@ -358,6 +359,18 @@ export function createPublicRouter(deps: PublicDependencies): Elysia {
   app.post("/v1/responses", async ({ request }) => handleProxy(request as Request, "/v1/responses", "openai-responses"));
   app.post("/v1/responses/compact", async ({ request }) => handleProxy(request as Request, "/v1/responses/compact", "openai-responses"));
   app.post("/v1/messages", async ({ request }) => handleProxy(request as Request, "/v1/messages", "anthropic-messages"));
+  // Claude Code sizes its context with this. It is an estimate and is never billed.
+  app.post("/v1/messages/count_tokens", async ({ request }) => {
+    const req = request as Request;
+    const requestId = headerSnapshot(req.headers).requestId?.trim() || crypto.randomUUID();
+    const auth = await authenticateApiKey(req, deps.apiKeys);
+    if (auth.response !== null) return auth.response;
+    if (auth.key === null) return errorResponse(401, "authentication_failed", "Oh My Omop requires a valid x-api-key header or Authorization: Bearer token.", requestId);
+    const parsed = await readBoundedJson(req, computeBodyLimit(), requestId, req.signal);
+    if (!parsed.ok) return parsed.response;
+    const tokens = countMessageTokens(parsed.value);
+    return typeof tokens === "string" ? errorResponse(400, "invalid_request", tokens, requestId) : jsonResponse({ input_tokens: tokens }, { request: req });
+  });
   app.post("/v1/payments/webhook", async ({ request }) => {
     if (deps.paymentWebhook === undefined || deps.paymentWebhook === null) return errorResponse(404, "model_not_found", "Route not found");
     const req = request as Request;

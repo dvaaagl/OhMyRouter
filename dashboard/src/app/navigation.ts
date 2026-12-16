@@ -1,4 +1,4 @@
-import { Activity, Package, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
+import { Activity, HeartPulse, MessageSquareText, Package, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -27,10 +27,12 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { to: "/abuse", label: "Abuse & Tokens", icon: ShieldAlert },
       { to: "/reseller-notice", label: "Anti-Reseller", icon: ShieldCheck },
       { to: "/rebranding", label: "Model Rebranding", icon: Tags },
+      { to: "/model-prompts", label: "Model Prompts", icon: MessageSquareText },
       { to: "/buyers", label: "Buyers", icon: Users },
       { to: "/combos-routes", label: "Combos", icon: Layers },
       { to: "/quota", label: "Quota Management", icon: Gauge },
       { to: "/routing-health", label: "Routing Health", icon: Activity },
+      { to: "/account-health", label: "Account Health", icon: HeartPulse },
       { to: "/proxy-requests", label: "Proxy & Requests", icon: SlidersHorizontal },
     ],
   },
@@ -65,6 +67,8 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/customers": { title: "Customers", sub: "Limits, plans, and expiry for keys sold through the bot", mobileSub: "Customer keys" },
   "/rebranding": { title: "Model Rebranding", sub: "Your model names, with real providers hidden", mobileSub: "Model names" },
   "/reseller-notice": { title: "Anti-Reseller", sub: "Notice added to responses at random intervals", mobileSub: "Response notice" },
+  "/model-prompts": { title: "Model Prompts", sub: "A system prompt added to every request for one model", mobileSub: "System prompts" },
+  "/account-health": { title: "Account Health", sub: "Check every stored API key against its provider", mobileSub: "Key checks" },
   "/buyers": { title: "Buyers", sub: "Opencode buyer keys, licenses, and usage", mobileSub: "Buyer keys" },  "/combos": { title: "Combos & Routes", sub: "Aliases, combos, and fusion routing", mobileSub: "Routing" },
   "/quota": { title: "Quota Management", sub: "Provider account limits and reset windows", mobileSub: "Quota & resets" },
   "/routing-health": { title: "Routing Health", sub: "Provider circuits and key cooldowns, live", mobileSub: "Circuits & cooldowns" },

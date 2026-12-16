@@ -251,6 +251,8 @@ export interface ConsolePorts {
     oauthRefresh?(body: unknown): Promise<ConsoleServiceResult>;
     quotaRefreshBulk?(body: unknown): Promise<ConsoleServiceResult>;
   };
+  /** Checks stored API-key accounts against their providers. */
+  readonly accountScan?: ReturnType<typeof import("../console/services/account-scan.js").createAccountScanService>;
   readonly models: {
     list(): Promise<unknown>;
     aliases: {
@@ -274,6 +276,7 @@ export interface ConsolePorts {
   readonly apiKeys: {
     list(): Promise<unknown>;
     create(body: unknown): Promise<ConsoleServiceResult>;
+    createBulk?(body: unknown): Promise<ConsoleServiceResult>;
     revoke(id: string): Promise<ConsoleServiceResult>;
     update(id: string, body: unknown): Promise<ConsoleServiceResult>;
     share?(id: string, options?: { readonly kind?: "monitor" | "setup"; readonly expiresAt?: string | null }): Promise<ConsoleServiceResult>;

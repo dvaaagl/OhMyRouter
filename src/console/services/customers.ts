@@ -119,6 +119,57 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       return { ok: true, status: 200, data: {} };
     },
 
+    /**
+     * Applies the same change to many customer keys.
+     *
+     * @param body `ids`, plus any of `extendDays`, `rateLimitRpm`, `maxConcurrent`, `maxIps`, `active`.
+     * @returns How many keys changed, and why others did not.
+     */
+    async bulk(body: unknown): Promise<ConsoleServiceResult> {
+      const v = (body ?? {}) as Record<string, unknown>;
+      const ids = [...new Set((Array.isArray(v.ids) ? v.ids : []).filter((id): id is string => typeof id === "string" && id !== ""))];
+      if (ids.length === 0 || ids.length > 500) return { ok: false, status: 400, message: "choose 1 to 500 customers" };
+      const days = v.extendDays === undefined ? null : Number(v.extendDays);
+      if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3_650)) return { ok: false, status: 400, message: "extendDays must be 1 to 3650" };
+      const patch = Object.fromEntries(["rateLimitRpm", "maxConcurrent", "maxIps", "active"].filter((field) => v[field] !== undefined).map((field) => [field, v[field]]));
+      if (days === null && Object.keys(patch).length === 0) return { ok: false, status: 400, message: "nothing to change" };
+      for (const field of ["rateLimitRpm", "maxConcurrent", "maxIps"]) {
+        if (patch[field] !== undefined && limitOrNull(patch[field]) === undefined) return { ok: false, status: 400, message: `${field} must be a whole number above zero, or empty for no limit` };
+      }
+      if (patch.active !== undefined && typeof patch.active !== "boolean") return { ok: false, status: 400, message: "active must be true or false" };
+      const failed: Array<{ id: string; message: string }> = [];
+      for (const id of ids) {
+        try {
+          const key = await store.getKey(id);
+          if (key === null) throw new Error("customer key not found");
+          if (days !== null) {
+            // Goes through setKeyExpiry rather than extendKey, which would also resume a paused key.
+            const from = Math.max(Date.now(), Date.parse(String(key.expiresAt)));
+            await store.setKeyExpiry(id, new Date(from + days * 86_400_000).toISOString());
+          }
+          if (Object.keys(patch).length > 0) {
+            const result = await this.update(id, patch);
+            if (!result.ok) throw new Error(result.message ?? "update failed");
+          }
+        } catch (error) {
+          failed.push({ id, message: error instanceof Error ? error.message : "update failed" });
+        }
+      }
+      return { ok: true, status: 200, data: { updated: ids.length - failed.length, failed } };
+    },
+
+    /**
+     * Frees one device slot on a key.
+     *
+     * @param id API key id.
+     * @param ip Client IP to forget.
+     * @returns The result.
+     */
+    async removeIp(id: string, ip: unknown): Promise<ConsoleServiceResult> {
+      if (typeof ip !== "string" || !keyIpTracker.remove(id, ip)) return { ok: false, status: 404, message: "that IP is not active on this key" };
+      return { ok: true, status: 200, data: {} };
+    },
+
     /** @returns Every package, hidden ones included — the same list the bot's admin menu edits. */
     async packages() {
       return { items: await store.listPackages(true) };

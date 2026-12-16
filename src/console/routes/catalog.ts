@@ -72,6 +72,13 @@ export function registerCatalogRoutes(app: Elysia, deps: ConsoleDependencies): v
     "/console/api/keys",
     async ({ body }: any /* Elysia ctx */) => toResponse(await deps.services.apiKeys.create(body)),
   );
+  (app as unknown as { post: (path: string, handler: (ctx: unknown) => unknown) => unknown }).post(
+    "/console/api/keys/bulk",
+    async ({ body }: any /* Elysia ctx */) =>
+      deps.services.apiKeys.createBulk === undefined
+        ? errorResponse(501, "capability_unsupported", "bulk key creation not configured")
+        : toResponse(await deps.services.apiKeys.createBulk(body)),
+  );
   (app as unknown as { patch: (path: string, handler: (ctx: unknown) => unknown) => unknown }).patch(
     "/console/api/keys/:id",
     async ({ params, body }: any /* Elysia ctx */) => toResponse(await deps.services.apiKeys.update((params as { id: string }).id, body)),

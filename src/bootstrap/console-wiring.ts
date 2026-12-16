@@ -1,5 +1,6 @@
 import type { ConsoleDependencies } from "../console/api.js";
 import { createAccountsService } from "../console/services/accounts.js";
+import { createAccountScanService } from "../console/services/account-scan.js";
 import { createAuthServices } from "../console/services/auth.js";
 import { createBackupService } from "../console/services/backup.js";
 import { createDiagnosticsService } from "../console/services/diagnostics.js";
@@ -83,6 +84,7 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
       },
     },
     accounts,
+    accountScan: createAccountScanService(deps.pool, deps.registry, deps.getAccountCredential),
     models: createModelsService(deps.pool, deps.onRouteMutation),
     accessRules: createRoutesService(deps.pool),
     apiKeys: deps.consoleApiKeys,

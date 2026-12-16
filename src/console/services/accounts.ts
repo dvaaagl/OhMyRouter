@@ -313,10 +313,9 @@ export function createAccountsService(
       const credential = stored === null ? null : extractAccessTokenOrRaw(stored);
       if (credential === null || credential.length === 0) return { ok: false as const, status: 401 as const, code: "authentication_failed" as const, message: "API-key credential is unavailable" };
       const adapter = registry.get(account.provider);
-      const discoverModels = adapter?.discoverModels;
-      if (discoverModels === undefined) return { ok: false as const, status: 501 as const, code: "capability_unsupported" as const, message: `API-key validation is not supported for ${account.provider}` };
+      if (adapter?.discoverModels === undefined) return { ok: false as const, status: 501 as const, code: "capability_unsupported" as const, message: `API-key validation is not supported for ${account.provider}` };
       try {
-        const models = await withEgressFetcher(await accountFetcher(pool, account.provider, id), () => discoverModels({ credential, signal: undefined }));
+        const models = await withEgressFetcher(await accountFetcher(pool, account.provider, id), async () => (await adapter.discoverModels?.({ credential, signal: undefined })) ?? null);
         if (models === null) return { ok: false as const, status: 502 as const, code: "provider_unavailable" as const, message: `API-key validation failed for ${account.provider}` };
         return { ok: true as const, status: 200 as const, data: { id, provider: account.provider, valid: true, modelCount: models.length } };
       } catch (error) {

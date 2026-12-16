@@ -51,6 +51,17 @@ export class KeyIpTracker {
   }
 
   /**
+   * Forgets one IP, freeing its slot. It is counted again if it sends another request.
+   *
+   * @param keyId API key id.
+   * @param ip Client IP.
+   * @returns Whether the IP was active.
+   */
+  remove(keyId: string, ip: string): boolean {
+    return this.seen.get(keyId)?.delete(ip) ?? false;
+  }
+
+  /**
    * Forgets a key's IPs, freeing its slots.
    *
    * @param keyId API key id.

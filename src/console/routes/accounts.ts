@@ -43,6 +43,13 @@ async function persistOAuthAccount(
 }
 
 export function registerAccountRoutes(app: Elysia, deps: ConsoleDependencies): void {
+  const router = app as unknown as Record<"get" | "post", (path: string, handler: (ctx: any /* Elysia ctx */) => unknown) => unknown>;
+  const scan = deps.services.accountScan;
+  const noScan = (): Response => errorResponse(501, "capability_unsupported", "account scan not configured");
+  const scanResult = (job: unknown): Response => (job === null ? errorResponse(404, "model_not_found", "scan not found") : jsonResponse(job));
+  router.post("/console/api/account-scans", async ({ body }) => (scan === undefined ? noScan() : toResponse(await scan.start(body))));
+  router.get("/console/api/account-scans/:id", ({ params }) => (scan === undefined ? noScan() : scanResult(scan.status(params.id))));
+  router.post("/console/api/account-scans/:id/stop", ({ params }) => (scan === undefined ? noScan() : scanResult(scan.stop(params.id))));
   (app as unknown as { get: (path: string, handler: (ctx: unknown) => unknown) => unknown }).get(
     "/console/api/accounts",
     async ({ request }: any /* Elysia ctx */) => {

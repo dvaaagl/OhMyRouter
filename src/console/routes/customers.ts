@@ -2,6 +2,7 @@ import type { Elysia } from "elysia";
 
 import { errorResponse, jsonResponse } from "../../api/errors.js";
 import { toResponse } from "../../api/guard.js";
+import { modelPromptsFor, parseModelPrompts } from "../../proxy/model-prompts.js";
 import { providerRoutingFor } from "../../proxy/routing/provider-routing.js";
 import type { ConsoleDependencies } from "../api.js";
 import type { createCustomersService } from "../services/customers.js";
@@ -24,6 +25,17 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
   router.patch("/console/api/customers/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.update(params.id, body))));
   router.post("/console/api/customers/:id/rotate", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.rotate(params.id))));
   router.post("/console/api/customers/:id/revoke", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.revoke(params.id))));
+  router.post("/console/api/customers/bulk", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.bulk(body))));
+  router.post("/console/api/customers/:id/remove-ip", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.removeIp(params.id, (body as { ip?: unknown } | null)?.ip))));
+  const prompts = deps.pool === undefined ? null : modelPromptsFor(deps.pool);
+  router.get("/console/api/model-prompts", async () => (prompts === null ? unavailable() : jsonResponse({ entries: await prompts.load() })));
+  router.put("/console/api/model-prompts", async ({ body }) => {
+    if (prompts === null) return unavailable();
+    const entries = parseModelPrompts(body);
+    if (typeof entries === "string") return errorResponse(400, "invalid_request", entries);
+    await prompts.save(entries);
+    return jsonResponse({ entries });
+  });
   router.get("/console/api/packages", async () => (service === undefined ? unavailable() : jsonResponse(await service.packages())));
   router.post("/console/api/packages", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.createPackage(body))));
   router.patch("/console/api/packages/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.updatePackage(params.id, body))));
