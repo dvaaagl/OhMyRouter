@@ -46,7 +46,7 @@ export function applyPalette(id: PaletteId): void {
 }
 
 /** The current theme and a setter that stores it and applies it everywhere at once. */
-export function usePalette(): [PaletteId, (id: PaletteId) => void] {
+export function usePalette(): [PaletteId, (id: PaletteId, origin?: { readonly x: number; readonly y: number }) => void] {
   const [palette, setPaletteState] = useState<PaletteId>(readPalette);
   useEffect(() => {
     const sync = (): void => setPaletteState(readPalette());
@@ -57,18 +57,36 @@ export function usePalette(): [PaletteId, (id: PaletteId) => void] {
       window.removeEventListener("storage", sync);
     };
   }, []);
-  const setPalette = useCallback((id: PaletteId): void => {
+  const setPalette = useCallback((id: PaletteId, origin?: { readonly x: number; readonly y: number }): void => {
     try {
       localStorage.setItem(STORAGE_KEY, id);
     } catch {
       // Private mode: the theme still applies for this visit.
     }
     const root = document.documentElement;
-    root.setAttribute("data-palette-fade", "");
-    applyPalette(id);
-    window.setTimeout(() => root.removeAttribute("data-palette-fade"), 450);
-    setPaletteState(id);
-    window.dispatchEvent(new Event(EVENT));
+    const commit = (): void => {
+      applyPalette(id);
+      setPaletteState(id);
+      window.dispatchEvent(new Event(EVENT));
+    };
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = document.startViewTransition?.bind(document);
+    if (start === undefined || reduced) {
+      root.setAttribute("data-palette-fade", "");
+      commit();
+      window.setTimeout(() => root.removeAttribute("data-palette-fade"), 450);
+      return;
+    }
+    // The new theme spreads out in a circle from where it was picked.
+    const x = origin?.x ?? window.innerWidth / 2;
+    const y = origin?.y ?? 0;
+    root.style.setProperty("--reveal-x", `${x}px`);
+    root.style.setProperty("--reveal-y", `${y}px`);
+    root.style.setProperty("--reveal-r", `${Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))}px`);
+    root.dataset.paletteReveal = "on";
+    void start(commit).finished.finally(() => {
+      delete root.dataset.paletteReveal;
+    });
   }, []);
   return [palette, setPalette];
 }

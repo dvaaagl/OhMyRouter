@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTheme } from "../hooks/use-theme";
+import { ThemeQuickSwitch } from "../features/customization/theme-picker";
 import { cn } from "../lib/cn";
 import { apiGet, apiPost } from "../lib/api";
 import { qk } from "../lib/query-keys";
@@ -541,10 +542,11 @@ export function AppShell() {
             <Menu size={18} />
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-bold tracking-tight sm:text-[17px]">{meta.title}</h1>
+            <h1 className="page-title truncate text-[15px] font-bold tracking-tight sm:text-[17px]">{meta.title}</h1>
             <p className="truncate text-[10.5px] text-[var(--text-2)] sm:hidden">{meta.mobileSub}</p>
             <p className="hidden truncate text-xs text-[var(--text-2)] sm:block">{meta.sub}</p>
           </div>
+          <ThemeQuickSwitch />
           <ThemeToggle />
           <div className="relative shrink-0">
             <button

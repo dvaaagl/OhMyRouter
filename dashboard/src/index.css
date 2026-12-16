@@ -1349,6 +1349,7 @@ h1 {
 
 /* ── Aurora ─────────────────────────────────────────────────────────────── */
 html[data-palette="aurora"]:not(.dark) {
+  --accent-2: #0891b2;
   --page-bg: #e4f1ee;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(16, 185, 129, 0.5), transparent 62%),
@@ -1363,6 +1364,7 @@ html[data-palette="aurora"]:not(.dark) {
   --lg-select: rgba(5, 150, 105, 0.22);
 }
 html.dark[data-palette="aurora"] {
+  --accent-2: #0891b2;
   --page-bg: #020d0b;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(16, 185, 129, 0.32), transparent 62%),
@@ -1385,6 +1387,7 @@ html.dark[data-palette="aurora"] {
 
 /* ── Sunset ─────────────────────────────────────────────────────────────── */
 html[data-palette="sunset"]:not(.dark) {
+  --accent-2: #e11d48;
   --page-bg: #f7ece5;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(251, 146, 60, 0.52), transparent 62%),
@@ -1399,6 +1402,7 @@ html[data-palette="sunset"]:not(.dark) {
   --lg-select: rgba(234, 88, 12, 0.22);
 }
 html.dark[data-palette="sunset"] {
+  --accent-2: #e11d48;
   --page-bg: #110705;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(249, 115, 22, 0.32), transparent 62%),
@@ -1421,6 +1425,7 @@ html.dark[data-palette="sunset"] {
 
 /* ── Deep Ocean ─────────────────────────────────────────────────────────── */
 html[data-palette="ocean"]:not(.dark) {
+  --accent-2: #4f46e5;
   --page-bg: #e3edf8;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(14, 165, 233, 0.52), transparent 62%),
@@ -1435,6 +1440,7 @@ html[data-palette="ocean"]:not(.dark) {
   --lg-select: rgba(2, 132, 199, 0.22);
 }
 html.dark[data-palette="ocean"] {
+  --accent-2: #4f46e5;
   --page-bg: #020713;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(37, 99, 235, 0.36), transparent 62%),
@@ -1457,6 +1463,7 @@ html.dark[data-palette="ocean"] {
 
 /* ── Neon Night ─────────────────────────────────────────────────────────── */
 html[data-palette="neon"]:not(.dark) {
+  --accent-2: #0891b2;
   --page-bg: #f2eaf9;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(236, 72, 153, 0.42), transparent 62%),
@@ -1471,6 +1478,7 @@ html[data-palette="neon"]:not(.dark) {
   --lg-select: rgba(192, 38, 211, 0.22);
 }
 html.dark[data-palette="neon"] {
+  --accent-2: #0891b2;
   --page-bg: #06020e;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(236, 72, 153, 0.34), transparent 62%),
@@ -1505,6 +1513,8 @@ html.dark[data-palette="neon"] nav a[data-active="true"] svg {
 
 /* ── Graphite ───────────────────────────────────────────────────────────── */
 html[data-palette="graphite"]:not(.dark) {
+  --accent-2: var(--accent-fill);
+  --ambient-drift: none;
   --page-bg: #ececee;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(255, 255, 255, 0.9), transparent 62%),
@@ -1519,6 +1529,8 @@ html[data-palette="graphite"]:not(.dark) {
   --lg-select: rgba(24, 24, 27, 0.16);
 }
 html.dark[data-palette="graphite"] {
+  --accent-2: var(--accent-fill);
+  --ambient-drift: none;
   --page-bg: #050505;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(255, 255, 255, 0.07), transparent 62%),
@@ -1551,4 +1563,84 @@ html[data-palette="graphite"] .btn-accent {
   html[data-palette-fade] .btn-accent {
     transition: background-color 400ms ease, border-color 400ms ease, box-shadow 400ms ease, color 400ms ease;
   }
+}
+
+/* ── Theme finish: two-tone accent, drifting light, reveal ──────────────── */
+:root {
+  --accent-2: #9333ea;
+}
+.dark {
+  --accent-2: #a855f7;
+}
+
+/* Primary buttons carry the theme's two colors under the existing glass cap. */
+.btn-accent {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(110deg, transparent 34%, rgba(255, 255, 255, 0.38) 50%, transparent 66%),
+    linear-gradient(135deg, var(--accent-fill) 20%, var(--accent-2));
+  background-size: 100% 100%, 260% 100%, 100% 100%;
+  background-position: 0 0, 160% 0, 0 0;
+}
+.btn-accent:hover {
+  background-position: 0 0, -60% 0, 0 0;
+  filter: brightness(1.06) saturate(1.05);
+}
+html[data-palette="graphite"] .btn-accent {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 58%);
+}
+
+/* Switches on, the active route, and the page title pick up the same two colors. */
+button[role="switch"][aria-checked="true"] {
+  background-image: linear-gradient(135deg, var(--accent-fill), var(--accent-2));
+}
+[class~="bg-[var(--active-pill)]"][aria-hidden="true"] {
+  background-image: linear-gradient(90deg, var(--accent-soft), transparent 75%);
+}
+.page-title {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  background: linear-gradient(92deg, var(--text-1) 0%, var(--text-1) 25%, color-mix(in srgb, var(--accent) 90%, var(--text-1)) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-palette="graphite"] .page-title {
+  background: none;
+  color: var(--text-1);
+}
+.theme-switch-button svg {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
+/* The ambient light drifts very slowly, so the glass feels alive without drawing the eye. */
+:root {
+  --ambient-drift: ambient-drift 42s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  body::before {
+    inset: -14%;
+    animation: var(--ambient-drift);
+    will-change: transform;
+  }
+}
+@keyframes ambient-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(4%, -3%, 0) scale(1.06); }
+  100% { transform: translate3d(-3%, 4%, 0) scale(1.03); }
+}
+
+/* Picking a theme: the new colors spread in a circle from the click. */
+html[data-palette-reveal]::view-transition-old(root),
+html[data-palette-reveal]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-palette-reveal]::view-transition-new(root) {
+  animation: palette-reveal 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes palette-reveal {
+  from { clip-path: circle(0 at var(--reveal-x, 50%) var(--reveal-y, 0)); }
+  to { clip-path: circle(var(--reveal-r, 150vmax) at var(--reveal-x, 50%) var(--reveal-y, 0)); }
 }
