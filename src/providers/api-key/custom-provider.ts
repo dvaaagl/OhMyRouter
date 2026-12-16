@@ -7,8 +7,9 @@ import { internalFailureFromUnknown } from "../../proxy/errors.js";
 import { providerQuirkPolicy } from "../../proxy/policy/profiles.js";
 
 import { aggregateCapabilities, capabilitiesOf, categoriesOf, createModelCatalog, modelOf } from "../../proxy/types/provider.js";
-import type { Adapter, ProviderOutput, ProviderRequest, ProxyRequest } from "../../proxy/types/request.js";
+import type { Adapter, PassthroughProviderRequest, PassthroughProviderResponse, ProviderOutput, ProviderRequest, ProxyRequest } from "../../proxy/types/request.js";
 import type { AnthropicCompatibilityProfile, CompatibilityProfile, ProviderCaps, ProviderCatalogAdapter, ProviderMeta, ProviderModel, ProviderModelCatalog } from "../../proxy/types/provider.js";
+import { mediaKindOf } from "../../proxy/media-endpoints.js";
 import type { RouteTarget } from "../../proxy/types/routing.js";
 import type { Surface } from "../../proxy/types/surface.js";
 import { transformOpenAIChatStream } from "../../proxy/upstream/openai.js";
@@ -240,6 +241,48 @@ export class CustomProviderAdapter implements Adapter {
       return streamed;
     } finally {
       if (!streamHandedOff) coordinator.dispose();
+    }
+  }
+
+  /**
+   * Forwards embeddings, image and audio calls as they are. Chat paths are refused, so they
+   * cannot skip the normal pipeline.
+   *
+   * @param input Path, body or form, credential and network.
+   * @returns The provider's answer with its body still unread, and a release for its timers.
+   */
+  async callPassthrough(input: PassthroughProviderRequest): Promise<PassthroughProviderResponse> {
+    const record = this.source.getBySlug(this.metadata.id);
+    if (record === null || record.type === "anthropic-compatible" || mediaKindOf(input.path) === null) {
+      throw new UpstreamError({ kind: "capability_unsupported", message: `Provider "${this.metadata.id}" does not support this endpoint`, statusCode: 400, routeScope: null });
+    }
+    const url = compatibilityUrl(record.baseUrl.replace(/\/+$/, ""), (input.path.split("?")[0] ?? "").replace(/^\/v1/, ""), record.compatibility);
+    await assertPublicUrlAtDispatch(url, { label: `Custom provider "${record.name}" base URL` });
+    // Images can take minutes before the first byte, so only the provider's own time limit applies.
+    const totalTimeoutMs = Math.max(1, Math.min(300, record.timeoutSeconds)) * 1000;
+    const coordinator = new AbortCoordinator(input.signal, { connectTimeoutMs: totalTimeoutMs, totalTimeoutMs });
+    try {
+      const headers = customHeaders(record, input.credential, false, input.headers);
+      applyCompatibilityHeaders(headers, record.compatibility);
+      headers.accept = "*/*";
+      const model = this.models.get(input.target.modelId)?.upstreamId ?? input.target.upstreamModelId;
+      let body: string | ArrayBuffer;
+      if (input.form === undefined) body = JSON.stringify({ ...input.body, model });
+      else {
+        const form = new FormData();
+        for (const [name, value] of input.form.entries()) if (name !== "model") form.append(name, value);
+        form.append("model", model);
+        // Encoded here so the boundary is known whichever way the request leaves.
+        const encoded = new Response(form);
+        headers["content-type"] = encoded.headers.get("content-type") ?? "multipart/form-data";
+        body = await encoded.arrayBuffer();
+      }
+      const response = await executeFetch(url, { method: "POST", headers, body }, coordinator, input.network);
+      if (!response.ok) throw await parseUpstreamFailure(response, input.target.providerId);
+      return { response, release: async () => coordinator.dispose() };
+    } catch (error) {
+      coordinator.dispose();
+      throw error;
     }
   }
 

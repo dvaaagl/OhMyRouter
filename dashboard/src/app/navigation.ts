@@ -1,4 +1,4 @@
-import { Activity, HeartPulse, MessageSquareText, Package, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
+import { Activity, ChartNoAxesColumn, HeartPulse, Images, MessageSquareText, Package, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -16,6 +16,7 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
     items: [
       { to: "/overview", label: "Overview", icon: LayoutDashboard },
       { to: "/usage", label: "Usage", icon: ChartSpline },
+      { to: "/key-usage", label: "Key Usage", icon: ChartNoAxesColumn },
       { to: "/providers", label: "Providers", icon: Cable },
     ],
   },
@@ -28,6 +29,7 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { to: "/reseller-notice", label: "Anti-Reseller", icon: ShieldCheck },
       { to: "/rebranding", label: "Model Rebranding", icon: Tags },
       { to: "/model-prompts", label: "Model Prompts", icon: MessageSquareText },
+      { to: "/media", label: "Media", icon: Images },
       { to: "/buyers", label: "Buyers", icon: Users },
       { to: "/combos-routes", label: "Combos", icon: Layers },
       { to: "/quota", label: "Quota Management", icon: Gauge },
@@ -69,6 +71,8 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/reseller-notice": { title: "Anti-Reseller", sub: "Notice added to responses at random intervals", mobileSub: "Response notice" },
   "/model-prompts": { title: "Model Prompts", sub: "A system prompt added to every request for one model", mobileSub: "System prompts" },
   "/account-health": { title: "Account Health", sub: "Check every stored API key against its provider", mobileSub: "Key checks" },
+  "/key-usage": { title: "Key Usage", sub: "Requests and tokens for every API key", mobileSub: "Usage per key" },
+  "/media": { title: "Media", sub: "Image, audio and embedding endpoints", mobileSub: "Images & audio" },
   "/buyers": { title: "Buyers", sub: "Opencode buyer keys, licenses, and usage", mobileSub: "Buyer keys" },  "/combos": { title: "Combos & Routes", sub: "Aliases, combos, and fusion routing", mobileSub: "Routing" },
   "/quota": { title: "Quota Management", sub: "Provider account limits and reset windows", mobileSub: "Quota & resets" },
   "/routing-health": { title: "Routing Health", sub: "Provider circuits and key cooldowns, live", mobileSub: "Circuits & cooldowns" },

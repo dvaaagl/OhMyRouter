@@ -14,6 +14,7 @@ import type { ProxyRequestLogEvent } from "../proxy/request/prepare.js";
 import type { ProviderUsage } from "../proxy/types/telemetry.js";
 import { createRoutePlan, orderAccountsForConversation } from "../proxy/routing/plan.js";
 import { conversationAffinityKey } from "../proxy/translate/cache.js";
+import { mediaEndpointsFor, mediaKindOf, reportedTokens } from "../proxy/media-endpoints.js";
 import { modelPromptsFor } from "../proxy/model-prompts.js";
 import { getPersonaSnapshot } from "../persona/snapshot.js";
 import { applyGlobalPersonaToOpenAIPayload } from "../persona/persona.js";
@@ -158,6 +159,24 @@ export async function loadKeyAuthorization(pool: PostgresPool, apiKeyId: string 
     modelAllowlist: toStringArray(row.model_allowlist),
     modelDenylist: toStringArray(row.model_denylist),
   };
+}
+
+/** Reads a media answer into memory, up to 64 MB. */
+async function readMediaBody(response: Response): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > 64 * 1024 * 1024) throw createInternalFailure({ kind: "provider_protocol_error", safeMessage: "The provider's answer is too large", statusCode: 502, retryable: false, routeScope: null });
+    chunks.push(chunk);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }
 
 function responseWithRelease(response: Response, release: () => Promise<void>): Response {
@@ -374,6 +393,8 @@ export async function createProxyPort(
   await rebranding.load();
   const modelPrompts = modelPromptsFor(pool);
   await modelPrompts.load();
+  const mediaEndpoints = mediaEndpointsFor(pool);
+  await mediaEndpoints.load();
   const routeDependencies = {
     getProviderRouting: (providerId: string) => providerRouting.get(providerId),
     providers: registry,
@@ -558,7 +579,11 @@ export async function createProxyPort(
       readonly requestId: string;
       readonly clientIp: string | null;
       readonly apiKeyId: string;
+      readonly form?: FormData;
     }): Promise<Response> {
+      const mediaKind = mediaKindOf(input.path);
+      const media = mediaKind === null ? null : mediaEndpoints.get(mediaKind);
+      if (media !== null && !media.enabled) throw createInternalFailure({ kind: "capability_unsupported", safeMessage: "This endpoint is not enabled on this router", statusCode: 404, retryable: false, routeScope: null });
       const dependencies = passthroughRouteDependencies;
       if (dependencies === null) throw createInternalFailure({ kind: "provider_unavailable", safeMessage: "Proxy routing is unavailable", retryable: false, routeScope: "provider" });
       const keyContext = await loadKeyAuthorization(pool, input.apiKeyId);
@@ -578,7 +603,9 @@ export async function createProxyPort(
       const passthroughRebrand = rebranding.resolve(requestedModel);
       if (passthroughRebrand.kind === "not_found") throw createInternalFailure({ kind: "model_not_found", safeMessage: `Model not found: ${requestedModel}`, statusCode: 404, retryable: false, routeScope: null });
       const forwardedModel = passthroughRebrand.kind === "target" ? passthroughRebrand.target : requestedModel;
-      const forwardedBody = applyGlobalPersonaToOpenAIPayload({ ...input.body, model: forwardedModel }, montanaPersonaSnapshot() ?? getPersonaSnapshot());
+      const forwardedBody = media !== null
+        ? { ...input.body, model: forwardedModel }
+        : applyGlobalPersonaToOpenAIPayload({ ...input.body, model: forwardedModel }, montanaPersonaSnapshot() ?? getPersonaSnapshot());
       const routeRequest = {
         model: requestedModel,
         messages: [],
@@ -603,14 +630,25 @@ export async function createProxyPort(
       }
       const accounts = new CredentialSelector({ getCredential: repositories.accounts.getCredential, leaseCredential: routeRepositories?.leaseCredential });
       let admissionLease: ReturnType<ApiKeyAdmission["acquire"]> | null = null;
+      const estimate = Math.max(1, media?.minTokens ?? 0, Math.ceil(JSON.stringify(forwardedBody).length / 4));
+      /** Charges the key once, with the provider's own numbers when it reports them. */
+      const charge = (body: unknown): { readonly input: number; readonly output: number } => {
+        const reported = reportedTokens(body) ?? { input: estimate, output: 0 };
+        const tokens = { input: reported.input + Math.max(0, (media?.minTokens ?? 0) - reported.input - reported.output), output: reported.output };
+        admissionLease?.commit({ inputTokens: tokens.input, outputTokens: tokens.output, measured: true });
+        admissionLease = null;
+        return tokens;
+      };
       if (keyContext.apiKey !== undefined && keyContext.apiKey !== null) {
         try {
-          admissionLease = admission.acquire(keyContext.apiKey, Math.max(1, Math.ceil(JSON.stringify(forwardedBody).length / 4)), undefined, (input as { clientIp?: string | null }).clientIp ?? null);
+          admissionLease = admission.acquire(keyContext.apiKey, estimate, undefined, input.clientIp);
         } catch (error) {
           throw admissionRejection(error);
         }
       }
+      const recorded = telemetryWriter?.start({ requestId: input.requestId, endpoint: input.path.split("?")[0] ?? input.path, surface: mediaKind ?? "passthrough", apiKeyId: input.apiKeyId, apiKeyPrefix: keyContext.apiKey?.keyPrefix ?? null, client: { name: "unknown", source: "unknown" }, clientIp: input.clientIp, userAgent: input.headers.get("user-agent") });
       let lastFailure: import("../proxy/types/error-types.js").InternalFailure | null = null;
+      let failedOn: string | null = null;
       for (const candidate of candidates) {
         const adapter = registry.get(candidate.providerId);
         if (adapter === null || typeof adapter.callPassthrough !== "function") continue;
@@ -630,11 +668,6 @@ export async function createProxyPort(
           const releases: Promise<void>[] = [];
           if (credential !== null) releases.push(accounts.release(credential.selection.leaseId));
           if (typeof selectedNetwork.selection.release === "function") releases.push(selectedNetwork.selection.release());
-          if (admissionLease !== null) {
-            const lease = admissionLease;
-            admissionLease = null;
-            lease.release();
-          }
           await Promise.all(releases);
         };
         try {
@@ -649,20 +682,53 @@ export async function createProxyPort(
             headers: input.headers,
             stream: input.body.stream === true,
             limits: requestLimits,
+            ...(input.form === undefined ? {} : { form: input.form }),
           });
+          recorded?.recordFirstByte();
+          const finish = async (tokens: { readonly input: number; readonly output: number }): Promise<void> => {
+            const usage = { promptTokens: tokens.input, completionTokens: tokens.output, totalTokens: tokens.input + tokens.output, inputTokens: tokens.input, outputTokens: tokens.output } as ProviderUsage;
+            await recorded?.finish({ statusCode: result.response.status, errorKind: null, usage, providerId: candidate.providerId, model: requestedModel, mode: input.body.stream === true ? "stream" : "non_stream", ...selected }).catch(() => {});
+          };
+          if (media !== null) {
+            let answer: Uint8Array<ArrayBuffer>;
+            try {
+              answer = await readMediaBody(result.response);
+            } finally {
+              await result.release();
+            }
+            await release();
+            const contentType = result.response.headers.get("content-type") ?? "application/octet-stream";
+            let parsed: unknown = null;
+            if (contentType.includes("json")) {
+              try {
+                parsed = JSON.parse(new TextDecoder().decode(answer));
+              } catch {
+                // Not JSON after all: the bytes are passed on as they came.
+              }
+            }
+            await finish(charge(parsed));
+            // Only the type is copied: upstream headers and the real model name would reveal the provider.
+            if (isPlainRecord(parsed)) return Response.json("model" in parsed ? { ...parsed, model: requestedModel } : parsed, { status: result.response.status });
+            return new Response(answer, { status: result.response.status, headers: { "content-type": contentType } });
+          }
           await dependencies.onRouteSuccess?.(candidate, selected);
-          if (input.body.stream === true && result.response.body !== null) return responseWithRelease(result.response, async () => { await result.release(); await release(); });
+          if (input.body.stream === true && result.response.body !== null) return responseWithRelease(result.response, async () => { await result.release(); await release(); await finish(charge(null)); });
           await result.release();
           await release();
+          await finish(charge(await result.response.clone().json().catch(() => null)));
           return result.response;
         } catch (error) {
           const failure = adapter.mapError(error);
           lastFailure = failure;
-          await dependencies.onRouteFailure?.(candidate, failure, selected).catch(() => {});
+          failedOn = candidate.providerId;
+          // A chat model called on a media endpoint must not cool down its key for chat.
+          if (media === null) await dependencies.onRouteFailure?.(candidate, failure, selected).catch(() => {});
           await release().catch(() => {});
+          if (input.signal.aborted) break;
         }
       }
-      if (admissionLease !== null) admissionLease.release();
+      admissionLease?.release();
+      await recorded?.finish({ statusCode: input.signal.aborted ? 0 : lastFailure?.statusCode ?? 502, errorKind: input.signal.aborted ? null : lastFailure?.kind ?? "provider_unavailable", usage: null, providerId: failedOn, model: requestedModel, mode: null }).catch(() => {});
       throw lastFailure ?? createInternalFailure({ kind: "provider_unavailable", safeMessage: "No passthrough-capable route found", retryable: false, routeScope: "provider" });
     },
   };

@@ -11,6 +11,7 @@ import { createPublicBanAndRateLimitGuard, sseHeaders, computeBodyLimit } from "
 import { applySecurityHeaders, errorResponse, jsonResponse, secureResponse } from "./errors.js";
 import { holdConnectionForUpstream, limitConnectionIdle } from "./connection-timeout.js";
 import type { ApiKeyPort } from "./guard.js";
+import { MEDIA_PATHS } from "../proxy/media-endpoints.js";
 import { countMessageTokens } from "./count-tokens.js";
 import { createSurfaceStream } from "../proxy/translate/stream.js";
 import { detectClientFormat, normalizationEndpoint } from "../proxy/translate/cross-surface.js";
@@ -20,6 +21,9 @@ import type { StreamEvent } from "../proxy/types/stream.js";
 import type { PresentedProxyResponse } from "../proxy/types/request.js";
 import type { ProxyEndpoint } from "../proxy/types/routing.js";
 import type { Surface } from "../proxy/types/surface.js";
+
+/** Largest audio upload, the same limit OpenAI uses. */
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 function endpointForPath(pathname: string): { endpoint: ProxyEndpoint; surface: Surface } | null {
   switch (pathname) {
@@ -70,6 +74,7 @@ export interface ProxyRequestPort {
     requestId: string;
     clientIp: string | null;
     apiKeyId: string;
+    form?: FormData;
   }): Promise<Response>;
   readonly health?: () => unknown | Promise<unknown>;
   /** Live routing state (provider circuits and key cooldowns); console only, never public. */
@@ -326,19 +331,35 @@ export function createPublicRouter(deps: PublicDependencies): Elysia {
       if (auth.response !== null) return auth.response;
       if (auth.key === null) return errorResponse(401, "authentication_failed", "Oh My Omop requires a valid x-api-key header or Authorization: Bearer token.", requestId);
       if (deps.proxy.passthrough === undefined) return errorResponse(404, "model_not_found", "Route not found", requestId);
-      const parsed = await readBoundedJson(request, computeBodyLimit(), requestId, request.signal);
-      if (!parsed.ok) return parsed.response;
-      if (typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value)) return errorResponse(400, "invalid_request", "Request body must be a JSON object", requestId);
+      let form: FormData | undefined;
+      let body: Readonly<Record<string, unknown>>;
+      if (url.pathname === MEDIA_PATHS.transcription) {
+        const length = Number(request.headers.get("content-length") ?? NaN);
+        if (!Number.isFinite(length)) return errorResponse(411, "invalid_request", "Content-Length is required", requestId);
+        if (length > MAX_UPLOAD_BYTES) return errorResponse(413, "invalid_request", "Audio files can be at most 25 MB", requestId);
+        try {
+          form = (await request.formData()) as unknown as FormData;
+        } catch {
+          return errorResponse(400, "invalid_request", "Send the audio as multipart/form-data with file and model fields", requestId);
+        }
+        body = Object.fromEntries([...form.entries()].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      } else {
+        const parsed = await readBoundedJson(request, computeBodyLimit(), requestId, request.signal);
+        if (!parsed.ok) return parsed.response;
+        if (typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value)) return errorResponse(400, "invalid_request", "Request body must be a JSON object", requestId);
+        body = parsed.value as Readonly<Record<string, unknown>>;
+      }
       holdConnectionForUpstream(request);
       try {
         const result = await deps.proxy.passthrough({
           path: `${url.pathname}${url.search}`,
-          body: parsed.value as Readonly<Record<string, unknown>>,
+          body,
           headers: request.headers,
           signal: request.signal,
           requestId,
           clientIp: clientIpOf(request, deps.getClientIp),
           apiKeyId: auth.key.id,
+          ...(form === undefined ? {} : { form }),
         });
         touchApiKey(deps.apiKeys, auth.key.id);
         limitConnectionIdle(request);

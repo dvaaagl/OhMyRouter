@@ -2,9 +2,11 @@ import type { Elysia } from "elysia";
 
 import { errorResponse, jsonResponse } from "../../api/errors.js";
 import { toResponse } from "../../api/guard.js";
+import { mediaEndpointsFor, parseMediaSettings } from "../../proxy/media-endpoints.js";
 import { modelPromptsFor, parseModelPrompts } from "../../proxy/model-prompts.js";
 import { providerRoutingFor } from "../../proxy/routing/provider-routing.js";
 import type { ConsoleDependencies } from "../api.js";
+import { listKeyUsage } from "../services/key-usage.js";
 import type { createCustomersService } from "../services/customers.js";
 import type { createRelayDeployService } from "../services/relay-deploy.js";
 
@@ -36,6 +38,16 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
     await prompts.save(entries);
     return jsonResponse({ entries });
   });
+  const media = deps.pool === undefined ? null : mediaEndpointsFor(deps.pool);
+  router.get("/console/api/media-endpoints", async () => (media === null ? unavailable() : jsonResponse(await media.load())));
+  router.put("/console/api/media-endpoints", async ({ body }) => {
+    if (media === null) return unavailable();
+    const settings = parseMediaSettings(body);
+    if (typeof settings === "string") return errorResponse(400, "invalid_request", settings);
+    await media.save(settings);
+    return jsonResponse(settings);
+  });
+  router.get("/console/api/key-usage", async () => (deps.pool === undefined ? unavailable() : jsonResponse(await listKeyUsage(deps.pool as Parameters<typeof listKeyUsage>[0]))));
   router.get("/console/api/packages", async () => (service === undefined ? unavailable() : jsonResponse(await service.packages())));
   router.post("/console/api/packages", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.createPackage(body))));
   router.patch("/console/api/packages/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.updatePackage(params.id, body))));

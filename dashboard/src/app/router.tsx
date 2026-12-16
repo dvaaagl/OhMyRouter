@@ -110,6 +110,8 @@ export const router = createBrowserRouter(
         { path: "packages", lazy: lazyPage(() => import("../features/packages/page"), (m) => m.PackagesPage) },
         { path: "abuse", lazy: lazyPage(() => import("../features/abuse/page"), (m) => m.AbusePage) },
         { path: "rebranding", lazy: lazyPage(() => import("../features/rebranding/page"), (m) => m.RebrandingPage) },
+        { path: "media", lazy: lazyPage(() => import("../features/media/page"), (m) => m.MediaPage) },
+        { path: "key-usage", lazy: lazyPage(() => import("../features/key-usage/page"), (m) => m.KeyUsagePage) },
         { path: "model-prompts", lazy: lazyPage(() => import("../features/model-prompts/page"), (m) => m.ModelPromptsPage) },
         { path: "account-health", lazy: lazyPage(() => import("../features/account-health/page"), (m) => m.AccountHealthPage) },
         { path: "reseller-notice", lazy: lazyPage(() => import("../features/reseller-notice/page"), (m) => m.ResellerNoticePage) },

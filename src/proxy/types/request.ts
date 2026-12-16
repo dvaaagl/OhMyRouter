@@ -53,6 +53,8 @@ export interface PassthroughProviderRequest {
   readonly headers: Headers;
   readonly stream: boolean;
   readonly limits: RequestLimits;
+  /** Multipart fields, for uploads such as audio transcription. */
+  readonly form?: FormData;
 }
 
 export interface PassthroughProviderResponse {
