@@ -370,7 +370,7 @@ export async function createProxyPort(
         if (isRelay) relayIds.add(id);
         const bareUrl = proxyUrl({ protocol: String(proxy.protocol ?? "http"), host: String(proxy.host), port: Number(proxy.port) });
         const url = proxyUrl({ protocol: String(proxy.protocol ?? "http"), host: String(proxy.host), port: Number(proxy.port), username: proxy.username, password: decryptProxyPassword((proxy as unknown as { readonly password_encrypted?: unknown }).password_encrypted) });
-        const relaySecret = isRelay ? relaySecrets.get(bareUrl) ?? configuredRelaySecret : null;
+        const relaySecret = isRelay && (proxy as unknown as { readonly relay_open?: unknown }).relay_open !== true ? relaySecrets.get(bareUrl) ?? configuredRelaySecret : null;
         return {
           id,
           url,

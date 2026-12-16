@@ -1,7 +1,7 @@
 import type { PostgresPool } from "../../persistence/pool.js";
 import { createRelaySecretService } from "../../relay/secret.js";
+import { RELAY_PROJECT, classifyRelay, cleanVercelToken, findRelays, limitAction, resolveVercelTeam, vercelCall, withTeam, type RelayKind, type VercelTeam } from "./vercel-relay.js";
 
-const VERCEL_API = "https://api.vercel.com";
 const CF_API = "https://api.cloudflare.com/client/v4";
 const CF_AUTH_ERROR_CODES = new Set([6003, 6103, 6111, 9106, 9109, 10000, 10001]);
 const MAX_BULK = 100;
@@ -10,6 +10,7 @@ const JOB_TTL_MS = 60 * 60 * 1000;
 const MAX_JOBS = 100;
 const POLL_INTERVAL_MS = 3000;
 const POLL_ATTEMPTS = 40;
+const MAX_JOB_MS = 45 * 60 * 1000;
 
 /**
  * Renders the relay handler. Requests must carry the shared secret, so the deployment
@@ -35,7 +36,7 @@ export function relayHandlerSource(secret: string): string {
   }
   const headers = new Headers(request.headers);
   for (const name of [...headers.keys()]) {
-    if (name === "host" || name === "connection" || name.startsWith("x-relay-") || name === "x-upstream-path" || name.startsWith("x-forwarded-") || name.startsWith("x-vercel-") || name.startsWith("cf-") || name === "x-real-ip") headers.delete(name);
+    if (name === "host" || name === "connection" || name === "forwarded" || name.startsWith("x-relay-") || name === "x-upstream-path" || name.startsWith("x-forwarded-") || name.startsWith("x-vercel-") || name.startsWith("cf-") || name === "x-real-ip") headers.delete(name);
   }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const response = await fetch(url.toString(), { method: request.method, headers, body: hasBody ? request.body : undefined, redirect: "manual", ...(hasBody ? { duplex: "half" } : {}) });
@@ -91,7 +92,7 @@ export function parseCfAccounts(input: string): { readonly accounts: CfAccount[]
 /** Result of one relay in a job. */
 export interface RelayResult {
   readonly name: string;
-  state: "pending" | "running" | "done" | "failed";
+  state: "pending" | "running" | "done" | "failed" | "skipped";
   url: string;
   error: string;
 }
@@ -104,18 +105,17 @@ export interface RelayJob {
   readonly createdAt: number;
   status: "running" | "completed";
   readonly results: RelayResult[];
+  /** Vercel team the run works in. */
+  readonly team?: string | null;
+  /** Set while a Vercel rate limit is being waited out. */
+  pausedUntil?: number | null;
+  /** Why the rest of the job was skipped. */
+  stopped?: "project_limit" | "daily_limit" | "invalid_token" | "timeout";
 }
 
 type Fetch = typeof fetch;
 
 const sanitize = (message: string, secrets: readonly string[]): string => secrets.reduce((text, secret) => (secret === "" ? text : text.replaceAll(secret, "***")), message).slice(0, 300);
-
-async function vercelCall(fetchImpl: Fetch, token: string, path: string, init: RequestInit = {}): Promise<Record<string, any>> { // Vercel JSON; callers read known fields.
-  const response = await fetchImpl(`${VERCEL_API}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(30_000) });
-  const body = (await response.json().catch(() => ({}))) as Record<string, any>;
-  if (!response.ok) throw new Error(`Vercel ${response.status}: ${String(body.error?.message ?? "request failed")}`);
-  return body;
-}
 
 interface CfEnvelope {
   readonly success?: boolean;
@@ -173,29 +173,29 @@ export function createRelayDeployService(pool: PostgresPool, onMutation: () => v
     return created;
   };
 
-  const newJob = (kind: RelayJob["kind"], names: readonly string[]): RelayJob => {
+  const newJob = (kind: RelayJob["kind"], names: readonly string[], team?: string | null): RelayJob => {
     const now = Date.now();
     for (const [id, job] of jobs) if (job.createdAt < now - JOB_TTL_MS || jobs.size >= MAX_JOBS) jobs.delete(id);
-    const job: RelayJob = { id: `rj_${crypto.randomUUID()}`, kind, total: names.length, createdAt: now, status: "running", results: names.map((name) => ({ name, state: "pending", url: "", error: "" })) };
+    const job: RelayJob = { id: `rj_${crypto.randomUUID()}`, kind, total: names.length, createdAt: now, status: "running", results: names.map((name) => ({ name, state: "pending", url: "", error: "" })), ...(team === undefined ? {} : { team }) };
     jobs.set(job.id, job);
     return job;
   };
 
-  /** A deployed relay must refuse requests without the secret before it may carry traffic. */
-  const assertRelayLive = async (url: string): Promise<void> => {
-    let status = 0;
+  /** A deployed relay must refuse requests without the secret, and accept it, before it may carry traffic. */
+  const assertRelayLive = async (url: string, secret: string): Promise<void> => {
+    let kind: RelayKind = "other";
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-      status = response?.status ?? 0;
-      if (status === 401) return;
+      kind = await classifyRelay(fetchImpl, url, secret);
+      if (kind === "secured") return;
       await Bun.sleep(pollIntervalMs);
     }
-    throw new Error(`relay did not answer as expected (HTTP ${status})`);
+    throw new Error(kind === "protected" ? "Deployment Protection is still on. Turn it off in the Vercel project settings, then use Find existing relays" : "the relay was deployed but did not answer as expected");
   };
 
-  const saveRelay = async (name: string, url: string): Promise<void> => {
+  const saveRelay = async (name: string, url: string, open = false): Promise<void> => {
     const host = new URL(url).hostname;
-    await pool`INSERT INTO proxies (id, name, protocol, is_relay, host, port, active) VALUES (${crypto.randomUUID()}, ${name}, 'https', true, ${host}, 443, true)`;
+    const known = (await pool`UPDATE proxies SET is_relay = true, relay_open = ${open}, active = true, last_test_error = NULL, updated_at = now() WHERE host = ${host} AND port = 443 RETURNING id`) as unknown as unknown[];
+    if (known.length === 0) await pool`INSERT INTO proxies (id, name, protocol, is_relay, relay_open, host, port, active) VALUES (${crypto.randomUUID()}, ${name}, 'https', true, ${open}, ${host}, 443, true)`;
     onMutation();
   };
 
@@ -223,16 +223,17 @@ export function createRelayDeployService(pool: PostgresPool, onMutation: () => v
   };
 
   const deployVercel = async (token: string, teamId: string | null, name: string, secret: string): Promise<string> => {
-    const team = teamId === null ? "" : `?teamId=${encodeURIComponent(teamId)}`;
-    const created = await vercelCall(fetchImpl, token, `/v13/deployments${team}`, { method: "POST", body: JSON.stringify({ name, target: "production", files: vercelRelayFiles(secret), projectSettings: { framework: null } }) });
-    await vercelCall(fetchImpl, token, `/v9/projects/${encodeURIComponent(name)}${team}`, { method: "PATCH", body: JSON.stringify({ ssoProtection: null }) });
+    const created = await vercelCall(fetchImpl, token, withTeam("/v13/deployments", teamId), { method: "POST", body: JSON.stringify({ name, target: "production", files: vercelRelayFiles(secret), projectSettings: { framework: null } }) });
+    // Some plans refuse this call. The live check below decides whether it mattered.
+    await vercelCall(fetchImpl, token, withTeam(`/v9/projects/${encodeURIComponent(name)}`, teamId), { method: "PATCH", body: JSON.stringify({ ssoProtection: null }) }).catch(() => {});
     for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-      const state = await vercelCall(fetchImpl, token, `/v13/deployments/${encodeURIComponent(String(created.id))}${team}`);
+      const state = await vercelCall(fetchImpl, token, withTeam(`/v13/deployments/${encodeURIComponent(String(created.id))}`, teamId));
       if (state.readyState === "READY") {
-        const host = (Array.isArray(state.alias) ? state.alias[0] : null) ?? state.url;
+        const aliases = ((Array.isArray(state.alias) ? state.alias : []) as unknown[]).filter((value): value is string => typeof value === "string");
+        const host: unknown = aliases.sort((left, right) => left.length - right.length)[0] ?? state.url;
         if (typeof host !== "string") throw new Error("Vercel returned no deployment URL");
         const url = `https://${host}`;
-        await assertRelayLive(url);
+        await assertRelayLive(url, secret);
         await saveRelay(name, url);
         return url;
       }
@@ -240,6 +241,52 @@ export function createRelayDeployService(pool: PostgresPool, onMutation: () => v
       await Bun.sleep(pollIntervalMs);
     }
     throw new Error("Vercel deployment did not finish within 2 minutes");
+  };
+
+  /** Deploys every relay of a job. One rate limit pauses or stops all workers. */
+  const runVercel = async (job: RelayJob, token: string, teamId: string | null, secret: string): Promise<void> => {
+    const deadline = job.createdAt + MAX_JOB_MS;
+    const queue = [...job.results];
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        while (job.stopped === undefined && typeof job.pausedUntil === "number" && job.pausedUntil > Date.now()) await Bun.sleep(Math.min(1000, job.pausedUntil - Date.now()));
+        if (Date.now() > deadline) job.stopped ??= "timeout";
+        const result = job.stopped === undefined ? queue.shift() : undefined;
+        if (result === undefined) return;
+        job.pausedUntil = null;
+        result.state = "running";
+        try {
+          result.url = await deployVercel(token, teamId, result.name, secret);
+          result.state = "done";
+        } catch (error) {
+          const action = limitAction(error);
+          if (action?.kind === "pause" && Date.now() + action.ms < deadline) {
+            job.pausedUntil = Math.max(job.pausedUntil ?? 0, Date.now() + action.ms);
+            result.state = "pending";
+            queue.unshift(result);
+            continue;
+          }
+          if (action !== null) job.stopped ??= action.kind === "stop" ? action.reason : "timeout";
+          result.state = "failed";
+          result.error = sanitize(error instanceof Error ? error.message : String(error), [token, secret]);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+    for (const result of job.results) if (result.state === "pending") result.state = "skipped";
+    job.pausedUntil = null;
+    job.status = "completed";
+  };
+
+  /** Checks the pasted token and finds its team before anything starts. */
+  const openVercel = async (body: Record<string, unknown>): Promise<{ readonly token: string; readonly team: VercelTeam } | { readonly message: string }> => {
+    const cleaned = cleanVercelToken(body.token);
+    if ("error" in cleaned) return { message: cleaned.error };
+    try {
+      return { token: cleaned.token, team: await resolveVercelTeam(fetchImpl, cleaned.token, typeof body.teamId === "string" ? body.teamId.trim() : "") };
+    } catch (error) {
+      return { message: sanitize(error instanceof Error ? error.message : String(error), [cleaned.token]) };
+    }
   };
 
   const deployCloudflare = async (account: CfAccount, name: string, secret: string): Promise<string> => {
@@ -259,7 +306,7 @@ export function createRelayDeployService(pool: PostgresPool, onMutation: () => v
     });
     if (attached.success !== true) throw new Error(`domain: ${cfError(attached)}`);
     const url = `https://${hostname}`;
-    await assertRelayLive(url);
+    await assertRelayLive(url, secret);
     await saveRelay(name, url);
     return url;
   };
@@ -268,18 +315,49 @@ export function createRelayDeployService(pool: PostgresPool, onMutation: () => v
     /** Starts deploying Vercel relays; the run continues after this returns. */
     async startVercel(body: unknown): Promise<{ ok: boolean; status: number; data?: unknown; message?: string }> {
       const v = (body ?? {}) as Record<string, unknown>;
-      const token = typeof v.token === "string" ? v.token.trim() : "";
-      if (token === "") return { ok: false, status: 400, message: "Vercel token is required" };
       const count = Number(v.count ?? 1);
       if (!Number.isInteger(count) || count < 1 || count > MAX_BULK) return { ok: false, status: 400, message: `count must be between 1 and ${MAX_BULK}` };
-      const prefix = typeof v.prefix === "string" && /^[a-z0-9-]{1,40}$/.test(v.prefix) ? v.prefix : "omop-relay";
-      const teamId = typeof v.teamId === "string" && v.teamId.trim() !== "" ? v.teamId.trim() : null;
+      const refill = v.projectNames === undefined ? null : Array.isArray(v.projectNames) ? [...new Set<unknown>(v.projectNames)] : [];
+      if (refill !== null && (refill.length === 0 || refill.length > MAX_BULK || !refill.every((name) => typeof name === "string" && RELAY_PROJECT.test(name)))) return { ok: false, status: 400, message: `projectNames must hold 1 to ${MAX_BULK} relay project names` };
+      const opened = await openVercel(v);
+      if ("message" in opened) return { ok: false, status: 400, message: opened.message };
+      const typed = typeof v.prefix === "string" && /^[a-z0-9-]{1,40}$/.test(v.prefix) ? v.prefix : "omop-relay";
+      // The word lets an interrupted project be recognised and refilled later.
+      const prefix = typed.includes("relay") ? typed : `${typed}-relay`;
       const secret = await ensureSecret();
       const batch = randomSuffix();
-      const names = Array.from({ length: count }, (_, index) => `${prefix}-${batch}-${index + 1}`);
-      const job = newJob("vercel", names);
-      void runEach(job, names, 3, (name) => deployVercel(token, teamId, name, secret), () => [token, secret]);
-      return { ok: true, status: 202, data: { jobId: job.id, total: count } };
+      const names = (refill as string[] | null) ?? Array.from({ length: count }, (_, index) => `${prefix}-${batch}-${index + 1}`);
+      const job = newJob("vercel", names, opened.team.name);
+      void runVercel(job, opened.token, opened.team.id, secret);
+      return { ok: true, status: 202, data: { jobId: job.id, total: names.length, team: opened.team.name } };
+    },
+
+    /** Adds the account's working relays to the pool and lists the projects that need a deployment. */
+    async importVercel(body: unknown): Promise<{ ok: boolean; status: number; data?: unknown; message?: string }> {
+      const opened = await openVercel((body ?? {}) as Record<string, unknown>);
+      if ("message" in opened) return { ok: false, status: 400, message: opened.message };
+      try {
+        const { projects, found, complete } = await findRelays(fetchImpl, opened.token, opened.team.id, await secrets.getSecret());
+        const known = new Set(((await pool`SELECT host FROM proxies WHERE port = 443`) as unknown as Array<{ host: string }>).map((row) => row.host));
+        let added = 0;
+        let existing = 0;
+        let open = 0;
+        const repair: string[] = [];
+        for (const { name, host, kind } of found) {
+          if (host !== null && (kind === "secured" || kind === "open")) {
+            if (kind === "open") open += 1;
+            if (known.has(host)) {
+              existing += 1;
+              continue;
+            }
+            await saveRelay(name, `https://${host}`, kind === "open");
+            added += 1;
+          } else if (RELAY_PROJECT.test(name)) repair.push(name);
+        }
+        return { ok: true, status: 200, data: { team: opened.team.name, projects, added, existing, open, repair: repair.sort(), complete } };
+      } catch (error) {
+        return { ok: false, status: 400, message: sanitize(error instanceof Error ? error.message : String(error), [opened.token]) };
+      }
     },
 
     /** Starts deploying Cloudflare relays, one per account line. */

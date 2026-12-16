@@ -72,7 +72,7 @@ const TABLE_COLUMNS: Record<BackupTable, readonly string[]> = {
   model_aliases: ["alias", "model", "created_at"],
   combos: ["id", "name", "models_json", "strategy", "sticky_limit", "created_at", "updated_at"],
   custom_providers: ["id", "slug", "name", "type", "base_url", "credential_encrypted", "timeout_seconds", "models_json", "headers_json", "query_params_json", "compatibility_profile_json", "anthropic_profile_json", "created_at", "updated_at"],
-  proxies: ["id", "name", "protocol", "is_relay", "host", "port", "username", "password_encrypted", "priority", "weight", "max_concurrency", "active", "cooldown_until", "cooldown_level", "consecutive_use_count", "last_used_at", "created_at", "updated_at", "last_test_at", "last_test_success_at", "last_test_success_latency_ms", "last_test_error_at", "last_test_error", "last_test_status_code"],
+  proxies: ["id", "name", "protocol", "is_relay", "relay_open", "host", "port", "username", "password_encrypted", "priority", "weight", "max_concurrency", "active", "cooldown_until", "cooldown_level", "consecutive_use_count", "last_used_at", "created_at", "updated_at", "last_test_at", "last_test_success_at", "last_test_success_latency_ms", "last_test_error_at", "last_test_error", "last_test_status_code"],
   proxy_health: ["proxy_id", "status", "error_kind", "status_code", "sanitized_message", "occurred_at", "retry_at", "updated_at"],
   proxy_settings: ["id", "enabled", "excluded_providers_json", "provider_proxy_json", "smart_dynamic_routing", "smart_dynamic_proxy_count", "routing_preset", "target_concurrent", "web_search_preference", "updated_at"],
   access_rules: ["scope", "mode", "entries_json", "updated_at"],

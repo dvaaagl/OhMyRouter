@@ -225,6 +225,13 @@
       "when": 1794009600000,
       "tag": "032_shop_growth",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794096000000,
+      "tag": "033_relay_open",
+      "breakpoints": true
     }
   ]
 }

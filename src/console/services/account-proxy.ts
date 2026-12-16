@@ -13,7 +13,7 @@ import { decryptProxyPassword, proxyUrl } from "../../proxy/transport/proxy-entr
  */
 export async function loadProxyEntries(pool: PostgresPool): Promise<NetworkSelectorProxyEntry[]> {
   const rows = (await pool`
-    SELECT id, protocol, is_relay, host, port, username, password_encrypted, priority, weight
+    SELECT id, protocol, is_relay, relay_open, host, port, username, password_encrypted, priority, weight
     FROM proxies WHERE active = true AND last_test_error IS NULL
     ORDER BY priority, name, id
   `) as unknown as Array<Record<string, unknown>>;
@@ -22,7 +22,7 @@ export async function loadProxyEntries(pool: PostgresPool): Promise<NetworkSelec
     id: String(row.id),
     url: proxyUrl({ protocol: String(row.protocol), host: String(row.host), port: Number(row.port), username: typeof row.username === "string" ? row.username : null, password: decryptProxyPassword(row.password_encrypted) }),
     isRelay: row.is_relay === true,
-    relaySecret,
+    relaySecret: row.relay_open === true ? null : relaySecret,
     priority: Number(row.priority ?? 100),
     weight: Number(row.weight ?? 100),
   }));

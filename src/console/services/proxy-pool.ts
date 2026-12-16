@@ -31,7 +31,8 @@ export async function testProxyEgress(pool: PostgresPool, target: ProxyConnectio
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const relaySecret = target.isRelay === true ? await createRelaySecretService(pool).getSecret() : null;
+    const open = target.isRelay === true && ((await pool`SELECT 1 FROM proxies WHERE host = ${target.host} AND port = ${target.port} AND relay_open LIMIT 1`) as unknown as unknown[]).length > 0;
+    const relaySecret = target.isRelay === true && !open ? await createRelaySecretService(pool).getSecret() : null;
     const fetcher = buildProxyFetcher({ url: proxyUrl(target), isRelay: target.isRelay === true, relaySecret });
     const response = await fetcher("https://api.ipify.org/?format=json", {
       headers: { accept: "application/json" },

@@ -54,6 +54,7 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
   router.post("/console/api/customers/:id/reset-ips", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.resetIps(params.id))));
   const relay = (deps.services as unknown as { relayDeploy?: ReturnType<typeof createRelayDeployService> }).relayDeploy;
   router.post("/console/api/proxies/relay/vercel", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.startVercel(body))));
+  router.post("/console/api/proxies/relay/vercel/import", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.importVercel(body))));
   router.post("/console/api/proxies/relay/cloudflare", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.startCloudflare(body))));
   router.post("/console/api/proxies/relay/cloudflare/test", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.testCloudflare(body))));
   router.get("/console/api/proxies/relay/jobs/:id", ({ params }) => {

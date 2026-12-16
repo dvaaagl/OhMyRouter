@@ -4,6 +4,10 @@ import type { PostgresPool } from "../../persistence/pool.js";
 import { createRelayDeployService, parseCfAccounts, relayHandlerSource, type RelayJob } from "./relay-deploy.js";
 
 const realFetch = globalThis.fetch;
+/** Answers like a deployed relay: asks for the secret, then for a target. */
+const relayAnswer = (init: RequestInit): Response => new Headers(init.headers).has("x-relay-secret")
+  ? Response.json({ error: "Missing x-relay-target header" }, { status: 400 })
+  : Response.json({ error: "Invalid relay secret" }, { status: 401 });
 const handlerFor = (secret: string) => new Function(`return (${relayHandlerSource(secret)})`)() as (request: Request) => Promise<Response>;
 
 function fakePool(inserted: unknown[][]): PostgresPool {
@@ -86,7 +90,7 @@ describe("relay deployment", () => {
       if (url.endsWith("/v13/deployments")) return Response.json({ id: "dpl" });
       if (url.includes("/v9/projects/")) return Response.json({});
       if (url.includes("/v13/deployments/dpl")) return Response.json({ readyState: "READY", alias: ["relay.vercel.app"] });
-      if (url === "https://relay.vercel.app") return new Response("{}", { status: 401 });
+      if (url === "https://relay.vercel.app") return relayAnswer(init);
       return new Response("{}", { status: 404 });
     }) as unknown as typeof fetch;
     let mutated = 0;
@@ -124,7 +128,7 @@ describe("relay deployment", () => {
       if (auth === "Bearer BADTOKEN") return Response.json({ success: false, errors: [{ code: 1, message: "failed for BADTOKEN" }] });
       if (url.includes("/zones?")) return Response.json({ success: true, result: [{ id: "z1", name: "example.com" }] });
       if (url.includes("/workers/")) return Response.json({ success: true, result: {} });
-      return new Response("{}", { status: 401 });
+      return relayAnswer(init);
     }) as unknown as typeof fetch;
     const service = createRelayDeployService(fakePool(inserted), () => {}, fake, 1);
     const started = await service.startCloudflare({ accounts: "good|acct|GOODTOKEN\nbad|acct2|BADTOKEN", prefix: "cf" });

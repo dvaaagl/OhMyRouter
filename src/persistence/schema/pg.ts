@@ -274,6 +274,8 @@ export const proxies = pgTable(
     name: text("name").notNull(),
     protocol: text("protocol").notNull(),
     isRelay: boolean("is_relay").notNull().default(false),
+    /** The relay has no shared secret, so the router must not send it one. */
+    relayOpen: boolean("relay_open").notNull().default(false),
     host: text("host").notNull(),
     port: integer("port").notNull(),
     username: text("username"),
