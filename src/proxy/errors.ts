@@ -126,6 +126,24 @@ export function createInternalFailure(options: {
   };
 }
 
+/**
+ * Converts an API-key admission rejection (`ApiKeyAdmission.acquire`) into the client failure.
+ * A suspended key is 403 `authorization_denied`; every other limit is 429.
+ *
+ * @param error The thrown admission shape.
+ * @returns The failure to serialize.
+ */
+export function admissionRejection(error: unknown): InternalFailure {
+  const shape = error as { kind?: unknown; safeMessage?: unknown };
+  const suspended = shape.kind === "key_suspended";
+  return createInternalFailure({
+    kind: suspended ? "authorization_denied" : shape.kind === "concurrency_exceeded" ? "concurrency_exceeded" : "quota_exceeded",
+    safeMessage: typeof shape.safeMessage === "string" && shape.safeMessage.length > 0 ? shape.safeMessage : "API key limit exceeded",
+    statusCode: suspended ? 403 : 429,
+    retryable: false,
+  });
+}
+
 /** Maps an upstream trace while preserving the upstream message/code in bounded form. */
 export function internalFailureFromTrace(
   trace: UpstreamFailureTrace,

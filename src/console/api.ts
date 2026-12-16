@@ -13,6 +13,7 @@ import { registerAccountRoutes } from "./routes/accounts.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerBuyersRoutes } from "./routes/buyers.js";
 import { registerCustomersRoutes } from "./routes/customers.js";
+import { registerAbuseRoutes } from "./routes/abuse.js";
 import { registerProviderProxyRoutes } from "./routes/provider-proxy.js";
 import { registerCoolifyRoutes } from "./routes/coolify.js";
 import { registerWireguardRoutes } from "./routes/wireguard.js";
@@ -88,6 +89,7 @@ export function createConsoleRouter(deps: ConsoleDependencies): Elysia {
   registerCatalogRoutes(app, deps);
   registerBuyersRoutes(app, deps);
   registerCustomersRoutes(app, deps);
+  registerAbuseRoutes(app, deps);
   registerProviderProxyRoutes(app, deps);
   registerCoolifyRoutes(app, deps);
   registerWireguardRoutes(app, deps);

@@ -202,10 +202,10 @@ export function createApiKeysServices(pool: PostgresPool, options: { readonly ca
         return cached.record;
       }
       if (cached !== undefined) apiKeyCache.delete(hash);
-      const rows = (await pool`SELECT id, active, revoked_at FROM api_keys WHERE key_hash = ${hash}`) as unknown as Array<{ id: string; active: boolean; revoked_at: string | null }>;
+      const rows = (await pool`SELECT id, active, revoked_at, suspended_at FROM api_keys WHERE key_hash = ${hash}`) as unknown as Array<{ id: string; active: boolean; revoked_at: string | null; suspended_at: string | null }>;
       const row = rows[0];
       if (!row) return null;
-      const record = { id: row.id, active: row.active, revokedAt: toIso(row.revoked_at), scopes: null };
+      const record = { id: row.id, active: row.active, revokedAt: toIso(row.revoked_at), scopes: null, suspended: row.suspended_at !== null && row.suspended_at !== undefined };
       cacheApiKey(hash, record);
       return record;
     },

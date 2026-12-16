@@ -3,6 +3,7 @@ import type { TelemetryPipeline } from "../persistence/telemetry/pipeline.js";
 import { TelegramApiError, type Keyboard, type TelegramClient } from "./client.js";
 import type { PaymentGateway } from "./payments.js";
 import type { StoreRepository } from "./store.js";
+import type { AbuseService } from "../console/services/abuse.js";
 
 /** The API key operations the bot needs; implemented by the console API key service. */
 export interface BotKeyPort {
@@ -31,6 +32,8 @@ export interface BotDeps {
   readonly telemetry: Pick<TelemetryPipeline, "getUsageSummary" | "getBreakdown" | "getApiKeyTotals">;
   readonly gateway: PaymentGateway | null;
   readonly config: BotConfig;
+  /** Fair use and key suspension, shared with the web console; null when not wired (tests). */
+  readonly abuse: AbuseService | null;
 }
 
 /** The chat a handler replies in, and the message to edit when one exists. */

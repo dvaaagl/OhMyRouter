@@ -37,6 +37,10 @@ export interface PersistencePorts {
   readonly telegram?: import("../telegram/bot.js").TelegramRuntime;
   /** Scheduled proxy checks; started by the server, not by tests. */
   readonly proxyHealth?: { start(): void; stop(): void };
+  /** Fair-use and abuse control shared by the bot and console. */
+  readonly abuse?: import("../console/services/abuse.js").AbuseService;
+  /** Admission-side abuse monitor; the proxy port plugs it into API-key admission. */
+  readonly abuseMonitor?: import("../runtime/abuse/monitor.js").AbuseMonitor;
   readonly console: ConsoleDependencies["services"];
   readonly coordination: {
     readonly kind: "redis" | "local";

@@ -18,6 +18,8 @@ export interface PublicPorts {
   readonly rebrandedModelsForKey: (apiKeyId: string) => Promise<RebrandedKeyModels | null>;
   readonly consoleApiKeys: ReturnType<typeof createApiKeysServices>["consoleApiKeys"];
   readonly invalidateModelCache: () => void;
+  /** Drops one key from the 30 s auth cache so suspension and unban apply at once. */
+  readonly invalidateApiKey: (apiKeyId: string) => void;
 }
 
 /** The customer-facing model names one key may call, under the store's brand. */
@@ -211,5 +213,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       return modelPending;
   }
 
-  return { apiKeys: apiKeyServices.publicApiKeys, models, publicCatalog, rawCatalog, hiddenRebrands: async () => (await partitionRebrands()).hidden.map((entry) => entry.id), rebrandedModelsForKey, consoleApiKeys: apiKeyServices.consoleApiKeys, invalidateModelCache };
+  return { apiKeys: apiKeyServices.publicApiKeys, models, publicCatalog, rawCatalog, hiddenRebrands: async () => (await partitionRebrands()).hidden.map((entry) => entry.id), rebrandedModelsForKey, consoleApiKeys: apiKeyServices.consoleApiKeys, invalidateModelCache, invalidateApiKey: (apiKeyId: string): void => {
+    for (const [hash, cached] of apiKeyServices.cache) if (cached.record?.id === apiKeyId) apiKeyServices.cache.delete(hash);
+  } };
 }

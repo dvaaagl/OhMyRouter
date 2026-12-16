@@ -234,6 +234,12 @@ function admissionInputTokens(usage: ProviderUsage, fallback: number): number {
   return Math.max(0, Math.floor(input) + Math.floor(cacheRead) + Math.floor(cacheWrite));
 }
 
+/** Cache-read tokens reported by the provider, 0 when absent. They are already inside `admissionInputTokens`. */
+function cacheReadOf(usage: ProviderUsage): number {
+  const cacheRead = (usage as unknown as { cacheReadTokens?: number | null; cachedTokens?: number | null }).cacheReadTokens ?? usage.cachedTokens ?? 0;
+  return Math.max(0, Math.floor(cacheRead));
+}
+
 function selectWireSurface(adapter: Adapter, candidate: RouteCandidate, request: NewProxyRequest): Surface | null {
   const model = adapter.models.get(candidate.modelId);
   return resolveModelWireSurface(adapter.metadata as unknown as Parameters<typeof resolveModelWireSurface>[0], adapter.capabilities, model?.capabilities ?? null, request.sourceSurface);
@@ -361,7 +367,7 @@ export type { NewProxyRoutePlan };
 // Symbols below are exported for cross-slice use (executor.ts consumes them
 // from prepare.ts — single source of truth per phase2 plan).
 export { createAccountManager };
-export { admissionInputTokens, selectWireSurface, telemetryStart, normalizeProviderError };
+export { admissionInputTokens, cacheReadOf, selectWireSurface, telemetryStart, normalizeProviderError };
 
 // Re-export types so other slices can `import type` from this module.
 export type { TelemetryStartHandle, TelemetryEvent };

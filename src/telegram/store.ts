@@ -10,6 +10,8 @@ export interface StorePackage {
   readonly maxConcurrent: number;
   readonly rateLimitRpm: number | null;
   readonly maxIps: number | null;
+  /** Daily fair-use budget in weighted tokens; null = none. */
+  readonly fairUseDailyTokens: number | null;
   readonly active: boolean;
   readonly recommended: boolean;
 }
@@ -38,6 +40,7 @@ export interface StoreOrder {
   readonly maxConcurrent: number;
   readonly rateLimitRpm: number | null;
   readonly maxIps: number | null;
+  readonly fairUseDailyTokens: number | null;
   readonly amountIdr: number;
   readonly discountIdr: number;
   readonly promoCode: string | null;
@@ -73,6 +76,11 @@ export interface OwnedKey {
   readonly expiresAt: string;
   readonly expiredAt: string | null;
   readonly lastUsedAt: string | null;
+  readonly suspended: boolean;
+  readonly suspendReason: string | null;
+  readonly suspendDetail: string | null;
+  readonly selfUnbanCount: number;
+  readonly fairUseDailyTokens: number | null;
 }
 
 /** Why a promo code cannot be used. */
@@ -105,6 +113,7 @@ function toPackage(row: Row): StorePackage {
     maxConcurrent: Number(row.max_concurrent),
     rateLimitRpm: numOrNull(row.rate_limit_rpm),
     maxIps: numOrNull(row.max_ips),
+    fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
     active: row.active === true,
     recommended: row.recommended === true,
   };
@@ -132,6 +141,7 @@ function toOrder(row: Row): StoreOrder {
     maxConcurrent: Number(row.max_concurrent),
     rateLimitRpm: numOrNull(row.rate_limit_rpm),
     maxIps: numOrNull(row.max_ips),
+    fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
     amountIdr: Number(row.amount_idr),
     discountIdr: Number(row.discount_idr),
     promoCode: row.promo_code ?? null,
@@ -175,6 +185,11 @@ function toKey(row: Row): OwnedKey {
     expiresAt: iso(row.expires_at),
     expiredAt: isoOrNull(row.expired_at),
     lastUsedAt: isoOrNull(row.last_used_at),
+    suspended: row.suspended_at !== null && row.suspended_at !== undefined,
+    suspendReason: row.suspend_reason ?? null,
+    suspendDetail: row.suspend_detail ?? null,
+    selfUnbanCount: Number(row.self_unban_count ?? 0),
+    fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
   };
 }
 
@@ -250,6 +265,10 @@ export function createStoreRepository(pool: PostgresPool) {
     },
 
     // ── Settings ────────────────────────────────────────────────────────────
+    /** Records the first time a user reaches a funnel step; repeats are ignored. */
+    async recordFunnel(telegramId: number, step: "START" | "JOINED" | "VIEW_PACKAGES" | "ORDER" | "PAID" | "TRIAL"): Promise<void> {
+      await q`INSERT INTO funnel_events (telegram_id, step) VALUES (${telegramId}, ${step}) ON CONFLICT DO NOTHING`;
+    },
     async getSetting(key: string): Promise<string | null> {
       const row = (await q`SELECT value FROM store_settings WHERE key = ${key}`)[0];
       return row === undefined ? null : String(row.value);
@@ -276,7 +295,8 @@ export function createStoreRepository(pool: PostgresPool) {
         ON CONFLICT (id) DO NOTHING RETURNING id`;
       return rows.length > 0;
     },
-    async updatePackage(id: string, field: "name" | "price" | "days" | "parallel" | "rpm" | "ips", value: string | number | null): Promise<void> {
+    async updatePackage(id: string, field: "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse", value: string | number | null): Promise<void> {
+      if (field === "fairuse") await q`UPDATE store_packages SET fair_use_daily_tokens = ${value}, updated_at = now() WHERE id = ${id}`;
       if (field === "name") await q`UPDATE store_packages SET name = ${value}, updated_at = now() WHERE id = ${id}`;
       if (field === "price") await q`UPDATE store_packages SET price_idr = ${value}, updated_at = now() WHERE id = ${id}`;
       if (field === "days") await q`UPDATE store_packages SET active_days = ${value}, updated_at = now() WHERE id = ${id}`;
@@ -344,8 +364,11 @@ export function createStoreRepository(pool: PostgresPool) {
       const free = input.free === true;
       const { discount, amount } = free ? { discount: input.pkg.priceIdr, amount: 0 } : applyDiscount(input.pkg.priceIdr, percent);
       const status: OrderStatus = free ? "fulfilling" : "awaiting_payment";
-      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, amount_idr, discount_idr, promo_code, renew_api_key_id, status)
-        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${input.pkg.rateLimitRpm}, ${input.pkg.maxIps}, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${status})
+      // A package without its own RPM gets the store's default RPM, if one is set.
+      const defaultRpm = Number((await q`SELECT value FROM store_settings WHERE key = 'default_rpm'`)[0]?.value ?? 0);
+      const rpm = input.pkg.rateLimitRpm ?? (Number.isSafeInteger(defaultRpm) && defaultRpm > 0 ? defaultRpm : null);
+      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, amount_idr, discount_idr, promo_code, renew_api_key_id, status)
+        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${input.pkg.fairUseDailyTokens}, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${status})
         RETURNING *`;
       return toOrder(rows[0] as Row);
     },
@@ -385,6 +408,7 @@ export function createStoreRepository(pool: PostgresPool) {
         const t = tx as unknown as typeof q;
         await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, expires_at) VALUES (${apiKeyId}, ${order.telegramId}, ${order.packageName}, ${expires}::timestamptz)
           ON CONFLICT (api_key_id) DO NOTHING`;
+        await t`UPDATE api_keys SET fair_use_daily_tokens = ${order.fairUseDailyTokens} WHERE id = ${apiKeyId}`;
         await t`UPDATE store_orders SET status = 'paid', api_key_id = ${apiKeyId}, paid_at = now(), updated_at = now() WHERE id = ${order.id} AND status = 'fulfilling'`;
       });
     },
@@ -394,7 +418,8 @@ export function createStoreRepository(pool: PostgresPool) {
         const t = tx as unknown as typeof q;
         const claimed = await t`UPDATE store_orders SET status = 'paid', api_key_id = ${apiKeyId}, paid_at = now(), updated_at = now() WHERE id = ${order.id} AND status = 'fulfilling' RETURNING id`;
         if (claimed.length === 0) return false;
-        await t`UPDATE api_keys SET max_concurrent_requests = ${order.maxConcurrent}, rate_limit_rpm = ${order.rateLimitRpm}, max_ips = ${order.maxIps}, active = true, revoked_at = NULL WHERE id = ${apiKeyId}`;
+        // A renewal is a fresh period: new limits, and the buyer's self-unbans start over.
+        await t`UPDATE api_keys SET max_concurrent_requests = ${order.maxConcurrent}, rate_limit_rpm = ${order.rateLimitRpm}, max_ips = ${order.maxIps}, fair_use_daily_tokens = ${order.fairUseDailyTokens}, self_unban_count = 0, active = true, revoked_at = NULL WHERE id = ${apiKeyId}`;
         await t`UPDATE store_keys SET expires_at = GREATEST(expires_at, now()) + make_interval(days => ${order.activeDays}), package_name = ${order.packageName}, warned_at = NULL, expired_at = NULL WHERE api_key_id = ${apiKeyId}`;
         return true;
       }) as Promise<boolean>;
@@ -402,11 +427,11 @@ export function createStoreRepository(pool: PostgresPool) {
 
     // ── Keys ────────────────────────────────────────────────────────────────
     async keysOf(telegramId: number): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.telegram_id = ${telegramId} AND k.deleted_at IS NULL ORDER BY k.expired_at NULLS FIRST, k.expires_at DESC LIMIT 20`).map(toKey);
     },
     async getKey(apiKeyId: string): Promise<OwnedKey | null> {
-      const row = (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at
+      const row = (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.api_key_id = ${apiKeyId} AND k.deleted_at IS NULL`)[0];
       return row === undefined ? null : toKey(row);
     },
@@ -438,7 +463,7 @@ export function createStoreRepository(pool: PostgresPool) {
 
     // ── Worker ──────────────────────────────────────────────────────────────
     async keysPastExpiry(): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at <= now() LIMIT 100`).map(toKey);
     },
     async markKeyExpired(apiKeyId: string): Promise<void> {
@@ -461,7 +486,7 @@ export function createStoreRepository(pool: PostgresPool) {
     },
     /** Running keys that end within the given days, soonest first. */
     async expiringKeys(withinDays: number, limit = 20): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at > now()
         AND k.expires_at <= now() + make_interval(days => ${withinDays}) ORDER BY k.expires_at LIMIT ${limit}`).map(toKey);
     },

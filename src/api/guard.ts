@@ -23,6 +23,7 @@ export const CACHED_TRUST_PROXY =
 import { utf8Encoder as sharedUtf8Encoder } from "../proxy/protocol-request.js";
 import { isIpLiteral as sharedIsIpLiteral } from "../proxy/media-guard.js";
 import { applySecurityHeaders, errorResponse, jsonResponse, requestIsSecure } from "./errors.js";
+import { KEY_SUSPENDED_MESSAGE } from "../runtime/key.js";
 import type { ProxyErrorCode } from "./errors.js";
 export const utf8 = sharedUtf8Encoder;
 
@@ -281,6 +282,8 @@ export interface ConsolePorts {
   readonly rebranding?: { get(): Promise<unknown>; save(body: unknown): Promise<ConsoleServiceResult> };
   readonly relayDeploy?: ReturnType<typeof import("../console/services/relay-deploy.js").createRelayDeployService>;
   readonly customers?: ReturnType<typeof import("../console/services/customers.js").createCustomersService>;
+  /** Fair use, suspension and abuse policy; the same service the Telegram bot uses. */
+  readonly abuse?: import("../console/services/abuse.js").AbuseService;
   readonly buyers: {
     list(): Promise<unknown>;
     get(id: string): Promise<unknown>;
@@ -588,6 +591,8 @@ export interface ApiKeyRecord {
   readonly revokedAt: string | null;
   readonly scopes?: readonly string[] | null;
   readonly montanaFailure?: "invalid" | "expired" | "quota";
+  /** Suspended for exceeding fair use; refused with 403 until unbanned. */
+  readonly suspended?: boolean;
 }
 
 export interface ApiKeyPort {
@@ -665,6 +670,9 @@ export async function authenticateApiKey(
         "Oh My Omop requires a valid x-api-key header or Authorization: Bearer token.",
       ),
     };
+  }
+  if (record.suspended === true) {
+    return { key: null, response: errorResponse(403, "authorization_denied", KEY_SUSPENDED_MESSAGE) };
   }
   return { key: record, response: null };
 }

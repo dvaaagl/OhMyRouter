@@ -17,7 +17,7 @@ import { conversationAffinityKey } from "../proxy/translate/cache.js";
 import { getPersonaSnapshot } from "../persona/snapshot.js";
 import { applyGlobalPersonaToOpenAIPayload } from "../persona/persona.js";
 import { isRouteAllowed } from "../api/guard.js";
-import { createInternalFailure } from "../proxy/errors.js";
+import { admissionRejection, createInternalFailure } from "../proxy/errors.js";
 import { getMontanaConfigRuntime, montanaKeyId, montanaPersonaSnapshot } from "../runtime/montana-config.js";
 import { CredentialSelector, createAccountManager, deprioritizeCoolingCandidates, recordRouteCooldown } from "../proxy/routing/account.js";
 import { ProviderCircuit, countsAgainstProvider, deprioritizeOpenProviders } from "../proxy/routing/provider-circuit.js";
@@ -37,7 +37,7 @@ import type { AccountCandidate, ModelLockRecord, ProxyCandidate, RoutingSnapshot
 import { resolveCliModelMapping } from "../proxy/routing/mapping.js";
 import { deriveRequiredCapabilities, hasWebSearchCapability, isWebSearchTool } from "../proxy/routing/capability.js";
 import { BoundedRouteSessionStore } from "../proxy/routing/plan.js";
-import { ApiKeyAdmission } from "../runtime/key.js";
+import { ApiKeyAdmission, type AdmissionAbuseHooks } from "../runtime/key.js";
 import type { ApiKeyPublic } from "../persistence/types.js";
 import { createRelaySecretService } from "../relay/secret.js";
 
@@ -232,6 +232,7 @@ export async function createProxyPort(
   registry: ProviderRegistry,
   telemetry?: TelemetryPipeline,
   routeRepositories?: RouteRepositoryPort,
+  abuseHooks?: AdmissionAbuseHooks,
 ): Promise<PublicDependencies["proxy"]> {
   const routeSessionStore = new BoundedRouteSessionStore();
   await reloadCustomProviders(pool, registry);
@@ -263,7 +264,7 @@ export async function createProxyPort(
         }
       })();
     },
-  });
+  }, abuseHooks ?? null);
   const modelLocksFor = (account: { accountId: string; modelLocks?: ReadonlyMap<string, { readonly retryAt: string; readonly reason?: string | null }> | null }): ReadonlyMap<string, ModelLockRecord> | null => {
     if (account.modelLocks === undefined || account.modelLocks === null) return null;
     return new Map([...account.modelLocks.entries()].map(([modelId, lock]) => [modelId, { accountId: account.accountId, modelId, retryAt: lock.retryAt, safeMessage: lock.reason ?? null }] as const));
@@ -595,7 +596,13 @@ export async function createProxyPort(
       }
       const accounts = new CredentialSelector({ getCredential: repositories.accounts.getCredential, leaseCredential: routeRepositories?.leaseCredential });
       let admissionLease: ReturnType<ApiKeyAdmission["acquire"]> | null = null;
-      if (keyContext.apiKey !== undefined && keyContext.apiKey !== null) admissionLease = admission.acquire(keyContext.apiKey, Math.max(1, Math.ceil(JSON.stringify(forwardedBody).length / 4)), undefined, (input as { clientIp?: string | null }).clientIp ?? null);
+      if (keyContext.apiKey !== undefined && keyContext.apiKey !== null) {
+        try {
+          admissionLease = admission.acquire(keyContext.apiKey, Math.max(1, Math.ceil(JSON.stringify(forwardedBody).length / 4)), undefined, (input as { clientIp?: string | null }).clientIp ?? null);
+        } catch (error) {
+          throw admissionRejection(error);
+        }
+      }
       let lastFailure: import("../proxy/types/error-types.js").InternalFailure | null = null;
       for (const candidate of candidates) {
         const adapter = registry.get(candidate.providerId);

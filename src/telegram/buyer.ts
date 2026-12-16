@@ -4,6 +4,7 @@ import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, token
 import { keyDeliveryButtons, keyDeliveryText } from "./orders.js";
 import { renderOnce, startAutoRefresh, stopLive, type Frame } from "./live.js";
 import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from "./store.js";
+import { buyerSuspendBlock, buyerUnban } from "./abuse.js";
 
 const HOME: InlineButton = { text: "🏠 Menu utama", callback_data: "m:home" };
 const KEYS: InlineButton = { text: "🔑 Key saya", callback_data: "k:list" };
@@ -32,6 +33,7 @@ const running = (key: OwnedKey): boolean => key.expiredAt === null && Date.parse
 
 function keyStatus(key: OwnedKey): string {
   if (!running(key)) return "⌛ Berakhir";
+  if (key.suspended) return "🚫 Ditangguhkan";
   return key.active ? "🟢 Aktif" : "⏸ Dijeda";
 }
 
@@ -254,7 +256,10 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     "",
     `<code>${esc(key.keyPrefix)}…</code>`,
     `${E.gem} Paket ${esc(key.packageName)}`,
-    `${E.infinity} Token unlimited · ${E.bolt} ${key.maxConcurrent ?? "-"} request paralel`,
+    `${E.bolt} ${key.maxConcurrent ?? "-"} request paralel`,
+    key.fairUseDailyTokens === null
+      ? `${E.infinity} Tanpa batas wajar harian`
+      : `📏 Batas wajar: <b>${tokens(deps.abuse?.liveUsage(key.apiKeyId) ?? 0)}</b> / ${tokens(key.fairUseDailyTokens)} token hari ini`,
     DIV,
     `${E.calendar} Aktif sampai <b>${dateTime(key.expiresAt)}</b>`,
     ...(live ? [`${bar(Math.min(remaining, 30) / 30)} <b>${remaining} hari</b> lagi`] : []),
@@ -263,8 +268,11 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     `${E.clock} Terakhir dipakai ${dateTime(key.lastUsedAt)}`,
   ];
   const id = key.apiKeyId;
+  const blocked = buyerSuspendBlock(key, deps.abuse?.policy().selfUnbanMax ?? 0);
+  if (blocked !== null) lines.splice(1, 0, "", blocked.text);
   const manage: InlineButton[][] = live
     ? [
+        ...(blocked === null ? [] : [blocked.row]),
         [{ text: "👁 Tampilkan key", callback_data: `k:reveal:${id}`, style: "primary" }],
         [{ text: "📊 Live pakai", callback_data: `k:live:${id}` }, { text: "🧪 Tes key", callback_data: `k:test:${id}` }],
         [{ text: "♻️ Ganti key", callback_data: `k:rot:${id}` }, key.active ? { text: "⏸ Jeda", callback_data: `k:pause:${id}` } : { text: "▶️ Aktifkan", callback_data: `k:resume:${id}`, style: "success" }],
@@ -349,6 +357,7 @@ async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, act
   if (key === null || key.telegramId !== user.telegramId) return show(deps, target, "Key tidak ditemukan.", [[KEYS]]);
   if (action === "show") return showKey(deps, target, key);
   if (action === "renew") return showPackages(deps, target, keyId);
+  if (action === "unban") return buyerUnban(deps, target, user.telegramId, keyId);
   if (!running(key)) return show(deps, target, "Masa aktif key ini sudah berakhir. Perpanjang dulu untuk mengelolanya.", [[{ text: "🔁 Perpanjang", callback_data: `k:renew:${keyId}`, style: "success" }], [HOME]]);
   const back: InlineButton = { text: "⬅️ Kembali", callback_data: `k:show:${keyId}` };
   switch (action) {
@@ -544,7 +553,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
   if (route === "o:list") return showOrders(deps, target, user.telegramId);
   if (route === "g:guide") return showGuide(deps, target, a ?? "curl");
   if (route === "h:help") return showHelp(deps, target);
-  if (route === "h:write") {
+  if (route === "h:write" || route === "t:new") {
     await deps.store.setState(user.telegramId, "support");
     return show(deps, target, "✉️ Kirim pesanmu sekarang, nanti diteruskan ke admin.", [[{ text: "⬅️ Batal", callback_data: "h:help" }]]);
   }

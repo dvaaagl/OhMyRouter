@@ -18,6 +18,7 @@ import {
   index,
   unique,
   primaryKey,
+  date,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -72,6 +73,12 @@ export const apiKeys = pgTable(
     lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
     revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "string" }),
+    fairUseDailyTokens: bigint("fair_use_daily_tokens", { mode: "number" }),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true, mode: "string" }),
+    suspendReason: text("suspend_reason"),
+    suspendDetail: text("suspend_detail"),
+    selfUnbanCount: integer("self_unban_count").notNull().default(0),
+    suspendGraceDay: date("suspend_grace_day", { mode: "string" }),
   },
   (t) => [
     index("idx_api_keys_hash").on(t.keyHash),

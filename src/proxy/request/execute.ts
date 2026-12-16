@@ -21,7 +21,7 @@ import type { TokenSaverConfig } from "../../compression/token-saver.js";
 import { currentOverheadReport, markOverhead } from "../../runtime/overhead.js";
 import { isRouteAllowed } from "../../api/guard.js";
 import { isRetryableError } from "../transport/errors.js";
-import { createInternalFailure } from "../errors.js";
+import { admissionRejection, createInternalFailure } from "../errors.js";
 import { findCacheBreakpoint } from "../translate/cache.js";
 import { createCleanupStack, deriveErrorSource, normalizeInternalFailure, sanitizeMessage } from "../types/error-types.js";
 import { decrementInFlight, incrementInFlight } from "../../runtime/in-flight.js";
@@ -46,6 +46,7 @@ import {
   type RouteAttemptSelection,
   type TelemetryStartHandle,
   admissionInputTokens,
+  cacheReadOf,
   normalizeProviderError,
   prepareProxyRequest,
   selectWireSurface,
@@ -168,15 +169,7 @@ export async function executeProxyRequest(
       try {
         admissionLease = dependencies.admission.acquire(apiKey, admissionEstimate, undefined, input.request.clientIp ?? null);
       } catch (error) {
-        const shape = error as { kind?: unknown; safeMessage?: unknown };
-        throw createInternalFailure({
-          kind: shape.kind === "concurrency_exceeded" ? "concurrency_exceeded" : "quota_exceeded",
-          safeMessage: typeof shape.safeMessage === "string" && shape.safeMessage.length > 0
-            ? shape.safeMessage
-            : "API key limit exceeded",
-          statusCode: 429,
-          retryable: false,
-        });
+        throw admissionRejection(error);
       }
     }
 
@@ -404,7 +397,9 @@ export async function executeProxyRequest(
         }
       }
       const usage: ProviderUsage | undefined = (output as unknown as ProviderOutput).usage;
-      const usageForAdmission = usage === undefined || usage === null ? { inputTokens: admissionEstimate, outputTokens: 0 } : { inputTokens: admissionInputTokens(usage, admissionEstimate), outputTokens: (usage as unknown as { outputTokens?: number }).outputTokens ?? usage.completionTokens ?? 0 };
+      const usageForAdmission: AdmissionUsage = usage === undefined || usage === null
+        ? { inputTokens: admissionEstimate, outputTokens: 0, measured: false }
+        : { inputTokens: admissionInputTokens(usage, admissionEstimate), outputTokens: (usage as unknown as { outputTokens?: number }).outputTokens ?? usage.completionTokens ?? 0, cachedTokens: cacheReadOf(usage), measured: true };
       settleAdmission(usageForAdmission as unknown as AdmissionUsage);
     } else {
       presentedOutput = {
@@ -458,7 +453,11 @@ export async function executeProxyRequest(
           } finally {
             const finalUsage = observedUsage;
             const isClientAborted = input.request.signal.aborted || streamErrorKind === "client_aborted";
-            const finalAdmission = finalUsage === null ? { inputTokens: admissionEstimate, outputTokens: 0 } : { inputTokens: admissionInputTokens(finalUsage, admissionEstimate), outputTokens: (finalUsage as unknown as { outputTokens?: number })?.outputTokens ?? finalUsage.completionTokens ?? 0 };
+            // Unmeasured streams are charged to fair use only when the client cut them off;
+            // an upstream failure is never the buyer's cost.
+            const finalAdmission: AdmissionUsage = finalUsage === null
+              ? { inputTokens: admissionEstimate, outputTokens: 0, measured: false, chargeEstimate: isClientAborted }
+              : { inputTokens: admissionInputTokens(finalUsage, admissionEstimate), outputTokens: (finalUsage as unknown as { outputTokens?: number })?.outputTokens ?? finalUsage.completionTokens ?? 0, cachedTokens: cacheReadOf(finalUsage), measured: true };
             settleAdmission(finalAdmission as unknown as AdmissionUsage);
             decrementInFlight();
             emitRequestLog({

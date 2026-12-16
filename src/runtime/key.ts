@@ -3,6 +3,8 @@
 import type { ApiKeyPublic } from "../persistence/types.js";
 import { keyIpTracker } from "./key-ips.js";
 import { runtimeMemoryLimits } from "./limits.js";
+import type { AbuseVerdict } from "./abuse/monitor.js";
+import type { MeteredUsage, RejectKind } from "./abuse/policy.js";
 
 // ── Admission — process-local API-key admission guard ──
 
@@ -13,6 +15,22 @@ export interface ApiKeyRepository {
 export interface AdmissionUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Cache-read tokens inside `inputTokens`, when the provider reported them. */
+  readonly cachedTokens?: number;
+  /**
+   * False when the numbers are only the pre-request estimate. Fair-use metering skips
+   * unmeasured usage unless `chargeEstimate` says the client caused the loss.
+   */
+  readonly measured?: boolean;
+  /** Charge the estimate to fair use even though it is unmeasured (client aborted). */
+  readonly chargeEstimate?: boolean;
+}
+
+/** Fair-use and abuse hooks, implemented by `AbuseMonitor`. */
+export interface AdmissionAbuseHooks {
+  check(apiKeyId: string): AbuseVerdict;
+  recordReject(apiKeyId: string, kind: RejectKind): void;
+  recordUsage(apiKeyId: string, usage: MeteredUsage | null): void;
 }
 
 export interface AdmissionLease {
@@ -21,8 +39,8 @@ export interface AdmissionLease {
 }
 
 export interface ApiKeyAdmissionErrorShape {
-  readonly statusCode: 429;
-  readonly kind: "quota_exceeded" | "concurrency_exceeded";
+  readonly statusCode: 429 | 403;
+  readonly kind: "quota_exceeded" | "concurrency_exceeded" | "key_suspended";
   readonly retryable: false;
   readonly routeScope: null;
   readonly safeMessage: string;
@@ -59,7 +77,22 @@ function boundedLimit(value: number | null): number | null {
 }
 
 function admissionError(kind: ApiKeyAdmissionErrorShape["kind"], message: string): ApiKeyAdmissionErrorShape {
-  return { statusCode: 429, kind, retryable: false, routeScope: null, safeMessage: message, retryAt: null };
+  return { statusCode: kind === "key_suspended" ? 403 : 429, kind, retryable: false, routeScope: null, safeMessage: message, retryAt: null };
+}
+
+/** Message for a suspended key; the buyer can lift it from the Telegram bot. */
+export const KEY_SUSPENDED_MESSAGE = "API key suspended for exceeding fair use. Open the Telegram bot (Key saya) to unban, or contact the admin.";
+
+/**
+ * Converts admission usage into fair-use metering input.
+ *
+ * @param actual Usage reported at commit, or null on release.
+ * @returns Metered usage, or null when nothing should be charged.
+ */
+export function meteredFromAdmission(actual: AdmissionUsage | null): MeteredUsage | null {
+  if (actual === null) return null;
+  if (actual.measured === false && actual.chargeEstimate !== true) return null;
+  return { inputTokens: actual.inputTokens, outputTokens: actual.outputTokens, cachedTokens: actual.cachedTokens ?? 0 };
 }
 
 export class ApiKeyAdmission {
@@ -68,22 +101,31 @@ export class ApiKeyAdmission {
   private readonly reservedTokens = new Map<string, number>();
   private readonly usage = new Map<string, UsageWindow>();
 
-  public constructor(private readonly apiKeys: ApiKeyRepository) {}
+  public constructor(private readonly apiKeys: ApiKeyRepository, private readonly abuse: AdmissionAbuseHooks | null = null) {}
 
   public acquire(key: ApiKeyPublic, estimatedTokens: number, now = Date.now(), clientIp: string | null = null): AdmissionLease {
     this.evict(now);
+    const verdict = this.abuse?.check(key.id) ?? { action: "allow" as const };
+    if (verdict.action === "suspended") throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
+    if (verdict.action === "throttle") {
+      const hours = Math.max(1, Math.ceil(verdict.retryAfterMs / 3_600_000));
+      throw admissionError("quota_exceeded", `API key daily fair-use quota reached. It resets at 00:00 WIB (in about ${hours}h).`);
+    }
     if (!keyIpTracker.admit(key.id, clientIp, boundedLimit(key.maxIps ?? null), now)) {
+      this.abuse?.recordReject(key.id, "ip_limit");
       throw admissionError("quota_exceeded", "API key active IP limit exceeded");
     }
     const estimate = Math.max(1, Math.min(10_000_000, Math.floor(estimatedTokens)));
     const rpm = boundedLimit(key.rateLimitRpm);
     const bucket = this.rpmBuckets.get(key.id);
     if (rpm !== null && bucket !== undefined && bucket.startedAt > now - 60_000 && bucket.count >= rpm) {
+      this.abuse?.recordReject(key.id, "rpm");
       throw admissionError("quota_exceeded", "API key requests-per-minute limit exceeded");
     }
     const currentConcurrency = this.inFlight.get(key.id) ?? 0;
     const maxConcurrency = boundedLimit(key.maxConcurrentRequests);
     if (maxConcurrency !== null && currentConcurrency >= maxConcurrency) {
+      this.abuse?.recordReject(key.id, "concurrency");
       throw admissionError("concurrency_exceeded", "API key concurrent request limit exceeded");
     }
 
@@ -113,6 +155,11 @@ export class ApiKeyAdmission {
     const finish = (actual: AdmissionUsage | null): void => {
       if (settled) return;
       settled = true;
+      try {
+        this.abuse?.recordUsage(key.id, meteredFromAdmission(actual));
+      } catch {
+        // Metering must never break lease finalization.
+      }
       const active = this.inFlight.get(key.id) ?? 1;
       if (active <= 1) this.inFlight.delete(key.id);
       else this.inFlight.set(key.id, active - 1);

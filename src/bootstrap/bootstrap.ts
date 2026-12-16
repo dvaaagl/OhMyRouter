@@ -53,6 +53,7 @@ export async function startServer(options: StartOptions = {}): Promise<{ readonl
           persistence.registry,
           persistence.telemetry,
           persistence.routeRepositories,
+          persistence.abuseMonitor,
         ),
       };
 

@@ -1,4 +1,4 @@
-import { Activity, ShieldCheck, Tags } from "lucide-react";
+import { Activity, ShieldAlert, ShieldCheck, Tags } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -23,6 +23,7 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
     label: "Control",
     items: [
       { to: "/customers", label: "Customers", icon: Users },
+      { to: "/abuse", label: "Abuse & Fair Use", icon: ShieldAlert },
       { to: "/reseller-notice", label: "Anti-Reseller", icon: ShieldCheck },
       { to: "/rebranding", label: "Model Rebranding", icon: Tags },
       { to: "/buyers", label: "Buyers", icon: Users },
@@ -58,6 +59,7 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/usage": { title: "Usage", sub: "Usage summary and request overview", mobileSub: "Request activity" },
   "/providers": { title: "Providers", sub: "All supported AI providers", mobileSub: "All AI providers" },
   "/combos-routes": { title: "Combos & Routes", sub: "Aliases, combos, and fusion routing", mobileSub: "Routing" },
+  "/abuse": { title: "Abuse & Fair Use", sub: "Daily fair use, automatic suspension, unbans", mobileSub: "Fair use & bans" },
   "/customers": { title: "Customers", sub: "Limits, plans, and expiry for keys sold through the bot", mobileSub: "Customer keys" },
   "/rebranding": { title: "Model Rebranding", sub: "Your model names, with real providers hidden", mobileSub: "Model names" },
   "/reseller-notice": { title: "Anti-Reseller", sub: "Notice added to responses at random intervals", mobileSub: "Response notice" },

@@ -44,6 +44,7 @@ export interface ConsoleWiringDependencies {
   readonly onRouteMutation: () => void;
   readonly getAccountCredential: (accountId: string) => Promise<string | null>;
   readonly registry: ProviderRegistry;
+  readonly abuse?: import("../console/services/abuse.js").AbuseService;
 }
 
 export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleDependencies["services"] {
@@ -84,6 +85,7 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
     apiKeys: deps.consoleApiKeys,
     buyers: createBuyersService(deps.pool, deps.consoleApiKeys),
     customers: createCustomersService(deps.pool, deps.consoleApiKeys as unknown as CustomerKeyPort, deps.telemetry),
+    ...(deps.abuse === undefined ? {} : { abuse: deps.abuse }),
     coolify: createCoolifyService(deps.pool),
     proxies: createProxiesService(deps.pool, deps.onRouteMutation),
     settings: createSettingsService(deps.pool, () => {

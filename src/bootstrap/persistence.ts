@@ -19,6 +19,9 @@ import { initPrivacySnapshot } from "../runtime/privacy.js";
 import { initPersonaSnapshot, startPersonaSnapshotRefresh } from "../persona/snapshot.js";
 import { createTelegramRuntime } from "../telegram/bot.js";
 import { createProxyHealth } from "./proxy-health.js";
+import { createAbuseRepository } from "../persistence/repositories/abuse.js";
+import { AbuseMonitor, type AbuseEvent } from "../runtime/abuse/monitor.js";
+import { createAbuseService, type AbuseNotice } from "../console/services/abuse.js";
 
 // ── Real PostgreSQL-backed persistence factory ───────────────────────────────
 
@@ -77,6 +80,26 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
   await initPrivacySnapshot(pool);
   await initPersonaSnapshot(pool);
   const stopPersonaRefresh = startPersonaSnapshotRefresh(pool);
+  // Fair use + abuse: one monitor in admission, one service shared by bot and console.
+  // Listeners bind after the bot exists; events before that are only logged.
+  let abuseListener: ((event: AbuseEvent | AbuseNotice) => void) | null = null;
+  const abuseRepo = createAbuseRepository(pool);
+  const abuseMonitor = new AbuseMonitor({
+    repo: abuseRepo,
+    onEvent: (event) => abuseListener?.(event),
+    onKeyChanged: (apiKeyId) => publicPorts.invalidateApiKey(apiKeyId),
+  });
+  const abuse = createAbuseService({
+    repo: abuseRepo,
+    monitor: abuseMonitor,
+    setSetting: async (key, value) => {
+      if (value === null) await pool`DELETE FROM store_settings WHERE key = ${key}`;
+      else await pool`INSERT INTO store_settings (key, value) VALUES (${key}, ${value}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+    },
+    onNotice: (notice) => abuseListener?.(notice),
+  });
+  abuseMonitor.start();
+
   const consoleServices = createConsoleServices({
     pool,
     telemetry,
@@ -92,7 +115,9 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     onRouteMutation,
     getAccountCredential: repositories.accounts.getCredential,
     registry,
+    abuse,
   });
+
 
   const telegram = createTelegramRuntime({
     env: Bun.env,
@@ -100,7 +125,9 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     apiKeys: publicPorts.consoleApiKeys,
     catalog: publicPorts.publicCatalog,
     telemetry,
+    abuse,
   });
+  abuseListener = (event) => void telegram.onAbuse(event).catch((error: unknown) => console.warn(`[abuse] notify failed: ${String(error)}`));
 
   const proxyHealth = createProxyHealth(pool, onRouteMutation, telegram.enabled ? (text) => telegram.notifyAdmins(text) : undefined, Bun.env);
 
@@ -114,6 +141,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
 
   const close = async (): Promise<void> => {
     proxyHealth.stop();
+    await abuseMonitor.stop().catch(() => undefined);
     stopPersonaRefresh();
     quotaRuntime.tokenRefreshPool.stop();
     quotaRuntime.worker.stop();
@@ -140,6 +168,8 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     rebrandedModelsForKey: publicPorts.rebrandedModelsForKey,
     telegram,
     proxyHealth,
+    abuse,
+    abuseMonitor,
     ipBan: ipBanRepo,
     rateLimit: rateLimitRepo,
     console: consoleServices,

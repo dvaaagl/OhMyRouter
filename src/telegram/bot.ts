@@ -6,6 +6,10 @@ import { dateTime, esc } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
 import { createStoreRepository } from "./store.js";
+import { notifyAbuseEvent } from "./abuse.js";
+import { missingChats, recheckJoin, showJoinGate } from "./join-gate.js";
+import type { AbuseService, AbuseNotice } from "../console/services/abuse.js";
+import type { AbuseEvent } from "../runtime/abuse/monitor.js";
 import { dailyReportDue, dailyReportText, jakartaClock, providerFailureAlerts, timeLeft } from "./reports.js";
 import type { PostgresPool } from "../persistence/pool.js";
 import type { PublicCatalogPort } from "../api/v1.js";
@@ -122,6 +126,17 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
       }
       if (user.isBanned && !admin) return await toast(deps, target, "Akun kamu diblokir.", true);
       if (!admin && (await deps.store.getSetting("maintenance")) === "on") return await toast(deps, target, "🛠 Bot sedang dalam perawatan. Coba lagi nanti.", true);
+      if (!admin) {
+        if (query.data === "j:check") {
+          if (await recheckJoin(deps, target, user.telegramId)) {
+            await deps.store.recordFunnel(user.telegramId, "JOINED").catch(() => undefined);
+            return await showHome(deps, target, user, false);
+          }
+          return;
+        }
+        const missing = await missingChats(deps, user.telegramId);
+        if (missing.length > 0) return await showJoinGate(deps, target, missing);
+      }
       return await handleBuyerCallback(deps, target, user, query.data, admin);
     } catch (error) {
       console.error(`[telegram] callback failed: ${String(error)}`);
@@ -174,6 +189,14 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
   if (!admin && (await deps.store.getSetting("maintenance")) === "on") {
     await send(deps, target.chatId, "🛠 Bot sedang dalam perawatan. Silakan coba lagi nanti.");
     return;
+  }
+  if (command === "/start") await deps.store.recordFunnel(user.telegramId, "START").catch(() => undefined);
+  if (!admin) {
+    const missing = await missingChats(deps, user.telegramId);
+    if (missing.length > 0) {
+      await showJoinGate(deps, target, missing, true);
+      return;
+    }
   }
   const buyerRoute = BUYER_LABELS[text];
   if (buyerRoute !== undefined) {
@@ -336,6 +359,8 @@ export interface TelegramRuntime {
   readonly paymentWebhook: ((rawBody: string, signature: string | null) => Promise<WebhookResult>) | null;
   /** Sends an HTML alert to every admin; does nothing without a bot token. */
   notifyAdmins(text: string): Promise<void>;
+  /** Tells the buyer and admins about a suspension, warning or unban. */
+  onAbuse(event: AbuseEvent | AbuseNotice): Promise<void>;
   start(): void;
   stop(): Promise<void>;
 }
@@ -370,6 +395,7 @@ export function createTelegramRuntime(input: {
   readonly telemetry: TelemetryPipeline;
   readonly client?: TelegramClient;
   readonly gateway?: PaymentGateway | null;
+  readonly abuse?: AbuseService | null;
 }): TelegramRuntime {
   const { env } = input;
   const token = env.TELEGRAM_BOT_TOKEN?.trim() || null;
@@ -388,6 +414,7 @@ export function createTelegramRuntime(input: {
     telemetry: input.telemetry,
     gateway,
     config: { adminIds: parseAdminIds(env.TELEGRAM_ADMIN_IDS), botUsername, publicOrigin: env.PUBLIC_ORIGIN?.trim() || "http://127.0.0.1:12800" },
+    abuse: input.abuse ?? null,
   };
 
   const controller = new AbortController();
@@ -450,6 +477,10 @@ export function createTelegramRuntime(input: {
       };
     },
     paymentWebhook: webhookSecret === null ? null : (rawBody, signature) => handlePaymentWebhook(deps, webhookSecret, rawBody, signature),
+    async onAbuse(event) {
+      if (token === null) return;
+      await notifyAbuseEvent(deps, event);
+    },
     async notifyAdmins(text) {
       if (token === null) return;
       for (const id of await adminIds(deps).catch(() => deps.config.adminIds)) {
