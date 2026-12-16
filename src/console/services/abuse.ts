@@ -1,6 +1,6 @@
 // Abuse control service — the one entry point the Telegram bot and the web console both use,
 // so every ban, unban, budget and policy change is the same operation on the same rows.
-import type { AbuseRepository, SuspendedKey, SuspensionEvent, UnbanResult, UsageRow } from "../../persistence/repositories/abuse.js";
+import type { AbuseRepository, SuspendedKey, SuspensionEvent, TokenEvent, TokenKeyRow, UnbanResult, UsageRow } from "../../persistence/repositories/abuse.js";
 import type { AbuseMonitor } from "../../runtime/abuse/monitor.js";
 import { jakartaDay, type AbusePolicy } from "../../runtime/abuse/policy.js";
 
@@ -10,7 +10,11 @@ export type AbuseActor = { readonly kind: "admin"; readonly id: string } | { rea
 /** Notification for bot/console listeners after a manual change. */
 export type AbuseNotice =
   | { readonly type: "unbanned"; readonly apiKeyId: string; readonly actor: AbuseActor; readonly selfUnbansUsed: number }
-  | { readonly type: "suspended_manual"; readonly apiKeyId: string; readonly adminId: string; readonly detail: string };
+  | { readonly type: "suspended_manual"; readonly apiKeyId: string; readonly adminId: string; readonly detail: string }
+  | { readonly type: "tokens_added"; readonly apiKeyId: string; readonly adminId: string; readonly delta: number; readonly quota: number; readonly used: number };
+
+/** Largest single token adjustment, a guard against typos (100 billion). */
+const MAX_TOKEN_DELTA = 100_000_000_000;
 
 /** Everything the abuse pages show. */
 export interface AbuseOverview {
@@ -187,6 +191,59 @@ export function createAbuseService(input: {
       const [owner, label] = await Promise.all([input.repo.ownerOf(apiKeyId), input.repo.keyLabel(apiKeyId)]);
       if (label === null) return null;
       return { ownerTelegramId: owner, ...label, selfUnbanMax: input.monitor.currentPolicy().selfUnbanMax };
+    },
+
+    /**
+     * Drops cached state so the next request reads the key again (after a purchase or renewal).
+     *
+     * @param apiKeyId Key id.
+     */
+    invalidate(apiKeyId: string): void {
+      input.monitor.invalidate(apiKeyId);
+    },
+
+    /** @returns Token-metered keys (lowest balance first) and recent balance changes. */
+    async tokens(): Promise<{ readonly keys: readonly TokenKeyRow[]; readonly events: readonly TokenEvent[] }> {
+      const [keys, events] = await Promise.all([input.repo.listTokenKeys(200), input.repo.listTokenEvents(50)]);
+      // Live use includes counts not yet flushed.
+      return { keys: keys.map((row) => ({ ...row, tokenUsed: input.monitor.tokenBalance(row.apiKeyId)?.used ?? row.tokenUsed })), events };
+    },
+
+    /**
+     * Adds tokens to a key (negative removes). A key that was unlimited becomes token-metered.
+     *
+     * @param apiKeyId Key id.
+     * @param delta Tokens to add.
+     * @param adminId Admin identifier (Telegram id or `console`).
+     * @returns New quota and use, or null when the key does not exist.
+     */
+    async addTokens(apiKeyId: string, delta: number, adminId: string): Promise<{ readonly quota: number; readonly used: number } | null> {
+      if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > MAX_TOKEN_DELTA) throw new Error("tokens must be a whole number, not zero, at most 100 billion");
+      const result = await input.repo.addTokens(apiKeyId, delta, { reason: "admin", actor: `admin:${adminId}` });
+      input.monitor.invalidate(apiKeyId);
+      if (result !== null) input.onNotice?.({ type: "tokens_added", apiKeyId, adminId, delta, ...result });
+      return result;
+    },
+
+    /**
+     * Turns a token key into an unlimited one.
+     *
+     * @param apiKeyId Key id.
+     * @param adminId Admin identifier.
+     */
+    async makeUnlimited(apiKeyId: string, adminId: string): Promise<void> {
+      await input.repo.makeUnlimited(apiKeyId, `admin:${adminId}`);
+      input.monitor.invalidate(apiKeyId);
+    },
+
+    /**
+     * Live token balance for a key.
+     *
+     * @param apiKeyId Key id.
+     * @returns Quota and use, or null when not token-metered or not loaded yet.
+     */
+    tokenBalance(apiKeyId: string): { readonly quota: number; readonly used: number } | null {
+      return input.monitor.tokenBalance(apiKeyId);
     },
 
     /**

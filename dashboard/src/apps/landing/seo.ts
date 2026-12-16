@@ -25,7 +25,7 @@ export function landingStaticHtml(): string {
   return `<main class="seo-static" id="konten">
 <h1>Oh My Omop Router Gateway: ${esc(t.heroTitle[0])} ${esc(t.heroTitle[1])}</h1>
 <p>${esc(t.heroBody)}</p>
-<p>API key AI dengan token unlimited, dibayar per paket lewat QRIS dan dikirim lewat Telegram. Satu key untuk banyak model AI dari banyak provider, dengan jalur cadangan otomatis saat satu provider gagal.</p>
+<p>API key AI dengan paket unlimited atau per token, dibayar per paket lewat QRIS dan dikirim lewat Telegram. Satu key untuk banyak model AI dari banyak provider, dengan jalur cadangan otomatis saat satu provider gagal.</p>
 <p><a href="${BOT_URL}">${esc(t.buyTelegram)}</a> · <a href="#panduan">${esc(t.heroGuide)}</a> · <a href="/llms.txt">llms.txt</a></p>
 <section id="harga"><h2>${esc(t.pricing.title)}</h2><p>${esc(t.pricing.body)} ${esc(t.pricing.note)}</p></section>
 <section id="cara-beli"><h2>${esc(t.buy.title)}</h2><p>${esc(t.buy.body)}</p><ol>${steps}</ol></section>
@@ -61,7 +61,7 @@ export function landingJsonLd(): string {
       documentation: `${SITE_ORIGIN}/llms.txt`,
       provider: { "@id": `${SITE_ORIGIN}/#org` },
       termsOfService: `${SITE_ORIGIN}/`,
-      keywords: "AI API gateway, OpenAI compatible API, Anthropic compatible API, API key AI, token unlimited, Claude Code, LLM router",
+      keywords: "AI API gateway, OpenAI compatible API, Anthropic compatible API, API key AI, token unlimited, API per token, Claude Code, LLM router",
     },
     {
       "@type": "FAQPage",

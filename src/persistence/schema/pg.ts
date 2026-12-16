@@ -79,6 +79,9 @@ export const apiKeys = pgTable(
     suspendDetail: text("suspend_detail"),
     selfUnbanCount: integer("self_unban_count").notNull().default(0),
     suspendGraceDay: date("suspend_grace_day", { mode: "string" }),
+    tokenQuota: bigint("token_quota", { mode: "number" }),
+    tokenUsed: bigint("token_used", { mode: "number" }).notNull().default(0),
+    tokenNotice: integer("token_notice").notNull().default(0),
   },
   (t) => [
     index("idx_api_keys_hash").on(t.keyHash),
@@ -662,6 +665,8 @@ export const storePackages = pgTable("store_packages", {
   maxConcurrent: integer("max_concurrent").notNull(),
   rateLimitRpm: integer("rate_limit_rpm"),
   maxIps: integer("max_ips"),
+  kind: text("kind").notNull().default("unlimited"),
+  tokenQuota: bigint("token_quota", { mode: "number" }),
   active: boolean("active").notNull().default(true),
   recommended: boolean("recommended").notNull().default(false),
   sortOrder: integer("sort_order").notNull().default(100),

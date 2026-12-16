@@ -11,6 +11,34 @@ export interface KeyAbuseState {
   readonly suspended: boolean;
   readonly graceDay: string | null;
   readonly usedToday: number;
+  /** Prepaid token balance; null when the key is not token-metered. */
+  readonly tokenQuota: number | null;
+  /** Weighted tokens spent so far, durable. */
+  readonly tokenUsed: number;
+}
+
+/** A token-metered key with its balance. */
+export interface TokenKeyRow {
+  readonly apiKeyId: string;
+  readonly keyPrefix: string;
+  readonly telegramId: number | null;
+  readonly username: string | null;
+  readonly packageName: string | null;
+  readonly tokenQuota: number;
+  readonly tokenUsed: number;
+  readonly expiresAt: string | null;
+}
+
+/** One change to a key's token balance. */
+export interface TokenEvent {
+  readonly id: number;
+  readonly apiKeyId: string;
+  readonly keyPrefix: string | null;
+  readonly delta: number;
+  readonly quotaAfter: number | null;
+  readonly reason: string;
+  readonly actor: string;
+  readonly createdAt: string;
 }
 
 /** Usage increments for one key and day, flushed in batches. */
@@ -104,11 +132,11 @@ export function createAbuseRepository(pool: PostgresPool) {
      * @returns The state, or null when the key does not exist.
      */
     async loadKeyState(apiKeyId: string, today: string): Promise<KeyAbuseState | null> {
-      const row = (await q`SELECT a.fair_use_daily_tokens, a.suspended_at, a.suspend_grace_day, COALESCE(u.weighted_tokens, 0) AS used
+      const row = (await q`SELECT a.fair_use_daily_tokens, a.suspended_at, a.suspend_grace_day, a.token_quota, a.token_used, COALESCE(u.weighted_tokens, 0) AS used
         FROM api_keys a LEFT JOIN key_usage_daily u ON u.api_key_id = a.id AND u.day = ${today}::date
         WHERE a.id = ${apiKeyId}`)[0];
       if (row === undefined) return null;
-      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used) };
+      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used), tokenQuota: intOrNull(row.token_quota), tokenUsed: int(row.token_used) };
     },
 
     /**
@@ -128,6 +156,7 @@ export function createAbuseRepository(pool: PostgresPool) {
             cached_tokens = key_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
             requests = key_usage_daily.requests + EXCLUDED.requests,
             rejected = key_usage_daily.rejected + EXCLUDED.rejected`;
+        if (d.weighted > 0) await q`UPDATE api_keys SET token_used = token_used + ${d.weighted} WHERE id = ${d.apiKeyId}`;
       }
     },
 
@@ -144,6 +173,86 @@ export function createAbuseRepository(pool: PostgresPool) {
         ON CONFLICT (api_key_id, day) DO UPDATE SET warned = true WHERE key_usage_daily.warned = false
         RETURNING api_key_id`;
       return rows.length > 0;
+    },
+
+    /**
+     * Claims a token balance notice (1 running low, 2 used up); each level is sent once per top-up.
+     *
+     * @param apiKeyId Key id.
+     * @param level Notice level.
+     * @returns True only for the first caller.
+     */
+    async claimTokenNotice(apiKeyId: string, level: 1 | 2): Promise<boolean> {
+      const rows = await q`UPDATE api_keys SET token_notice = ${level} WHERE id = ${apiKeyId} AND token_quota IS NOT NULL AND token_notice < ${level} RETURNING id`;
+      return rows.length > 0;
+    },
+
+    /**
+     * Adds (or with a negative delta removes) prepaid tokens. A key that was not token-metered
+     * becomes token-metered starting from zero use. The balance never goes below zero.
+     *
+     * @param apiKeyId Key id.
+     * @param delta Tokens to add.
+     * @param input Reason, actor and optional order.
+     * @returns The new quota, or null when the key does not exist.
+     */
+    async addTokens(apiKeyId: string, delta: number, input: { readonly reason: string; readonly actor: string; readonly orderId?: string | null }): Promise<{ readonly quota: number; readonly used: number } | null> {
+      return (await pool.begin(async (tx) => {
+        const t = tx as unknown as Query;
+        const row = (await t`UPDATE api_keys SET
+            token_used = CASE WHEN token_quota IS NULL THEN 0 ELSE token_used END,
+            token_quota = GREATEST(0, COALESCE(token_quota, 0) + ${delta}),
+            token_notice = 0,
+            fair_use_daily_tokens = NULL
+          WHERE id = ${apiKeyId} RETURNING token_quota, token_used`)[0];
+        if (row === undefined) return null;
+        await t`INSERT INTO key_token_events (api_key_id, delta, quota_after, reason, actor, order_id) VALUES (${apiKeyId}, ${delta}, ${int(row.token_quota)}, ${input.reason}, ${input.actor}, ${input.orderId ?? null})`;
+        return { quota: int(row.token_quota), used: int(row.token_used) };
+      })) as { quota: number; used: number } | null;
+    },
+
+    /**
+     * Turns a token-metered key into an unlimited one.
+     *
+     * @param apiKeyId Key id.
+     * @param actor Who did it.
+     */
+    async makeUnlimited(apiKeyId: string, actor: string): Promise<void> {
+      await pool.begin(async (tx) => {
+        const t = tx as unknown as Query;
+        const rows = await t`UPDATE api_keys SET token_quota = NULL, token_notice = 0 WHERE id = ${apiKeyId} AND token_quota IS NOT NULL RETURNING id`;
+        if (rows.length > 0) await t`INSERT INTO key_token_events (api_key_id, delta, quota_after, reason, actor) VALUES (${apiKeyId}, 0, NULL, 'unlimited', ${actor})`;
+      });
+    },
+
+    /**
+     * Lists token-metered keys, the lowest remaining balance first.
+     *
+     * @param limit Max rows.
+     * @returns Keys with balances.
+     */
+    async listTokenKeys(limit = 100): Promise<TokenKeyRow[]> {
+      const rows = await q`SELECT a.id, a.key_prefix, a.token_quota, a.token_used, k.telegram_id, k.package_name, k.expires_at, u.username
+        FROM api_keys a LEFT JOIN store_keys k ON k.api_key_id = a.id AND k.deleted_at IS NULL LEFT JOIN telegram_users u ON u.telegram_id = k.telegram_id
+        WHERE a.token_quota IS NOT NULL AND a.revoked_at IS NULL ORDER BY (a.token_quota - a.token_used) ASC LIMIT ${limit}`;
+      return rows.map((r) => ({
+        apiKeyId: String(r.id), keyPrefix: String(r.key_prefix), telegramId: intOrNull(r.telegram_id), username: textOrNull(r.username), packageName: textOrNull(r.package_name),
+        tokenQuota: int(r.token_quota), tokenUsed: int(r.token_used), expiresAt: r.expires_at === null || r.expires_at === undefined ? null : iso(r.expires_at),
+      }));
+    },
+
+    /**
+     * Lists recent token balance changes.
+     *
+     * @param limit Max rows.
+     * @returns Events, newest first.
+     */
+    async listTokenEvents(limit = 50): Promise<TokenEvent[]> {
+      const rows = await q`SELECT e.*, a.key_prefix FROM key_token_events e LEFT JOIN api_keys a ON a.id = e.api_key_id ORDER BY e.id DESC LIMIT ${limit}`;
+      return rows.map((r) => ({
+        id: int(r.id), apiKeyId: String(r.api_key_id), keyPrefix: textOrNull(r.key_prefix), delta: int(r.delta), quotaAfter: intOrNull(r.quota_after),
+        reason: String(r.reason), actor: String(r.actor), createdAt: iso(r.created_at),
+      }));
     },
 
     /**

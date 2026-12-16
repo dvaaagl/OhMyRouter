@@ -60,6 +60,7 @@ export async function showAbuseHome(deps: BotDeps, target: Target): Promise<void
   await show(deps, target, text, [
     [{ text: `🚫 Ditangguhkan (${overview.suspended.length})`, callback_data: "a:sus", ...(overview.suspended.length > 0 ? { style: "danger" as const } : {}) }, { text: `📉 Abnormal (${overview.abnormal.length})`, callback_data: "a:abn" }],
     [{ text: "📊 Pemakaian hari ini", callback_data: "a:use" }, { text: "🧾 Riwayat", callback_data: "a:abe" }],
+    [{ text: "🎟 Key per token", callback_data: "a:tkk" }],
     [{ text: "⚙️ Aturan auto-ban", callback_data: "a:abp" }, { text: "🔄 Segarkan", callback_data: "a:ab" }],
     [ADMIN_HOME],
   ]);
@@ -138,6 +139,27 @@ const POLICY_FIELDS: Readonly<Record<string, "autoSuspend" | "warnAt" | "selfUnb
 };
 
 const BUDGET_PRESETS = [1_000_000, 3_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000];
+const TOKEN_PRESETS = [1_000_000, 5_000_000, 10_000_000, 50_000_000, 100_000_000, 500_000_000];
+
+/**
+ * Admin screen listing token keys, lowest balance first.
+ *
+ * @param deps Bot dependencies.
+ * @param target Where to render.
+ */
+export async function showTokenKeys(deps: BotDeps, target: Target): Promise<void> {
+  if (deps.abuse === null) return;
+  const { keys, events } = await deps.abuse.tokens();
+  const lines = keys.slice(0, 20).map((row) => {
+    const left = Math.max(0, row.tokenQuota - row.tokenUsed);
+    return `${left <= 0 ? "🔴" : left < row.tokenQuota * 0.1 ? "🟡" : "🟢"} <code>${esc(row.keyPrefix)}…</code> ${row.username === null ? (row.telegramId ?? "") : `@${esc(row.username)}`}\n   sisa <b>${tokens(left)}</b> / ${tokens(row.tokenQuota)}`;
+  });
+  const recent = events.slice(0, 5).map((event) => `${event.delta >= 0 ? "➕" : "➖"} <code>${esc(event.keyPrefix ?? event.apiKeyId)}…</code> ${event.reason === "unlimited" ? "→ unlimited" : `${event.delta >= 0 ? "+" : ""}${tokens(event.delta)}`} · ${esc(event.reason)} · ${dateTime(event.createdAt)}`);
+  await show(deps, target, `🎟 <b>Key per token</b>\nSaldo terendah di atas.\n${DIV}\n${lines.length === 0 ? "Belum ada key per token." : lines.join("\n")}${recent.length === 0 ? "" : `\n${DIV}\n<b>Perubahan saldo terakhir</b>\n${recent.join("\n")}`}`, [
+    ...keys.slice(0, 8).map((row): InlineButton[] => [{ text: `🎟 ${row.keyPrefix}… · sisa ${tokens(Math.max(0, row.tokenQuota - row.tokenUsed))}`, callback_data: `a:ktk:${row.apiKeyId}` }]),
+    [{ text: "🔄 Segarkan", callback_data: "a:tkk" }, { text: "⬅️ Abuse", callback_data: "a:ab" }],
+  ]);
+}
 
 /**
  * Routes `a:` callbacks that belong to abuse control. Returns false when the action is not one.
@@ -213,6 +235,33 @@ export async function handleAbuseAdminCallback(deps: BotDeps, target: Target, ad
       await rerender(a);
       return true;
     }
+    case "tkk": await showTokenKeys(deps, target); return true;
+    case "ktk": {
+      if (abuse === null || a === undefined) return true;
+      const info = await abuse.describe(a);
+      const balance = abuse.tokenBalance(a);
+      await show(deps, target, `🎟 <b>Saldo token key</b> <code>${esc(info?.keyPrefix ?? a)}…</code>\n${balance === null ? "Key ini unlimited (atau belum dipakai sejak restart). Menambah token menjadikannya key per token, mulai dari pemakaian nol." : `Sisa <b>${tokens(Math.max(0, balance.quota - balance.used))}</b> dari ${tokens(balance.quota)}.`}\n\nPilih jumlah yang ditambahkan:`, [
+        ...[TOKEN_PRESETS.slice(0, 3), TOKEN_PRESETS.slice(3)].map((row) => row.map((value): InlineButton => ({ text: `+${tokens(value)}`, callback_data: `a:ktkS:${a}:${value}` }))),
+        [{ text: "−1M", callback_data: `a:ktkS:${a}:-1000000` }, { text: "−10M", callback_data: `a:ktkS:${a}:-10000000` }],
+        [{ text: "♾ Jadikan unlimited", callback_data: `a:kunl:${a}` }],
+        [{ text: "⬅️ Kembali", callback_data: info?.ownerTelegramId == null ? "a:tkk" : `a:u:${info.ownerTelegramId}` }],
+      ]);
+      return true;
+    }
+    case "ktkS": {
+      if (abuse === null || a === undefined || b === undefined) return true;
+      const result = await abuse.addTokens(a, Number(b), String(adminId)).catch(() => null);
+      await toast(deps, target, result === null ? "Gagal mengubah saldo" : `Saldo: ${tokens(Math.max(0, result.quota - result.used))} / ${tokens(result.quota)}`, result === null);
+      await rerender(a);
+      return true;
+    }
+    case "kunl": {
+      if (abuse === null || a === undefined) return true;
+      await abuse.makeUnlimited(a, String(adminId));
+      await toast(deps, target, "Key sekarang unlimited");
+      await rerender(a);
+      return true;
+    }
     case "kur": {
       if (abuse === null || a === undefined) return true;
       await abuse.resetSelfUnbans(a);
@@ -235,7 +284,8 @@ export function adminKeyAbuseButtons(key: { readonly apiKeyId: string; readonly 
   return [
     key.suspended ? { text: `🔓 Unban ${key.keyPrefix}…`, callback_data: `a:unb:${key.apiKeyId}`, style: "success" } : { text: `⛔ Suspend ${key.keyPrefix}…`, callback_data: `a:ksus:${key.apiKeyId}`, style: "danger" },
     { text: "📏 Batas", callback_data: `a:kfu:${key.apiKeyId}` },
-    { text: "♻️ Reset unban", callback_data: `a:kur:${key.apiKeyId}` },
+    { text: "🎟 Token", callback_data: `a:ktk:${key.apiKeyId}` },
+    { text: "♻️ Unban", callback_data: `a:kur:${key.apiKeyId}` },
   ];
 }
 
@@ -311,6 +361,23 @@ export async function notifyAbuseEvent(deps: BotDeps, event: AbuseEvent | AbuseN
         await send(deps, owner, `🚫 <b>Key ditangguhkan</b>\n<code>${prefix}…</code>\n\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\n\n${left > 0 ? `Kamu bisa membuka blokir sendiri, sisa <b>${left}x</b>. Pakai sesuai batas paketmu supaya tidak ditangguhkan lagi.` : "Jatah unban mandiri habis. Hubungi admin untuk membuka key ini."}`, buyerButtons).catch(() => undefined);
       }
       await notifyAdmins(deps, `🚨 <b>${event.type === "suspended" ? "Auto-ban" : "Suspend manual"}</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`}\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\nUnban mandiri ${info.selfUnbanCount}/${info.selfUnbanMax}`, adminButtons);
+      return;
+    }
+    case "tokens_low": {
+      if (owner === null) return;
+      await send(deps, owner, `${E.warn} <b>Saldo token hampir habis</b>\n<code>${prefix}…</code> sisa <b>${tokens(Math.max(0, event.quota - event.used))}</b> dari ${tokens(event.quota)} token.\n\nIsi ulang supaya tidak terputus.`, [[{ text: "🎟 Isi ulang token", callback_data: `k:renew:${event.apiKeyId}`, style: "success" }]]).catch(() => undefined);
+      return;
+    }
+    case "tokens_exhausted": {
+      if (owner !== null) {
+        await send(deps, owner, `🎟 <b>Saldo token habis</b>\n<code>${prefix}…</code> sudah memakai ${tokens(event.quota)} token. Key menolak request sampai diisi ulang; sisa masa aktif tetap.`, [[{ text: "🎟 Isi ulang token", callback_data: `k:renew:${event.apiKeyId}`, style: "success" }], [{ text: "🔑 Key saya", callback_data: "k:list" }]]).catch(() => undefined);
+      }
+      await notifyAdmins(deps, `🎟 <b>Saldo token habis</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`} · ${tokens(event.quota)} token terpakai`, [[{ text: "🎟 Atur saldo", callback_data: `a:ktk:${event.apiKeyId}` }, ...(owner === null ? [] : [{ text: "👤 Pembeli", callback_data: `a:u:${owner}` }])]]);
+      return;
+    }
+    case "tokens_added": {
+      if (owner === null || event.delta <= 0) return;
+      await send(deps, owner, `${E.ok} <b>Saldo token ditambah admin</b>\n<code>${prefix}…</code> +${tokens(event.delta)} token. Sisa sekarang <b>${tokens(Math.max(0, event.quota - event.used))}</b>.`, [[{ text: "🔑 Key saya", callback_data: "k:list" }]]).catch(() => undefined);
       return;
     }
     case "warned": {

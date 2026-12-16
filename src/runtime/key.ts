@@ -83,6 +83,9 @@ function admissionError(kind: ApiKeyAdmissionErrorShape["kind"], message: string
 /** Message for a suspended key; the buyer can lift it from the Telegram bot. */
 export const KEY_SUSPENDED_MESSAGE = "API key suspended for exceeding fair use. Open the Telegram bot (Key saya) to unban, or contact the admin.";
 
+/** Message for a token key whose prepaid balance is used up. */
+export const TOKENS_EXHAUSTED_MESSAGE = "API key token balance is used up. Top up from the Telegram bot (Key saya → Isi ulang token).";
+
 /**
  * Converts admission usage into fair-use metering input.
  *
@@ -107,6 +110,7 @@ export class ApiKeyAdmission {
     this.evict(now);
     const verdict = this.abuse?.check(key.id) ?? { action: "allow" as const };
     if (verdict.action === "suspended") throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
+    if (verdict.action === "exhausted") throw admissionError("quota_exceeded", TOKENS_EXHAUSTED_MESSAGE);
     if (verdict.action === "throttle") {
       const hours = Math.max(1, Math.ceil(verdict.retryAfterMs / 3_600_000));
       throw admissionError("quota_exceeded", `API key daily fair-use quota reached. It resets at 00:00 WIB (in about ${hours}h).`);

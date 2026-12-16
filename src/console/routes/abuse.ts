@@ -64,6 +64,32 @@ export function registerAbuseRoutes(app: Elysia, deps: ConsoleDependencies): voi
     return jsonResponse({ ok: true });
   });
 
+  routes.get("/console/api/abuse/tokens", async () => {
+    const abuse = service();
+    if (abuse === undefined) return unavailable();
+    return jsonResponse(await abuse.tokens());
+  });
+
+  routes.post("/console/api/abuse/keys/:id/tokens", async (ctx) => {
+    const abuse = service();
+    if (abuse === undefined) return unavailable();
+    const delta = bodyOf(ctx).delta;
+    if (typeof delta !== "number") return errorResponse(400, "invalid_request", "delta must be a number");
+    try {
+      const result = await abuse.addTokens(idOf(ctx), delta, CONSOLE_ACTOR);
+      return result === null ? errorResponse(404, "invalid_request", "key not found") : jsonResponse({ ok: true, ...result });
+    } catch (error) {
+      return errorResponse(400, "invalid_request", error instanceof Error ? error.message : "invalid delta");
+    }
+  });
+
+  routes.post("/console/api/abuse/keys/:id/unlimited", async (ctx) => {
+    const abuse = service();
+    if (abuse === undefined) return unavailable();
+    await abuse.makeUnlimited(idOf(ctx), CONSOLE_ACTOR);
+    return jsonResponse({ ok: true });
+  });
+
   routes.put("/console/api/abuse/policy", async (ctx) => {
     const abuse = service();
     if (abuse === undefined) return unavailable();

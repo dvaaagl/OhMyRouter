@@ -19,13 +19,19 @@ import {
 /** Something the bot and console should hear about. */
 export type AbuseEvent =
   | { readonly type: "suspended"; readonly apiKeyId: string; readonly reason: SuspendReason; readonly detail: string }
-  | { readonly type: "warned"; readonly apiKeyId: string; readonly used: number; readonly budget: number };
+  | { readonly type: "warned"; readonly apiKeyId: string; readonly used: number; readonly budget: number }
+  | { readonly type: "tokens_low"; readonly apiKeyId: string; readonly used: number; readonly quota: number }
+  | { readonly type: "tokens_exhausted"; readonly apiKeyId: string; readonly used: number; readonly quota: number };
 
 /** Admission verdict from the monitor. */
 export type AbuseVerdict =
   | { readonly action: "allow" }
   | { readonly action: "suspended" }
+  | { readonly action: "exhausted"; readonly used: number; readonly quota: number }
   | { readonly action: "throttle"; readonly retryAfterMs: number };
+
+/** Share of a token balance at which the buyer is told it is running low. */
+const TOKEN_LOW_AT = 0.9;
 
 interface KeyState {
   day: string;
@@ -33,6 +39,10 @@ interface KeyState {
   budget: number | null;
   suspended: boolean;
   graceDay: string | null;
+  /** Prepaid token balance; null = not token-metered. */
+  tokenQuota: number | null;
+  /** Durable lifetime token use at load time, plus flushes that landed since. */
+  tokenBase: number;
   loaded: boolean;
   loading: boolean;
   loadedAt: number;
@@ -70,6 +80,9 @@ export class AbuseMonitor {
   private readonly pending = new Map<string, PendingDelta>();
   /** Counts being written right now, still part of today's total until the write lands. */
   private readonly inflight = new Map<string, number>();
+  /** Unflushed and in-flight weighted tokens per key, across days, for token balances. */
+  private readonly keyPending = new Map<string, number>();
+  private readonly keyInflight = new Map<string, number>();
   private policy: AbusePolicy = DEFAULT_ABUSE_POLICY;
   private policyLoadedAt = 0;
   private policyLoading = false;
@@ -115,6 +128,15 @@ export class AbuseMonitor {
     const state = this.stateFor(apiKeyId, now);
     if (state.suspended) return { action: "suspended" };
     if (!state.loaded) return { action: "allow" };
+    if (state.tokenQuota !== null) {
+      // Token keys are billed by balance only; daily fair use does not apply to them.
+      const spent = this.tokensSpent(apiKeyId, state);
+      if (spent >= state.tokenQuota) {
+        this.notifyTokens(apiKeyId, 2, spent, state.tokenQuota);
+        return { action: "exhausted", used: spent, quota: state.tokenQuota };
+      }
+      return { action: "allow" };
+    }
     const today = jakartaDay(now);
     const decision = decideQuota({ budget: state.budget, used: this.used(apiKeyId, state), today, graceDay: state.graceDay, autoSuspend: this.policy.autoSuspend, now });
     if (decision.action === "allow") return decision;
@@ -169,7 +191,14 @@ export class AbuseMonitor {
       requests: 1,
       rejected: 0,
     });
-    if (!state.loaded || state.budget === null) return;
+    if (!state.loaded) return;
+    if (state.tokenQuota !== null) {
+      const spent = this.tokensSpent(apiKeyId, state);
+      if (spent >= state.tokenQuota) this.notifyTokens(apiKeyId, 2, spent, state.tokenQuota);
+      else if (spent >= state.tokenQuota * TOKEN_LOW_AT) this.notifyTokens(apiKeyId, 1, spent, state.tokenQuota);
+      return;
+    }
+    if (state.budget === null) return;
     const after = before + weighted;
     if (crossedWarning(before, after, state.budget, this.policy.warnAt)) {
       const budget = state.budget;
@@ -208,6 +237,18 @@ export class AbuseMonitor {
     return this.used(apiKeyId, state);
   }
 
+  /**
+   * Live token balance of a key, including unflushed use.
+   *
+   * @param apiKeyId Key id.
+   * @returns Quota and use, or null when the key is not loaded or not token-metered.
+   */
+  public tokenBalance(apiKeyId: string): { readonly quota: number; readonly used: number } | null {
+    const state = this.states.get(apiKeyId);
+    if (state === undefined || !state.loaded || state.tokenQuota === null) return null;
+    return { quota: state.tokenQuota, used: this.tokensSpent(apiKeyId, state) };
+  }
+
   /** Writes pending usage to Postgres. Safe to call concurrently. */
   public async flush(): Promise<void> {
     if (this.flushing !== null) return this.flushing;
@@ -222,12 +263,17 @@ export class AbuseMonitor {
       this.inflight.set(slot, (this.inflight.get(slot) ?? 0) + delta.weighted);
     }
     this.pending.clear();
+    for (const [apiKeyId, weighted] of this.keyPending) this.keyInflight.set(apiKeyId, (this.keyInflight.get(apiKeyId) ?? 0) + weighted);
+    this.keyPending.clear();
     const settleInflight = (): void => {
       for (const delta of batch) {
         const slot = `${delta.day}|${delta.apiKeyId}`;
         const left = (this.inflight.get(slot) ?? 0) - delta.weighted;
         if (left <= 0) this.inflight.delete(slot);
         else this.inflight.set(slot, left);
+        const keyLeft = (this.keyInflight.get(delta.apiKeyId) ?? 0) - delta.weighted;
+        if (keyLeft <= 0) this.keyInflight.delete(delta.apiKeyId);
+        else this.keyInflight.set(delta.apiKeyId, keyLeft);
       }
     };
     this.flushing = (async () => {
@@ -236,7 +282,18 @@ export class AbuseMonitor {
         settleInflight();
         for (const delta of batch) {
           const state = this.states.get(delta.apiKeyId);
-          if (state === undefined || !state.loaded || state.day !== delta.day) continue;
+          if (state === undefined || !state.loaded) continue;
+          if (state.loadedAt < startedAt) {
+            // Lifetime token use counts every day's usage.
+            state.tokenBase += delta.weighted;
+            if (state.day !== delta.day) continue;
+          } else if (state.day !== delta.day) {
+            // Another day's counts only matter here for a token balance, which that read may hold.
+            if (state.tokenQuota === null) continue;
+            state.loaded = false;
+            if (!state.loading) this.load(delta.apiKeyId, state, state.day);
+            continue;
+          }
           // A base read before this write lacks these counts; one read during it may already
           // hold them, so that state reloads instead of guessing.
           if (state.loadedAt < startedAt) state.base += delta.weighted;
@@ -262,7 +319,18 @@ export class AbuseMonitor {
     return state.base + (this.pending.get(slot)?.weighted ?? 0) + (this.inflight.get(slot) ?? 0);
   }
 
+  private tokensSpent(apiKeyId: string, state: KeyState): number {
+    return state.tokenBase + (this.keyPending.get(apiKeyId) ?? 0) + (this.keyInflight.get(apiKeyId) ?? 0);
+  }
+
+  private notifyTokens(apiKeyId: string, level: 1 | 2, used: number, quota: number): void {
+    void this.options.repo.claimTokenNotice(apiKeyId, level)
+      .then((first) => { if (first) this.options.onEvent?.({ type: level === 2 ? "tokens_exhausted" : "tokens_low", apiKeyId, used, quota }); })
+      .catch(() => undefined);
+  }
+
   private addPending(day: string, apiKeyId: string, delta: PendingDelta): void {
+    if (delta.weighted > 0) this.keyPending.set(apiKeyId, (this.keyPending.get(apiKeyId) ?? 0) + delta.weighted);
     const slot = `${day}|${apiKeyId}`;
     const current = this.pending.get(slot);
     if (current === undefined) {
@@ -288,7 +356,7 @@ export class AbuseMonitor {
     }
     if (state === undefined) {
       if (this.states.size >= MAX_STATES) this.evict(now);
-      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), lastSeen: now };
+      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, tokenQuota: null, tokenBase: 0, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), lastSeen: now };
       this.states.set(apiKeyId, state);
     }
     state.lastSeen = now;
@@ -306,6 +374,8 @@ export class AbuseMonitor {
           state.budget = loaded.budget;
           state.suspended = state.suspended || loaded.suspended;
           state.graceDay = loaded.graceDay;
+          state.tokenQuota = loaded.tokenQuota ?? null;
+          state.tokenBase = loaded.tokenUsed ?? 0;
         }
         state.loaded = true;
         // A read that completed before a flush began cannot contain that flush.
@@ -354,7 +424,7 @@ export class AbuseMonitor {
 
   private evict(now: number): void {
     for (const [apiKeyId, state] of this.states) {
-      if (now - state.lastSeen > STATE_IDLE_MS && !this.pending.has(`${state.day}|${apiKeyId}`)) this.states.delete(apiKeyId);
+      if (now - state.lastSeen > STATE_IDLE_MS && !this.pending.has(`${state.day}|${apiKeyId}`) && !this.keyPending.has(apiKeyId)) this.states.delete(apiKeyId);
     }
   }
 }

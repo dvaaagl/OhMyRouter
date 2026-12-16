@@ -47,11 +47,12 @@ function keyStatus(key: OwnedKey): string {
  * @returns Resolves once shown.
  */
 export async function showHome(deps: BotDeps, target: Target, user: BotUser, admin: boolean): Promise<void> {
-  const [welcome, keys, open, models] = await Promise.all([
+  const [welcome, keys, open, models, packages] = await Promise.all([
     deps.store.getSetting("welcome_text"),
     deps.store.keysOf(user.telegramId),
     deps.store.openOrderOf(user.telegramId),
     Promise.resolve(deps.catalog.list()),
+    deps.store.listPackages(),
   ]);
   const live = keys.filter(running);
   const nearest = [...live].sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))[0];
@@ -60,7 +61,7 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   const showTagline = tagline !== "" && !/^welcome bro/i.test(tagline);
   const head = `${E.wave} Halo, <b>${esc(user.firstName || "kak")}</b>${E.spark}\n${E.rocket} <b>Oh My Omop Router Gateway</b>${showTagline ? `\n<i>${esc(tagline)}</i>` : ""}`;
   const pitch =
-    `<blockquote>${E.infinity} <b>Token unlimited</b> di semua paket\n` +
+    `<blockquote>${offerLine(packages)}\n` +
     `${E.brain} <b>${models.length}</b> model premium dari <b>${providerCount}</b> provider\n` +
     `${E.bolt} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b>\n` +
     `${E.gem} Ganti base URL &amp; key — kodemu yang lama tetap jalan</blockquote>`;
@@ -76,14 +77,30 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   rows.push([KEYS, { text: "🧠 Model", callback_data: "s:models" }]);
   rows.push([{ text: "📈 Trafik live", callback_data: "s:traffic" }, { text: "🎁 Promo", callback_data: "p:list" }]);
   rows.push([ORDERS, { text: "📖 Panduan", callback_data: "g:guide" }]);
-  rows.push([{ text: "🆘 Bantuan", callback_data: "h:help" }, ...(deps.config.botUsername === null ? [] : [{ text: "📤 Bagikan", url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${deps.config.botUsername}`)}&text=${encodeURIComponent("Satu API key untuk banyak model AI, token unlimited.")}` }])]);
+  rows.push([{ text: "🆘 Bantuan", callback_data: "h:help" }, ...(deps.config.botUsername === null ? [] : [{ text: "📤 Bagikan", url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${deps.config.botUsername}`)}&text=${encodeURIComponent("Satu API key untuk banyak model AI, kompatibel OpenAI & Anthropic.")}` }])]);
   if (isPublicUrl(deps.config.publicOrigin)) rows.push([{ text: "🌐 Website", url: deps.config.publicOrigin }]);
   if (admin) rows.push([{ text: "🛠 Panel penjual", callback_data: "a:home", style: "primary" }]);
   await show(deps, target, body, rows);
 }
 
+/** What kinds of package are on sale, in one line. */
+function offerLine(packages: readonly StorePackage[]): string {
+  const hasToken = packages.some((pkg) => pkg.kind === "token");
+  const hasUnlimited = packages.some((pkg) => pkg.kind !== "token");
+  if (hasToken && hasUnlimited) return `${E.infinity} Paket <b>unlimited</b> atau 🎟 <b>per token</b> — pilih sesuai kebutuhan`;
+  if (hasToken) return "🎟 Paket <b>per token</b> — bayar sesuai saldo, isi ulang kapan saja";
+  return `${E.infinity} Paket <b>unlimited</b> — bebas pakai sampai masa aktif habis`;
+}
+
+/** The billing line of a package card. */
+function packageTerms(pkg: StorePackage): string {
+  if (pkg.kind === "token" && pkg.tokenQuota !== null) return `🎟 Saldo <b>${tokens(pkg.tokenQuota)} token</b> — pakai sampai habis, sisa saldo terbawa saat isi ulang`;
+  return `${E.infinity} <b>Unlimited</b> — bebas pakai sampai masa aktif habis${pkg.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(pkg.fairUseDailyTokens)} token/hari)`}`;
+}
+
 /** A short "best for" hint derived from a package's terms. */
 function packageTagline(pkg: StorePackage): string {
+  if (pkg.kind === "token") return "Cocok kalau pemakaianmu tidak tentu — bayar sesuai yang dipakai";
   if (pkg.maxConcurrent >= 20) return "Cocok untuk burst & banyak request sekaligus";
   if (pkg.activeDays >= 14) return "Cocok untuk pemakaian harian jangka panjang";
   return "Cocok untuk coba-coba & proyek singkat";
@@ -93,8 +110,8 @@ function packageCard(pkg: StorePackage, detailed = false): string {
   const badge = pkg.recommended ? `${E.crown} <b>${esc(pkg.name)}</b>  ·  <b>${idr(pkg.priceIdr)}</b>  ${E.fire}<i>paling laris</i>` : `${E.gem} <b>${esc(pkg.name)}</b>  ·  <b>${idr(pkg.priceIdr)}</b>`;
   const rate = perDay(pkg.priceIdr, pkg.activeDays);
   const spec =
-    `${E.infinity} Token <b>unlimited</b> — tanpa batas pemakaian\n` +
-    `${E.calendar} Aktif <b>${pkg.activeDays} hari</b>${rate === "" ? "" : ` · ${rate}`}\n` +
+    `${packageTerms(pkg)}\n` +
+    `${E.calendar} ${pkg.kind === "token" ? "Berlaku" : "Aktif"} <b>${pkg.activeDays} hari</b>${rate === "" || pkg.kind === "token" ? "" : ` · ${rate}`}\n` +
     `${E.bolt} <b>${pkg.maxConcurrent}</b> request paralel${pkg.maxIps === null ? "" : `\n${E.globe} Maksimal <b>${pkg.maxIps}</b> IP aktif`}`;
   return `${badge}\n<i>${packageTagline(pkg)}</i>${detailed ? "\n" : ""}\n${spec}`;
 }
@@ -103,11 +120,11 @@ async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | 
   const packages = await deps.store.listPackages();
   if (packages.length === 0) return show(deps, target, `${E.buy} <b>Paket</b>\n\nBelum ada paket yang dijual saat ini.`, [[HOME]]);
   const title = renewKeyId === null
-    ? `${E.buy} <b>Pilih paket</b>\n<i>Semua paket token unlimited — yang beda cuma masa aktif &amp; request paralel.</i>`
-    : `${E.renew} <b>Perpanjang key</b>\n<i>Masa aktif ditambahkan ke key yang sama.</i>`;
+    ? `${E.buy} <b>Pilih paket</b>\n<i>♾ Unlimited: bebas pakai sampai masa aktif habis. 🎟 Per token: saldo token, berhenti saat habis.</i>`
+    : `${E.renew} <b>Perpanjang / isi ulang key</b>\n<i>Paket unlimited menambah masa aktif. Paket per token menambah saldo (sisa saldo tetap terbawa) dan masa aktif.</i>`;
   await show(deps, target, `${title}\n\n${packages.map((pkg) => packageCard(pkg)).join(`\n\n${DIV}\n\n`)}`, [
     ...packages.map((pkg): InlineButton[] => [{
-      text: `${pkg.recommended ? "⭐ " : ""}${pkg.name} · ${idr(pkg.priceIdr)}`,
+      text: `${pkg.recommended ? "⭐ " : ""}${pkg.kind === "token" && pkg.tokenQuota !== null ? `🎟 ${tokens(pkg.tokenQuota)} · ` : "♾ "}${pkg.name} · ${idr(pkg.priceIdr)}`,
       callback_data: renewKeyId === null ? `b:pkg:${pkg.id}` : `b:pkg:${pkg.id}:${renewKeyId}`,
       ...(pkg.recommended ? { style: "success" as const } : {}),
     }]),
@@ -131,7 +148,7 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
   const perks =
     `<b>${E.spark} Yang kamu dapat</b>\n` +
     `${E.ok} Akses ${modelCount > 0 ? `<b>${modelCount}</b> model premium` : "<b>semua</b> model aktif"} dengan <b>satu</b> API key\n` +
-    `${E.ok} Token <b>unlimited</b> — tanpa hitung-hitungan token\n` +
+    `${E.ok} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `Saldo <b>${tokens(pkg.tokenQuota)} token</b> (token cache dihitung jauh lebih murah)` : "<b>Unlimited</b> — bebas pakai sampai masa aktif habis"}\n` +
     `${E.ok} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b> (Chat Completions, Responses, Messages)\n` +
     `${E.ok} Key dikirim <b>otomatis &amp; instan</b> ke chat begitu pembayaran masuk\n` +
     `${E.ok} Jalan di Cursor, Cline, OpenCode, SDK resmi, dan tool lain\n` +
@@ -257,9 +274,7 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     `<code>${esc(key.keyPrefix)}…</code>`,
     `${E.gem} Paket ${esc(key.packageName)}`,
     `${E.bolt} ${key.maxConcurrent ?? "-"} request paralel`,
-    key.fairUseDailyTokens === null
-      ? `${E.infinity} Tanpa batas wajar harian`
-      : `📏 Batas wajar: <b>${tokens(deps.abuse?.liveUsage(key.apiKeyId) ?? 0)}</b> / ${tokens(key.fairUseDailyTokens)} token hari ini`,
+    tokenLine(deps, key),
     DIV,
     `${E.calendar} Aktif sampai <b>${dateTime(key.expiresAt)}</b>`,
     ...(live ? [`${bar(Math.min(remaining, 30) / 30)} <b>${remaining} hari</b> lagi`] : []),
@@ -268,6 +283,8 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     `${E.clock} Terakhir dipakai ${dateTime(key.lastUsedAt)}`,
   ];
   const id = key.apiKeyId;
+  const balance = tokenBalanceOf(deps, key);
+  if (balance !== null && balance.left <= 0 && live) lines.splice(1, 0, "", "🎟 <b>Saldo token habis.</b> Key menolak request sampai kamu isi ulang.");
   const blocked = buyerSuspendBlock(key, deps.abuse?.policy().selfUnbanMax ?? 0);
   if (blocked !== null) lines.splice(1, 0, "", blocked.text);
   const manage: InlineButton[][] = live
@@ -281,9 +298,26 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     : [];
   await show(deps, target, lines.join("\n"), [
     ...manage,
-    [{ text: "🔁 Perpanjang", callback_data: `k:renew:${id}`, ...(live ? {} : { style: "success" as const }) }, ...(live ? [{ text: "🗑 Hapus", callback_data: `k:del:${id}`, style: "danger" as const }] : [])],
+    [{ text: balance === null ? "🔁 Perpanjang" : "🎟 Isi ulang token", callback_data: `k:renew:${id}`, ...(live && (balance === null || balance.left > 0) ? {} : { style: "success" as const }) }, ...(live ? [{ text: "🗑 Hapus", callback_data: `k:del:${id}`, style: "danger" as const }] : [])],
     [KEYS, HOME],
   ]);
+}
+
+/** Live token balance of a token key (falls back to the stored use), or null for unlimited keys. */
+function tokenBalanceOf(deps: BotDeps, key: OwnedKey): { readonly quota: number; readonly used: number; readonly left: number } | null {
+  if (key.tokenQuota === null) return null;
+  const live = deps.abuse?.tokenBalance(key.apiKeyId) ?? null;
+  const quota = live?.quota ?? key.tokenQuota;
+  const used = live?.used ?? key.tokenUsed;
+  return { quota, used, left: Math.max(0, quota - used) };
+}
+
+/** The usage-limit line of a key. */
+function tokenLine(deps: BotDeps, key: OwnedKey): string {
+  const balance = tokenBalanceOf(deps, key);
+  if (balance !== null) return `🎟 Sisa token: <b>${tokens(balance.left)}</b> dari ${tokens(balance.quota)}\n${bar(balance.quota === 0 ? 0 : balance.left / balance.quota)}`;
+  if (key.fairUseDailyTokens === null) return `${E.infinity} Unlimited, bebas pakai`;
+  return `${E.infinity} Unlimited · fair use <b>${tokens(deps.abuse?.liveUsage(key.apiKeyId) ?? 0)}</b> / ${tokens(key.fairUseDailyTokens)} token hari ini`;
 }
 
 /** Live-capable per-key usage frame. */
@@ -511,7 +545,7 @@ function showGuide(deps: BotDeps, target: Target, tab: string): Promise<void> {
 async function showHelp(deps: BotDeps, target: Target): Promise<void> {
   const contact = await deps.store.getSetting("support_contact");
   const faq: Array<[string, string, string]> = [
-    [E.infinity, "Apakah token benar-benar unlimited?", "Ya, tidak ada batas token. Yang dibatasi hanya jumlah request paralel dan masa aktif paket."],
+    [E.infinity, "Apa beda paket unlimited dan per token?", "Unlimited: bebas pakai sampai masa aktif habis (beberapa paket punya batas wajar harian untuk mencegah penyalahgunaan). Per token: kamu beli saldo token; key berhenti saat saldo habis dan bisa diisi ulang kapan saja dari menu Key saya, sisa saldo tetap terbawa. Token cache dihitung jauh lebih murah."],
     [E.rocket, "Kapan key saya dikirim?", "Lewat pembayaran otomatis (QRIS gateway) key langsung dikirim begitu pembayaran terdeteksi. Lewat verifikasi manual, key dikirim setelah admin mengecek bukti bayar."],
     [E.brain, "Model apa saja yang bisa dipakai?", "Semua model yang aktif di menu Model — satu key untuk semuanya, kompatibel OpenAI & Anthropic."],
     [E.gear, "Apakah kodeku perlu diubah banyak?", "Tidak. Cukup ganti base URL dan API key. Format OpenAI Chat Completions, Responses, dan Anthropic Messages didukung."],

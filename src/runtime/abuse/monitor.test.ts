@@ -17,7 +17,8 @@ function fakeRepo(db: FakeDb): AbuseRepository {
       const base = db.state.get(id);
       if (base === undefined) return null;
       const used = db.usage.filter((u) => u.apiKeyId === id && u.day === today).reduce((sum, u) => sum + u.weighted, 0);
-      return { ...base, usedToday: base.usedToday + used };
+      const spent = db.usage.filter((u) => u.apiKeyId === id).reduce((sum, u) => sum + u.weighted, 0);
+      return { ...base, usedToday: base.usedToday + used, tokenUsed: base.tokenUsed + spent };
     },
     addUsage: async (deltas: readonly UsageDelta[]) => {
       if (db.failAddUsage) throw new Error("db down");
@@ -34,6 +35,12 @@ function fakeRepo(db: FakeDb): AbuseRepository {
       db.suspended.push({ id, reason: input.reason });
       return true;
     },
+    claimTokenNotice: async (id: string, level: number) => {
+      const slot = `token|${id}|${level}`;
+      if (db.warned.has(slot)) return false;
+      db.warned.add(slot);
+      return true;
+    },
     settings: async () => db.settings,
   } as unknown as AbuseRepository;
 }
@@ -41,7 +48,7 @@ function fakeRepo(db: FakeDb): AbuseRepository {
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setup(state: Partial<KeyAbuseState> = {}, settings: Record<string, string> = {}) {
-  const db: FakeDb = { state: new Map([["k1", { budget: 1_000, suspended: false, graceDay: null, usedToday: 0, ...state }]]), usage: [], suspended: [], settings, failAddUsage: false, warned: new Set() };
+  const db: FakeDb = { state: new Map([["k1", { budget: 1_000, suspended: false, graceDay: null, usedToday: 0, tokenQuota: null, tokenUsed: 0, ...state }]]), usage: [], suspended: [], settings, failAddUsage: false, warned: new Set() };
   let now = Date.parse("2026-12-16T03:00:00Z");
   const events: AbuseEvent[] = [];
   const changed: string[] = [];
@@ -162,5 +169,56 @@ describe("abuse monitor", () => {
     monitor.check("k1");
     await tick();
     expect(monitor.check("k1")).toEqual({ action: "allow" });
+  });
+
+  test("a token key runs until its balance is used up, then is refused without a ban", async () => {
+    const { monitor, db, events } = setup({ budget: 50, tokenQuota: 1_000, tokenUsed: 850 });
+    monitor.check("k1");
+    await tick();
+    expect(monitor.check("k1")).toEqual({ action: "allow" });
+    monitor.recordUsage("k1", { inputTokens: 60, outputTokens: 0, cachedTokens: 0 });
+    await tick();
+    expect(events.filter((e) => e.type === "tokens_low")).toHaveLength(1);
+    // Daily fair use (budget 50) does not apply to token keys.
+    expect(db.suspended).toHaveLength(0);
+    monitor.recordUsage("k1", { inputTokens: 100, outputTokens: 0, cachedTokens: 0 });
+    expect(monitor.check("k1")).toEqual({ action: "exhausted", used: 1_010, quota: 1_000 });
+    expect(monitor.check("k1").action).toBe("exhausted");
+    await tick();
+    expect(events.filter((e) => e.type === "tokens_exhausted")).toHaveLength(1);
+    expect(db.suspended).toHaveLength(0);
+  });
+
+  test("token balance counts unflushed, in-flight and flushed use exactly once", async () => {
+    const { monitor, db } = setup({ tokenQuota: 10_000, tokenUsed: 100 });
+    monitor.check("k1");
+    await tick();
+    monitor.recordUsage("k1", { inputTokens: 200, outputTokens: 0, cachedTokens: 0 });
+    expect(monitor.tokenBalance("k1")).toEqual({ quota: 10_000, used: 300 });
+    const flushing = monitor.flush();
+    expect(monitor.tokenBalance("k1")?.used).toBe(300);
+    await flushing;
+    expect(monitor.tokenBalance("k1")?.used).toBe(300);
+    db.failAddUsage = true;
+    monitor.recordUsage("k1", { inputTokens: 50, outputTokens: 0, cachedTokens: 0 });
+    await monitor.flush();
+    expect(monitor.tokenBalance("k1")?.used).toBe(350);
+    db.failAddUsage = false;
+    await monitor.flush();
+    expect(monitor.tokenBalance("k1")?.used).toBe(350);
+  });
+
+  test("token use across Jakarta midnight still counts against the balance", async () => {
+    const { monitor, setNow } = setup({ tokenQuota: 1_000, tokenUsed: 0 });
+    setNow(Date.parse("2026-12-16T16:59:00Z"));
+    monitor.check("k1");
+    await tick();
+    monitor.recordUsage("k1", { inputTokens: 600, outputTokens: 0, cachedTokens: 0 });
+    setNow(Date.parse("2026-12-16T17:01:00Z"));
+    monitor.check("k1");
+    await tick();
+    monitor.recordUsage("k1", { inputTokens: 500, outputTokens: 0, cachedTokens: 0 });
+    await monitor.flush();
+    expect(monitor.check("k1").action).toBe("exhausted");
   });
 });

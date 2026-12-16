@@ -19,8 +19,15 @@ const PACKAGE_FIELDS: Readonly<Record<string, { readonly label: string; readonly
   parallel: { label: "⚡ Paralel", prompt: "Kirim jumlah request paralel." },
   rpm: { label: "🚦 RPM", prompt: "Kirim batas request per menit. Kirim 0 untuk tanpa batas." },
   ips: { label: "🌐 Batas IP", prompt: "Kirim jumlah IP aktif per key. Kirim 0 untuk tanpa batas." },
-  fairuse: { label: "📏 Batas wajar", prompt: "Kirim batas wajar harian dalam token berbobot, misalnya 5000000 (5 juta). Lewat batas = auto-ban. Kirim 0 untuk tanpa batas." },
+  tokens: { label: "🎟 Jenis / token", prompt: "Kirim jumlah token untuk paket <b>per token</b>, misalnya 10000000 (10 juta). Pembeli bisa pakai sampai saldo habis atau masa aktif lewat.\nKirim <b>0</b> untuk paket <b>unlimited</b> (bebas pakai sampai masa aktif habis)." },
+  fairuse: { label: "📏 Batas wajar", prompt: "Khusus paket unlimited. Kirim batas wajar harian dalam token berbobot, misalnya 5000000 (5 juta). Lewat batas = auto-ban. Kirim 0 untuk benar-benar bebas (tanpa batas harian)." },
 };
+
+/** One-line billing summary of a package. */
+export function packageKindLine(pkg: StorePackage): string {
+  if (pkg.kind === "token" && pkg.tokenQuota !== null) return `🎟 Per token: ${tokens(pkg.tokenQuota)} token`;
+  return pkg.fairUseDailyTokens === null ? "♾ Unlimited, bebas pakai" : `♾ Unlimited, fair use ${tokens(pkg.fairUseDailyTokens)} token/hari`;
+}
 
 async function readiness(deps: BotDeps): Promise<string[]> {
   const [qris, models, packages] = await Promise.all([deps.store.getSetting("qris_file_id"), Promise.resolve(deps.catalog.list()), deps.store.listPackages()]);
@@ -191,15 +198,15 @@ async function rejectOrder(deps: BotDeps, target: Target, orderId: string, reaso
 
 async function showPackages(deps: BotDeps, target: Target): Promise<void> {
   const packages = await deps.store.listPackages(true);
-  await show(deps, target, `${E.buy} <b>Paket</b>\n<i>Perubahan langsung tampil di bot &amp; website.</i>\n${E.infinity} Semua paket token unlimited.`, [
-    ...packages.map((pkg): InlineButton[] => [{ text: `${pkg.active ? "🟢" : "⚪️"}${pkg.recommended ? "⭐" : ""} ${pkg.name} · ${idr(pkg.priceIdr)} · ${pkg.activeDays} hari`, callback_data: `a:pkg:${pkg.id}` }]),
+  await show(deps, target, `${E.buy} <b>Paket</b>\n<i>Perubahan langsung tampil di bot &amp; website.</i>\n♾ Unlimited = bebas pakai sampai masa aktif habis. 🎟 Per token = saldo token, habis ya berhenti.`, [
+    ...packages.map((pkg): InlineButton[] => [{ text: `${pkg.active ? "🟢" : "⚪️"}${pkg.recommended ? "⭐" : ""} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `🎟${tokens(pkg.tokenQuota)}` : "♾"} ${pkg.name} · ${idr(pkg.priceIdr)} · ${pkg.activeDays} hari`, callback_data: `a:pkg:${pkg.id}` }]),
     [{ text: "➕ Paket baru", callback_data: "a:pnew", style: "success" }],
     [ADMIN_HOME],
   ]);
 }
 
 async function showPackage(deps: BotDeps, target: Target, pkg: StorePackage): Promise<void> {
-  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n📏 ${pkg.fairUseDailyTokens === null ? "Tanpa batas wajar harian" : `Batas wajar ${tokens(pkg.fairUseDailyTokens)} token/hari`}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
+  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${packageKindLine(pkg)}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
     ...Object.entries(PACKAGE_FIELDS).reduce<InlineButton[][]>((rows, [field, meta], index) => {
       const button: InlineButton = { text: meta.label, callback_data: `a:pe:${pkg.id}:${field}` };
       if (index % 2 === 0) rows.push([button]);
@@ -255,7 +262,7 @@ async function showUsers(deps: BotDeps, target: Target, admin: BotUser): Promise
 async function showUser(deps: BotDeps, target: Target, user: BotUser): Promise<void> {
   const [keys, orders] = await Promise.all([deps.store.keysOf(user.telegramId), deps.store.ordersOf(user.telegramId, 5)]);
   const paid = orders.filter((order) => order.status === "paid").reduce((sum, order) => sum + order.amountIdr, 0);
-  await show(deps, target, `${E.users} <b>${esc(user.firstName || "Tanpa nama")}</b> ${user.username === null ? "" : `@${esc(user.username)}`}\n<code>${user.telegramId}</code>${user.isBanned ? `\n${E.cancel} Diblokir` : ""}${user.isBlocked ? "\n🔕 Memblokir bot" : ""}\n${E.calendar} Bergabung ${dateTime(user.createdAt)}\n${E.money} Belanja 5 pesanan terakhir: <b>${idr(paid)}</b>\n${DIV}\n<b>${E.key} Key</b>\n${keys.length === 0 ? "-" : keys.map((key) => `${key.suspended ? "🚫" : key.expiredAt === null ? (key.active ? "🟢" : "⏸") : "⌛"} <code>${esc(key.keyPrefix)}…</code> ${esc(key.packageName)} · s/d ${dateTime(key.expiresAt)}${key.suspended ? `\n   🚫 ${esc(reasonLabel(key.suspendReason))}` : ""}\n   📏 ${key.fairUseDailyTokens === null ? "tanpa batas" : `${tokens(deps.abuse?.liveUsage(key.apiKeyId) ?? 0)} / ${tokens(key.fairUseDailyTokens)} hari ini`} · unban mandiri ${key.selfUnbanCount}x`).join("\n")}\n\n<b>${E.order} Pesanan terakhir</b>\n${orders.length === 0 ? "-" : orders.map((order) => `<code>${esc(order.id)}</code> ${esc(order.packageName)} · ${order.status}`).join("\n")}`, [
+  await show(deps, target, `${E.users} <b>${esc(user.firstName || "Tanpa nama")}</b> ${user.username === null ? "" : `@${esc(user.username)}`}\n<code>${user.telegramId}</code>${user.isBanned ? `\n${E.cancel} Diblokir` : ""}${user.isBlocked ? "\n🔕 Memblokir bot" : ""}\n${E.calendar} Bergabung ${dateTime(user.createdAt)}\n${E.money} Belanja 5 pesanan terakhir: <b>${idr(paid)}</b>\n${DIV}\n<b>${E.key} Key</b>\n${keys.length === 0 ? "-" : keys.map((key) => `${key.suspended ? "🚫" : key.expiredAt === null ? (key.active ? "🟢" : "⏸") : "⌛"} <code>${esc(key.keyPrefix)}…</code> ${esc(key.packageName)} · s/d ${dateTime(key.expiresAt)}${key.suspended ? `\n   🚫 ${esc(reasonLabel(key.suspendReason))}` : ""}\n   ${key.tokenQuota !== null ? `🎟 sisa ${tokens(Math.max(0, (deps.abuse?.tokenBalance(key.apiKeyId)?.quota ?? key.tokenQuota) - (deps.abuse?.tokenBalance(key.apiKeyId)?.used ?? key.tokenUsed)))} / ${tokens(key.tokenQuota)} token` : key.fairUseDailyTokens === null ? "♾ unlimited" : `📏 ${tokens(deps.abuse?.liveUsage(key.apiKeyId) ?? 0)} / ${tokens(key.fairUseDailyTokens)} hari ini`} · unban mandiri ${key.selfUnbanCount}x`).join("\n")}\n\n<b>${E.order} Pesanan terakhir</b>\n${orders.length === 0 ? "-" : orders.map((order) => `<code>${esc(order.id)}</code> ${esc(order.packageName)} · ${order.status}`).join("\n")}`, [
     ...keys.slice(0, 4).flatMap((key): InlineButton[][] => [
       [{ text: `➕ Hari ${key.keyPrefix}…`, callback_data: `a:kadd:${key.apiKeyId}` }, { text: "⛔ Cabut", callback_data: `a:krev:${key.apiKeyId}`, style: "danger" }],
       adminKeyAbuseButtons(key),
@@ -552,13 +559,13 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
     }
     case "pkg_field": {
       const pkgId = String(data.pkgId ?? "");
-      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse";
+      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens";
       let value: string | number | null;
       if (field === "name") value = text.length >= 1 && text.length <= 40 ? text : null;
       else if (field === "price") value = parseIdr(text);
-      else if (field === "fairuse") {
+      else if (field === "fairuse" || field === "tokens") {
         const parsed = /^\d+$/.test(text.replace(/[._\s]/g, "")) ? Number(text.replace(/[._\s]/g, "")) : null;
-        value = parsed !== null && parsed <= 10_000_000_000 ? parsed : null;
+        value = parsed !== null && parsed <= 100_000_000_000 ? parsed : null;
       } else {
         const parsed = /^\d+$/.test(text) ? Number(text) : null;
         value = parsed !== null && (parsed > 0 || field === "rpm" || field === "ips") && parsed <= 100_000 ? parsed : null;
@@ -568,7 +575,7 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
         return true;
       }
       await deps.store.setState(admin.telegramId, null);
-      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse") && value === 0 ? null : value);
+      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse" || field === "tokens") && value === 0 ? null : value);
       const pkg = await deps.store.getPackage(pkgId);
       if (pkg !== null) await showPackage(deps, target, pkg);
       return true;
@@ -610,7 +617,10 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
       const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 10) || "paket"}-${crypto.randomUUID().slice(0, 4)}`;
       await deps.store.createPackage({ id, name, priceIdr: Number(data.price), activeDays: Number(data.days), maxConcurrent: number });
       const pkg = await deps.store.getPackage(id);
-      if (pkg !== null) await showPackage(deps, target, pkg);
+      if (pkg !== null) {
+        await send(deps, chatId, "✅ Paket dibuat sebagai <b>♾ Unlimited</b>. Untuk menjual per token, tekan <b>🎟 Jenis / token</b>.");
+        await showPackage(deps, target, pkg);
+      }
       return true;
     }
     case "promo_new": {

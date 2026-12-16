@@ -367,7 +367,7 @@ export interface TelegramRuntime {
 
 /** What the website shows, from the same tables the bot sells from. */
 export interface PublicStore {
-  readonly packages: ReadonlyArray<{ readonly id: string; readonly name: string; readonly priceIdr: number; readonly activeDays: number; readonly parallelRequests: number; readonly recommended: boolean }>;
+  readonly packages: ReadonlyArray<{ readonly id: string; readonly name: string; readonly priceIdr: number; readonly activeDays: number; readonly parallelRequests: number; readonly recommended: boolean; readonly kind: "unlimited" | "token"; readonly tokenQuota: number | null; readonly fairUseDailyTokens: number | null }>;
   readonly botUrl: string | null;
 }
 
@@ -439,8 +439,8 @@ export function createTelegramRuntime(input: {
     for (const id of await adminIds(deps)) {
       await client.call("setMyCommands", { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: id } }).catch(() => undefined);
     }
-    await client.call("setMyShortDescription", { short_description: "Satu API key untuk banyak model AI — token unlimited, kompatibel OpenAI & Anthropic, bayar QRIS." });
-    await client.call("setMyDescription", { description: "Oh My Omop — Router Gateway\n\nSatu API key untuk puluhan model AI dari banyak provider, lewat satu endpoint yang kompatibel OpenAI & Anthropic.\n\n♾ Token unlimited — yang dibatasi hanya request paralel & masa aktif\n⚡ Ganti base URL + key, kodemu langsung jalan\n💳 Bayar QRIS, key dikirim otomatis ke chat\n🔑 Kelola & perpanjang key langsung dari sini\n\nTekan Mulai untuk melihat paket." });
+    await client.call("setMyShortDescription", { short_description: "Satu API key untuk banyak model AI — paket unlimited & per token, kompatibel OpenAI & Anthropic, bayar QRIS." });
+    await client.call("setMyDescription", { description: "Oh My Omop — Router Gateway\n\nSatu API key untuk puluhan model AI dari banyak provider, lewat satu endpoint yang kompatibel OpenAI & Anthropic.\n\n♾ Paket unlimited — bebas pakai sampai masa aktif habis\n🎟 Paket per token — beli saldo, isi ulang kapan saja\n⚡ Ganti base URL + key, kodemu langsung jalan\n💳 Bayar QRIS, key dikirim otomatis ke chat\n🔑 Kelola & perpanjang key langsung dari sini\n\nTekan Mulai untuk melihat paket." });
     if (isPublicUrl(deps.config.publicOrigin)) {
       await client.call("setChatMenuButton", { menu_button: { type: "web_app", text: "Website", web_app: { url: deps.config.publicOrigin } } });
     }
@@ -472,7 +472,7 @@ export function createTelegramRuntime(input: {
     async publicStore() {
       const packages = await store.listPackages();
       return {
-        packages: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, priceIdr: pkg.priceIdr, activeDays: pkg.activeDays, parallelRequests: pkg.maxConcurrent, recommended: pkg.recommended })),
+        packages: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, priceIdr: pkg.priceIdr, activeDays: pkg.activeDays, parallelRequests: pkg.maxConcurrent, recommended: pkg.recommended, kind: pkg.kind, tokenQuota: pkg.tokenQuota, fairUseDailyTokens: pkg.kind === "token" ? null : pkg.fairUseDailyTokens })),
         botUrl: botUsername === null ? null : `https://t.me/${botUsername}`,
       };
     },

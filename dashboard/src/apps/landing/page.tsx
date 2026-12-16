@@ -13,6 +13,17 @@ interface StorePackage {
   readonly activeDays: number;
   readonly parallelRequests: number;
   readonly recommended: boolean;
+  /** Missing on older servers, which only sold unlimited packages. */
+  readonly kind?: "unlimited" | "token";
+  readonly tokenQuota?: number | null;
+  readonly fairUseDailyTokens?: number | null;
+}
+
+function formatTokenAmount(value: number): string {
+  if (value >= 1_000_000_000) return `${Math.round(value / 100_000_000) / 10}B`;
+  if (value >= 1_000_000) return `${Math.round(value / 100_000) / 10}M`;
+  if (value >= 1_000) return `${Math.round(value / 100) / 10}K`;
+  return String(value);
 }
 
 interface PublicStore {
@@ -491,7 +502,7 @@ export function LandingPage() {
                 </div>
                 <p className="plan-price">{formatIdr(plan.priceIdr)}</p>
                 <dl>
-                  <div><dt>{t.pricing.quota}</dt><dd>{t.pricing.tokens}</dd></div>
+                  <div><dt>{t.pricing.quota}</dt><dd>{plan.kind === "token" && typeof plan.tokenQuota === "number" ? t.pricing.tokenBalance(formatTokenAmount(plan.tokenQuota)) : typeof plan.fairUseDailyTokens === "number" ? t.pricing.fairUse(formatTokenAmount(plan.fairUseDailyTokens)) : t.pricing.tokens}</dd></div>
                   <div><dt>{t.pricing.active}</dt><dd>{plan.activeDays} {t.pricing.days}</dd></div>
                   <div><dt>{t.pricing.parallel}</dt><dd>{plan.parallelRequests}</dd></div>
                 </dl>

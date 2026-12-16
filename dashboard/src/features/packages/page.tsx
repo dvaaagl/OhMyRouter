@@ -1,0 +1,195 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Package, Pencil, Plus, RefreshCw } from "lucide-react";
+
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card, CardHeader } from "../../components/ui/card";
+import { Dialog } from "../../components/ui/dialog";
+import { Input, Label } from "../../components/ui/input";
+import { apiGet, apiPatch, apiPost } from "../../lib/api";
+import { formatTokens } from "../../lib/format";
+import { getErrorMessage } from "../../lib/helpers.js";
+import { toast } from "../../lib/toast";
+
+type Kind = "unlimited" | "token";
+
+interface StorePackage {
+  readonly id: string;
+  readonly name: string;
+  readonly priceIdr: number;
+  readonly activeDays: number;
+  readonly maxConcurrent: number;
+  readonly rateLimitRpm: number | null;
+  readonly maxIps: number | null;
+  readonly fairUseDailyTokens: number | null;
+  readonly kind: Kind;
+  readonly tokenQuota: number | null;
+  readonly active: boolean;
+  readonly recommended: boolean;
+}
+
+interface Draft {
+  name: string;
+  priceIdr: string;
+  activeDays: string;
+  maxConcurrent: string;
+  rateLimitRpm: string;
+  maxIps: string;
+  kind: Kind;
+  tokenQuota: string;
+  fairUseDailyTokens: string;
+}
+
+const QUERY_KEY = ["packages"];
+const EMPTY: Draft = { name: "", priceIdr: "", activeDays: "30", maxConcurrent: "3", rateLimitRpm: "", maxIps: "", kind: "unlimited", tokenQuota: "", fairUseDailyTokens: "" };
+
+const idr = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
+const digits = (value: string): string => value.replace(/[._\s,]/g, "");
+const numberOrNull = (value: string): number | null => (digits(value) === "" ? null : Number(digits(value)));
+
+const toDraft = (pkg: StorePackage): Draft => ({
+  name: pkg.name,
+  priceIdr: String(pkg.priceIdr),
+  activeDays: String(pkg.activeDays),
+  maxConcurrent: String(pkg.maxConcurrent),
+  rateLimitRpm: pkg.rateLimitRpm?.toString() ?? "",
+  maxIps: pkg.maxIps?.toString() ?? "",
+  kind: pkg.kind,
+  tokenQuota: pkg.tokenQuota?.toString() ?? "",
+  fairUseDailyTokens: pkg.fairUseDailyTokens?.toString() ?? "",
+});
+
+const termsOf = (pkg: StorePackage): string => {
+  if (pkg.kind === "token" && pkg.tokenQuota !== null) return `${formatTokens(pkg.tokenQuota)} tokens`;
+  return pkg.fairUseDailyTokens === null ? "Unlimited" : `Unlimited · fair use ${formatTokens(pkg.fairUseDailyTokens)}/day`;
+};
+
+/** Store packages: unlimited (use freely until expiry) or per token (prepaid balance). Same rows as the bot's admin menu. */
+export function PackagesPage() {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<StorePackage | "new" | null>(null);
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => apiGet<{ items: StorePackage[] }>("/packages") });
+  const refresh = (): void => void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+  const onError = (error: unknown): void => { toast.error(getErrorMessage(error)); };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = {
+        name: draft.name.trim(),
+        priceIdr: numberOrNull(draft.priceIdr),
+        activeDays: numberOrNull(draft.activeDays),
+        maxConcurrent: numberOrNull(draft.maxConcurrent),
+        kind: draft.kind,
+        tokenQuota: draft.kind === "token" ? numberOrNull(draft.tokenQuota) : null,
+      };
+      if (editing === "new") return apiPost("/packages", body);
+      if (editing === null) throw new Error("Nothing to save");
+      return apiPatch(`/packages/${encodeURIComponent(editing.id)}`, {
+        ...body,
+        rateLimitRpm: numberOrNull(draft.rateLimitRpm),
+        maxIps: numberOrNull(draft.maxIps),
+        fairUseDailyTokens: draft.kind === "unlimited" ? numberOrNull(draft.fairUseDailyTokens) : null,
+      });
+    },
+    onSuccess: () => { toast.success("Package saved — the bot and website show it now"); setEditing(null); refresh(); },
+    onError,
+  });
+  const toggle = useMutation({
+    mutationFn: ({ pkg, field }: { pkg: StorePackage; field: "active" | "recommended" }) => apiPatch(`/packages/${encodeURIComponent(pkg.id)}`, { [field]: !pkg[field] }),
+    onSuccess: refresh,
+    onError,
+  });
+
+  const open = (pkg: StorePackage | "new"): void => {
+    setEditing(pkg);
+    setDraft(pkg === "new" ? EMPTY : toDraft(pkg));
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader title="Packages" sub="Unlimited: use freely until expiry. Per token: a prepaid balance that stops when used up; renewals add to it." icon={Package} />
+        <div className="flex flex-wrap gap-2 px-4 pb-4">
+          <Button size="sm" onClick={() => open("new")}><Plus size={12} /> New package</Button>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}><RefreshCw size={12} /> Refresh</Button>
+        </div>
+      </Card>
+
+      <Card>
+        {isLoading && <p className="px-4 py-8 text-center text-sm text-[var(--text-2)]">Loading packages…</p>}
+        {isError && <p className="px-4 py-8 text-center text-sm text-[var(--red)]">Packages could not be loaded.</p>}
+        {data !== undefined && data.items.length === 0 && <p className="px-4 py-8 text-center text-sm text-[var(--text-2)]">No packages yet.</p>}
+        {data !== undefined && data.items.length > 0 && (
+          <ul className="divide-y divide-white/5">
+            {data.items.map((pkg) => (
+              <li key={pkg.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div className="min-w-[240px] flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">{pkg.name}</span>
+                    <Badge tone={pkg.kind === "token" ? "info" : "accent"}>{pkg.kind === "token" ? "Per token" : "Unlimited"}</Badge>
+                    <Badge tone={pkg.active ? "ok" : "default"}>{pkg.active ? "On sale" : "Hidden"}</Badge>
+                    {pkg.recommended && <Badge tone="warn">Recommended</Badge>}
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--text-2)]">{idr(pkg.priceIdr)} · {termsOf(pkg)} · {pkg.activeDays} days</p>
+                  <p className="mt-1 text-xs text-[var(--text-3)]">Parallel {pkg.maxConcurrent} · RPM {pkg.rateLimitRpm ?? "default"} · IPs {pkg.maxIps ?? "no limit"}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate({ pkg, field: "active" })}>{pkg.active ? "Hide" : "Sell"}</Button>
+                  <Button variant="secondary" size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate({ pkg, field: "recommended" })}>{pkg.recommended ? "Unstar" : "Star"}</Button>
+                  <Button variant="secondary" size="sm" onClick={() => open(pkg)}><Pencil size={12} /> Edit</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {editing !== null && (
+        <Dialog open onClose={() => setEditing(null)} title={editing === "new" ? "New package" : `Edit ${editing.name}`}>
+          <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(["unlimited", "token"] as const).map((kind) => (
+                <button key={kind} type="button" onClick={() => setDraft({ ...draft, kind })} className={`rounded-xl border p-3 text-left text-sm ${draft.kind === kind ? "border-[var(--accent-fill)] bg-[var(--hover)]" : "border-[var(--inner-border)]"}`}>
+                  <span className="font-semibold">{kind === "unlimited" ? "♾ Unlimited" : "🎟 Per token"}</span>
+                  <span className="mt-1 block text-xs text-[var(--text-3)]">{kind === "unlimited" ? "Use freely until the package expires." : "A token balance; requests stop when it runs out."}</span>
+                </button>
+              ))}
+            </div>
+            <div><Label htmlFor="pkg-name">Name</Label><Input id="pkg-name" required maxLength={40} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div><Label htmlFor="pkg-price">Price (Rp)</Label><Input id="pkg-price" required inputMode="numeric" value={draft.priceIdr} onChange={(event) => setDraft({ ...draft, priceIdr: event.target.value })} /></div>
+              <div><Label htmlFor="pkg-days">{draft.kind === "token" ? "Valid for (days)" : "Active days"}</Label><Input id="pkg-days" required type="number" min={1} value={draft.activeDays} onChange={(event) => setDraft({ ...draft, activeDays: event.target.value })} /></div>
+              <div><Label htmlFor="pkg-parallel">Parallel requests</Label><Input id="pkg-parallel" required type="number" min={1} value={draft.maxConcurrent} onChange={(event) => setDraft({ ...draft, maxConcurrent: event.target.value })} /></div>
+            </div>
+            {draft.kind === "token" ? (
+              <div>
+                <Label htmlFor="pkg-tokens">Tokens included</Label>
+                <Input id="pkg-tokens" required inputMode="numeric" placeholder="10000000" value={draft.tokenQuota} onChange={(event) => setDraft({ ...draft, tokenQuota: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">{numberOrNull(draft.tokenQuota) === null ? "Weighted tokens: cache reads count at the abuse policy's cache weight." : `${formatTokens(numberOrNull(draft.tokenQuota) ?? 0)} tokens. A renewal adds this to the key's balance; leftover tokens carry over.`}</p>
+              </div>
+            ) : editing !== "new" && (
+              <div>
+                <Label htmlFor="pkg-fairuse">Daily fair use (optional)</Label>
+                <Input id="pkg-fairuse" inputMode="numeric" placeholder="Empty = truly unlimited" value={draft.fairUseDailyTokens} onChange={(event) => setDraft({ ...draft, fairUseDailyTokens: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">Past this many weighted tokens in a day (WIB) the key is suspended automatically.</p>
+              </div>
+            )}
+            {editing !== "new" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><Label htmlFor="pkg-rpm">RPM</Label><Input id="pkg-rpm" type="number" min={1} placeholder="Store default" value={draft.rateLimitRpm} onChange={(event) => setDraft({ ...draft, rateLimitRpm: event.target.value })} /></div>
+                <div><Label htmlFor="pkg-ips">Max IPs</Label><Input id="pkg-ips" type="number" min={1} placeholder="No limit" value={draft.maxIps} onChange={(event) => setDraft({ ...draft, maxIps: event.target.value })} /></div>
+              </div>
+            )}
+            <p className="text-xs text-[var(--text-3)]">Changes apply to the next order. Keys already sold keep their terms until renewed.</p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save package"}</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  );
+}

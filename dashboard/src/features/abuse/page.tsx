@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Ban, Gauge, History, RefreshCw, ShieldAlert, SlidersHorizontal, Unlock } from "lucide-react";
+import { Ban, Coins, Gauge, History, RefreshCw, ShieldAlert, SlidersHorizontal, Unlock } from "lucide-react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -80,6 +80,93 @@ interface PolicyDraft {
 }
 
 const QUERY_KEY = ["abuse"];
+const TOKENS_KEY = ["abuse-tokens"];
+
+interface TokenKey {
+  readonly apiKeyId: string;
+  readonly keyPrefix: string;
+  readonly telegramId: number | null;
+  readonly username: string | null;
+  readonly packageName: string | null;
+  readonly tokenQuota: number;
+  readonly tokenUsed: number;
+  readonly expiresAt: string | null;
+}
+
+interface TokenEvent {
+  readonly id: number;
+  readonly apiKeyId: string;
+  readonly keyPrefix: string | null;
+  readonly delta: number;
+  readonly quotaAfter: number | null;
+  readonly reason: string;
+  readonly actor: string;
+  readonly createdAt: string;
+}
+
+/** Token-metered keys with balance controls — the same actions as the bot's 🎟 Token menu. */
+function TokenBalances() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({ queryKey: TOKENS_KEY, queryFn: () => apiGet<{ keys: TokenKey[]; events: TokenEvent[] }>("/abuse/tokens"), refetchInterval: 15_000 });
+  const refresh = (): void => void queryClient.invalidateQueries({ queryKey: TOKENS_KEY });
+  const add = useMutation({
+    mutationFn: ({ apiKeyId, delta }: { apiKeyId: string; delta: number }) => apiPost(`/abuse/keys/${encodeURIComponent(apiKeyId)}/tokens`, { delta }),
+    onSuccess: () => { toast.success("Balance updated"); refresh(); },
+    onError: (error) => { toast.error(getErrorMessage(error)); },
+  });
+  const unlimited = useMutation({
+    mutationFn: (apiKeyId: string) => apiPost(`/abuse/keys/${encodeURIComponent(apiKeyId)}/unlimited`, {}),
+    onSuccess: () => { toast.success("Key is unlimited now"); refresh(); },
+    onError: (error) => { toast.error(getErrorMessage(error)); },
+  });
+  const ask = (row: TokenKey): void => {
+    const answer = window.prompt(`Tokens to add to ${row.keyPrefix}… (negative removes)`, "10000000");
+    if (answer === null) return;
+    const delta = Number(answer.replace(/[._\s,]/g, ""));
+    if (!Number.isSafeInteger(delta) || delta === 0) { toast.error("Enter a whole number"); return; }
+    add.mutate({ apiKeyId: row.apiKeyId, delta });
+  };
+  const keys = data?.keys ?? [];
+  return (
+    <Card>
+      <CardHeader title="Token balances" sub="Per-token keys, lowest balance first. A used-up key is refused (429) until topped up; it is not banned." icon={Coins} />
+      {keys.length === 0 ? <p className="px-4 pb-6 text-sm text-[var(--text-2)]">No per-token keys yet.</p> : (
+        <ul className="divide-y divide-white/5">
+          {keys.map((row) => {
+            const left = Math.max(0, row.tokenQuota - row.tokenUsed);
+            const ratio = row.tokenQuota <= 0 ? 0 : left / row.tokenQuota;
+            return (
+              <li key={row.apiKeyId} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div className="min-w-[240px] flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm">{row.keyPrefix}…</span>
+                    <span className="text-xs text-[var(--text-3)]">{row.username !== null ? `@${row.username}` : row.telegramId ?? "no owner"}{row.packageName === null ? "" : ` · ${row.packageName}`}</span>
+                    <Badge tone={left <= 0 ? "err" : ratio < 0.1 ? "warn" : "ok"}>{left <= 0 ? "Used up" : `${Math.round(ratio * 100)}% left`}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--text-2)]">{formatTokens(left)} left of {formatTokens(row.tokenQuota)}{row.expiresAt === null ? "" : ` · valid until ${new Date(row.expiresAt).toLocaleDateString()}`}</p>
+                  <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/10"><div className={`h-full ${left <= 0 ? "bg-[var(--red)]" : "bg-[var(--green,#22c55e)]"}`} style={{ width: `${Math.min(100, ratio * 100)}%` }} /></div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[10_000_000, 100_000_000].map((delta) => <Button key={delta} variant="secondary" size="sm" disabled={add.isPending} onClick={() => add.mutate({ apiKeyId: row.apiKeyId, delta })}>+{formatTokens(delta)}</Button>)}
+                  <Button variant="secondary" size="sm" onClick={() => ask(row)}>Custom</Button>
+                  <Button variant="ghost" size="sm" disabled={unlimited.isPending} onClick={() => { if (window.confirm("Make this key unlimited?")) unlimited.mutate(row.apiKeyId); }}>Unlimited</Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {(data?.events.length ?? 0) > 0 && (
+        <div className="border-t border-white/5 px-4 py-3 text-xs text-[var(--text-2)]">
+          <p className="mb-1 font-semibold text-[var(--text-1)]">Recent balance changes</p>
+          {data?.events.slice(0, 8).map((event) => (
+            <p key={event.id}>{event.reason === "unlimited" ? "→ unlimited" : `${event.delta >= 0 ? "+" : ""}${formatTokens(event.delta)}`} · <span className="font-mono">{event.keyPrefix ?? event.apiKeyId}…</span> · {event.reason} · {event.actor} · {new Date(event.createdAt).toLocaleString()}</p>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 const REASONS: Record<string, string> = {
   fair_use: "Over the plan's daily fair use",
@@ -256,6 +343,8 @@ export function AbusePage() {
         </div>
         <UsageTable rows={tab === "abnormal" ? data.abnormal : data.topUsage} onSuspend={(row) => { if (window.confirm(`Suspend ${row.keyPrefix}…? It is refused at once and the buyer is told.`)) suspend.mutate(row); }} onBudget={askBudget} busy={suspend.isPending} />
       </Card>
+
+      <TokenBalances />
 
       {draft !== null && (
         <Card>

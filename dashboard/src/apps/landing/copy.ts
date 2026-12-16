@@ -32,6 +32,8 @@ export interface LandingCopy {
     readonly recommended: string;
     readonly quota: string;
     readonly tokens: string;
+    readonly tokenBalance: (amount: string) => string;
+    readonly fairUse: (amount: string) => string;
     readonly active: string;
     readonly days: string;
     readonly parallel: string;
@@ -66,7 +68,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buyUnset: "Kontak Telegram belum diatur",
     heroTitle: ["Satu key.", "Banyak jalur AI."],
     heroBody: "Oh My Omop menyatukan model dari banyak provider di satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan.",
-    heroPrice: (price) => `Mulai ${price}, token unlimited`,
+    heroPrice: (price) => `Mulai ${price}, unlimited atau per token`,
     heroGuide: "Lihat cara pakai",
     visual: { title: "Alur request", caption: "Ilustrasi cara kerja, bukan data live", clients: "Aplikasimu", providers: "Provider", primary: "Jalur utama", fallback: "Jalur cadangan", marquee: "Tool dan format yang didukung" },
     catalog: {
@@ -85,15 +87,17 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       showAll: (total) => `Tampilkan semua ${total} model`,
     },
     pricing: {
-      title: "Token unlimited, pilih masa aktifnya",
+      title: "Unlimited atau per token, pilih sesukamu",
       body: "Bayar per paket tanpa perpanjangan otomatis. Semua paket memakai katalog model yang sama.",
       recommended: "Rekomendasi",
       quota: "Token",
       tokens: "Unlimited",
+      tokenBalance: (amount) => `${amount} token`,
+      fairUse: (amount) => `Unlimited, fair use ${amount}/hari`,
       active: "Masa aktif",
       days: "hari",
       parallel: "Request paralel",
-      note: "Semua paket tanpa batas token. Yang dibatasi hanya request paralel dan masa aktif.",
+      note: "Paket unlimited bebas dipakai sampai masa aktif habis. Paket per token berhenti saat saldo habis dan bisa diisi ulang dari bot; sisa saldo tetap terbawa.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
     },
     buy: {
@@ -122,7 +126,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     faq: {
       title: "Pertanyaan yang sering masuk",
       items: [
-        { q: "Apakah tokennya benar-benar unlimited?", a: "Ya, tidak ada batas token. Yang dibatasi hanya jumlah request paralel sesuai paket dan masa aktifnya." },
+        { q: "Apa beda paket unlimited dan per token?", a: "Unlimited: bebas pakai sampai masa aktif habis (paket yang mencantumkan fair use punya batas harian untuk mencegah penyalahgunaan). Per token: kamu beli saldo token, key berhenti saat saldo habis dan bisa diisi ulang kapan saja lewat bot Telegram. Token cache dihitung jauh lebih murah." },
         { q: "Bagaimana kalau masa aktif habis?", a: "Key berhenti bekerja. Perpanjang lewat bot Telegram untuk mengaktifkannya lagi." },
         { q: "Bisakah aku mengelola key sendiri?", a: "Bisa. Lewat bot kamu bisa mengganti, menjeda, atau menghapus key selama masa aktif." },
         { q: "Metode pembayaran apa yang tersedia?", a: "QRIS, sehingga bisa dibayar dari mobile banking atau e-wallet yang mendukungnya." },
@@ -147,7 +151,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buyUnset: "Telegram contact not set yet",
     heroTitle: ["One key.", "Many AI routes."],
     heroBody: "Oh My Omop brings models from many providers behind one endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running.",
-    heroPrice: (price) => `From ${price}, unlimited tokens`,
+    heroPrice: (price) => `From ${price}, unlimited or pay per token`,
     heroGuide: "See how it works",
     visual: { title: "Request flow", caption: "Illustration of how it works, not live data", clients: "Your app", providers: "Providers", primary: "Primary route", fallback: "Fallback route", marquee: "Supported tools and formats" },
     catalog: {
@@ -166,15 +170,17 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       showAll: (total) => `Show all ${total} models`,
     },
     pricing: {
-      title: "Unlimited tokens, pick your plan",
+      title: "Unlimited or per token, your call",
       body: "Pay per package with no automatic renewal. Every package uses the same model catalog.",
       recommended: "Recommended",
       quota: "Tokens",
       tokens: "Unlimited",
+      tokenBalance: (amount) => `${amount} tokens`,
+      fairUse: (amount) => `Unlimited, fair use ${amount}/day`,
       active: "Active for",
       days: "days",
       parallel: "Parallel requests",
-      note: "Every package has no token limit. Only parallel requests and the active period are limited.",
+      note: "Unlimited packages can be used freely until they expire. Token packages stop when the balance runs out and can be topped up from the bot; leftover tokens carry over.",
       unset: "Buy buttons turn on once the Telegram contact is set.",
     },
     buy: {
@@ -203,7 +209,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     faq: {
       title: "Common questions",
       items: [
-        { q: "Are tokens really unlimited?", a: "Yes, there is no token limit. Only parallel requests per package and the active period are limited." },
+        { q: "Unlimited or per token: what's the difference?", a: "Unlimited: use it freely until it expires (packages that list fair use have a daily limit to stop abuse). Per token: you buy a token balance; the key stops when it runs out and you can top it up any time from the Telegram bot. Cached tokens cost far less." },
         { q: "What happens when the active period ends?", a: "The key stops working. Renew through the Telegram bot to activate it again." },
         { q: "Can I manage my own key?", a: "Yes. Through the bot you can rotate, pause, or delete a key during the active period." },
         { q: "Which payment methods are available?", a: "QRIS, payable from any mobile banking or e-wallet app that supports it." },

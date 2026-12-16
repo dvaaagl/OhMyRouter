@@ -39,7 +39,8 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       const [rows, packages] = await Promise.all([
         q`SELECT k.api_key_id, k.telegram_id, k.package_name, k.label, k.expires_at, k.expired_at, k.created_at,
                  u.username, u.first_name, u.is_banned,
-                 a.key_prefix, a.active, a.rate_limit_rpm, a.max_concurrent_requests, a.max_ips, a.notice_exempt, a.last_used_at
+                 a.key_prefix, a.active, a.rate_limit_rpm, a.max_concurrent_requests, a.max_ips, a.notice_exempt, a.last_used_at,
+                 a.token_quota, a.token_used, a.fair_use_daily_tokens, a.suspended_at
           FROM store_keys k JOIN telegram_users u ON u.telegram_id = k.telegram_id JOIN api_keys a ON a.id = k.api_key_id
           WHERE k.deleted_at IS NULL ORDER BY k.expired_at NULLS FIRST, k.created_at DESC LIMIT 500`,
         store.listPackages(true),
@@ -47,7 +48,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       const totals = rows.length > 0 && usage?.getApiKeyTotalsBatch !== undefined ? await usage.getApiKeyTotalsBatch(rows.map((row) => String(row.api_key_id))).catch(() => ({})) : {};
       const shown = new Map(notice.status().map((entry) => [entry.keyId, entry]));
       return {
-        plans: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, activeDays: pkg.activeDays, maxConcurrent: pkg.maxConcurrent, rateLimitRpm: pkg.rateLimitRpm, maxIps: pkg.maxIps })),
+        plans: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, activeDays: pkg.activeDays, maxConcurrent: pkg.maxConcurrent, rateLimitRpm: pkg.rateLimitRpm, maxIps: pkg.maxIps, kind: pkg.kind, tokenQuota: pkg.tokenQuota })),
         items: rows.map((row) => {
           const id = String(row.api_key_id);
           const total = (totals as Record<string, { totalTokens: number; totalRequests: number } | undefined>)[id];
@@ -75,6 +76,10 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
             noticeShown: shown.get(id)?.shown ?? 0,
             totalTokens: total?.totalTokens ?? 0,
             totalRequests: total?.totalRequests ?? 0,
+            tokenQuota: row.token_quota === null ? null : Number(row.token_quota),
+            tokenUsed: Number(row.token_used ?? 0),
+            fairUseDailyTokens: row.fair_use_daily_tokens === null ? null : Number(row.fair_use_daily_tokens),
+            suspended: row.suspended_at !== null,
           };
         }),
       };
@@ -112,6 +117,82 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       if (expiresAt !== undefined) await store.setKeyExpiry(id, expiresAt);
       if (typeof v.active === "boolean") await apiKeys.setActive(id, v.active);
       return { ok: true, status: 200, data: {} };
+    },
+
+    /** @returns Every package, hidden ones included — the same list the bot's admin menu edits. */
+    async packages() {
+      return { items: await store.listPackages(true) };
+    },
+
+    /**
+     * Creates a package. `kind: "token"` needs `tokenQuota`.
+     *
+     * @param body Name, price, days, parallel, kind and token quota.
+     * @returns The result.
+     */
+    async createPackage(body: unknown): Promise<ConsoleServiceResult> {
+      const v = (body ?? {}) as Record<string, unknown>;
+      const name = typeof v.name === "string" ? v.name.trim() : "";
+      const price = Number(v.priceIdr);
+      const days = Number(v.activeDays);
+      const parallel = Number(v.maxConcurrent);
+      const kind = v.kind === "token" ? "token" : "unlimited";
+      const quota = v.tokenQuota === null || v.tokenQuota === undefined || v.tokenQuota === "" ? null : Number(v.tokenQuota);
+      if (name.length < 1 || name.length > 40) return { ok: false, status: 400, message: "name must be 1 to 40 characters" };
+      if (!Number.isInteger(price) || price < 0 || price > 100_000_000) return { ok: false, status: 400, message: "priceIdr must be a whole rupiah amount" };
+      if (!Number.isInteger(days) || days < 1 || days > 100_000) return { ok: false, status: 400, message: "activeDays must be at least 1" };
+      if (!Number.isInteger(parallel) || parallel < 1 || parallel > 100_000) return { ok: false, status: 400, message: "maxConcurrent must be at least 1" };
+      if (kind === "token" && (quota === null || !Number.isSafeInteger(quota) || quota <= 0 || quota > 100_000_000_000)) return { ok: false, status: 400, message: "a token package needs tokenQuota above zero" };
+      const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 10) || "paket"}-${crypto.randomUUID().slice(0, 4)}`;
+      const created = await store.createPackage({ id, name, priceIdr: price, activeDays: days, maxConcurrent: parallel, kind, tokenQuota: quota });
+      return created ? { ok: true, status: 200, data: await store.getPackage(id) } : { ok: false, status: 409, message: "package could not be created" };
+    },
+
+    /**
+     * Edits a package. Only the fields sent change; changes apply to the next order.
+     *
+     * @param id Package id.
+     * @param body Fields to change.
+     * @returns The result.
+     */
+    async updatePackage(id: string, body: unknown): Promise<ConsoleServiceResult> {
+      if ((await store.getPackage(id)) === null) return { ok: false, status: 404, message: "package not found" };
+      const v = (body ?? {}) as Record<string, unknown>;
+      const whole = (value: unknown, min: number, max: number): number | null | undefined => {
+        if (value === undefined) return undefined;
+        if (value === null || value === "") return null;
+        const n = Number(value);
+        return Number.isSafeInteger(n) && n >= min && n <= max ? n : undefined;
+      };
+      const plan: Array<[Parameters<typeof store.updatePackage>[1], unknown, number, number, boolean]> = [
+        ["price", v.priceIdr, 0, 100_000_000, false],
+        ["days", v.activeDays, 1, 100_000, false],
+        ["parallel", v.maxConcurrent, 1, 100_000, false],
+        ["rpm", v.rateLimitRpm, 1, 100_000, true],
+        ["ips", v.maxIps, 1, 100_000, true],
+        ["fairuse", v.fairUseDailyTokens, 1, 100_000_000_000, true],
+      ];
+      for (const [field, raw, min, max, nullable] of plan) {
+        if (raw === undefined) continue;
+        const value = whole(raw === 0 && nullable ? null : raw, min, max);
+        if (value === undefined || (value === null && !nullable)) return { ok: false, status: 400, message: `${field} is out of range` };
+        await store.updatePackage(id, field, value);
+      }
+      if (typeof v.name === "string") {
+        const name = v.name.trim();
+        if (name.length < 1 || name.length > 40) return { ok: false, status: 400, message: "name must be 1 to 40 characters" };
+        await store.updatePackage(id, "name", name);
+      }
+      if (v.kind === "unlimited") await store.updatePackage(id, "kind", "unlimited");
+      if (v.kind === "token" || v.tokenQuota !== undefined) {
+        const quota = whole(v.tokenQuota, 1, 100_000_000_000);
+        if (v.kind === "token" && (quota === undefined || quota === null)) return { ok: false, status: 400, message: "a token package needs tokenQuota above zero" };
+        if (quota === undefined) return { ok: false, status: 400, message: "tokenQuota is out of range" };
+        await store.updatePackage(id, "tokens", quota);
+      }
+      if (typeof v.active === "boolean" && v.active !== (await store.getPackage(id))?.active) await store.togglePackage(id, "active");
+      if (typeof v.recommended === "boolean" && v.recommended !== (await store.getPackage(id))?.recommended) await store.togglePackage(id, "recommended");
+      return { ok: true, status: 200, data: await store.getPackage(id) };
     },
 
     async rotate(id: string): Promise<ConsoleServiceResult> {

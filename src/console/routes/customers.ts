@@ -24,6 +24,9 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
   router.patch("/console/api/customers/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.update(params.id, body))));
   router.post("/console/api/customers/:id/rotate", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.rotate(params.id))));
   router.post("/console/api/customers/:id/revoke", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.revoke(params.id))));
+  router.get("/console/api/packages", async () => (service === undefined ? unavailable() : jsonResponse(await service.packages())));
+  router.post("/console/api/packages", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.createPackage(body))));
+  router.patch("/console/api/packages/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.updatePackage(params.id, body))));
   router.post("/console/api/customers/:id/reset-ips", async ({ params }) => (service === undefined ? unavailable() : toResponse(await service.resetIps(params.id))));
   const relay = (deps.services as unknown as { relayDeploy?: ReturnType<typeof createRelayDeployService> }).relayDeploy;
   router.post("/console/api/proxies/relay/vercel", async ({ body }) => (relay === undefined ? unavailable() : toResponse(await relay.startVercel(body))));
