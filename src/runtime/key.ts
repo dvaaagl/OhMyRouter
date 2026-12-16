@@ -49,6 +49,14 @@ export interface ApiKeyAdmissionErrorShape {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
+/**
+ * Longest wait for a free slot. The response must still start before Cloudflare's
+ * 100 second limit, so the upstream keeps the rest of that time.
+ */
+export const ADMISSION_QUEUE_WAIT_MS = 60_000;
+/** Waiting requests per key; past this the key is flooding and gets an error at once. */
+const MAX_WAITERS_PER_KEY = 64;
+
 const MONTH_MS = 31 * DAY_MS;
 
 function resolveMaxTrackedKeys(): number {
@@ -103,8 +111,65 @@ export class ApiKeyAdmission {
   private readonly inFlight = new Map<string, number>();
   private readonly reservedTokens = new Map<string, number>();
   private readonly usage = new Map<string, UsageWindow>();
+  /** Requests of each key waiting for a parallel slot or the next RPM window, oldest first. */
+  private readonly waiters = new Map<string, Array<() => void>>();
 
   public constructor(private readonly apiKeys: ApiKeyRepository, private readonly abuse: AdmissionAbuseHooks | null = null) {}
+
+  /**
+   * Admits a request, waiting its turn when the key is at its parallel or RPM limit instead
+   * of refusing it. Every other limit still answers at once. Waiting requests do not count
+   * as abuse; only a request still blocked after `maxWaitMs` is refused.
+   *
+   * @param key API key.
+   * @param estimatedTokens Pre-request token estimate.
+   * @param clientIp Caller IP for the IP limit.
+   * @param signal Aborted when the client disconnects.
+   * @param maxWaitMs Longest wait.
+   * @returns The lease.
+   * @throws {ApiKeyAdmissionErrorShape} When a limit still applies.
+   */
+  public async acquireQueued(key: ApiKeyPublic, estimatedTokens: number, clientIp: string | null = null, signal?: AbortSignal, maxWaitMs = ADMISSION_QUEUE_WAIT_MS): Promise<AdmissionLease> {
+    const deadline = Date.now() + maxWaitMs;
+    for (let attempt = 0; ; attempt += 1) {
+      const now = Date.now();
+      const delay = this.delayFor(key, now);
+      if (delay === 0 || now >= deadline || (this.waiters.get(key.id)?.length ?? 0) >= MAX_WAITERS_PER_KEY) return this.acquire(key, estimatedTokens, now, clientIp);
+      // The client left: nothing to send, and its wait is not abuse.
+      if (signal?.aborted === true) throw admissionError("concurrency_exceeded", "Client closed the request while it waited for a free slot");
+      // A woken request that lost its slot keeps its place at the front.
+      await this.waitTurn(key.id, Math.min(delay ?? Number.POSITIVE_INFINITY, deadline - now), signal, attempt > 0);
+    }
+  }
+
+  /** Milliseconds until the key's RPM window reopens, 0 when it may go now, null while every parallel slot is taken. */
+  private delayFor(key: ApiKeyPublic, now: number): number | null {
+    const rpm = boundedLimit(key.rateLimitRpm);
+    const bucket = this.rpmBuckets.get(key.id);
+    if (rpm !== null && bucket !== undefined && bucket.startedAt > now - 60_000 && bucket.count >= rpm) return Math.max(1, bucket.startedAt + 60_000 - now);
+    const max = boundedLimit(key.maxConcurrentRequests);
+    return max !== null && (this.inFlight.get(key.id) ?? 0) >= max ? null : 0;
+  }
+
+  /** Resolves when a slot of the key frees up, after `ms`, or when the client leaves. */
+  private waitTurn(keyId: string, ms: number, signal: AbortSignal | undefined, front: boolean): Promise<void> {
+    return new Promise((resolve) => {
+      const list = this.waiters.get(keyId) ?? [];
+      this.waiters.set(keyId, list);
+      const done = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        const index = list.indexOf(done);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0 && this.waiters.get(keyId) === list) this.waiters.delete(keyId);
+        resolve();
+      };
+      const timer = setTimeout(done, Number.isFinite(ms) ? Math.max(1, ms) : ADMISSION_QUEUE_WAIT_MS);
+      signal?.addEventListener("abort", done, { once: true });
+      if (front) list.unshift(done);
+      else list.push(done);
+    });
+  }
 
   public acquire(key: ApiKeyPublic, estimatedTokens: number, now = Date.now(), clientIp: string | null = null): AdmissionLease {
     this.evict(now);
@@ -167,6 +232,8 @@ export class ApiKeyAdmission {
       const active = this.inFlight.get(key.id) ?? 1;
       if (active <= 1) this.inFlight.delete(key.id);
       else this.inFlight.set(key.id, active - 1);
+      // Hand the freed slot to the oldest waiting request.
+      this.waiters.get(key.id)?.[0]?.();
       const currentReserved = this.reservedTokens.get(key.id) ?? estimate;
       if (currentReserved <= estimate) this.reservedTokens.delete(key.id);
       else this.reservedTokens.set(key.id, currentReserved - estimate);

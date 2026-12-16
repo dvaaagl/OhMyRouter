@@ -119,6 +119,32 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
     expect(Number((await pool`SELECT count(*) AS n FROM api_keys WHERE id LIKE 'tg-trial-%'`)[0].n)).toBe(1);
   });
 
+  test("different users claiming at once each get their own key, private to them", async () => {
+    const users = Array.from({ length: 20 }, (_, index) => 5000 + index);
+    for (const user of users) await text(user, "/start");
+    sent.length = 0;
+    // Every user taps twice at the same moment.
+    await Promise.all(users.flatMap((user) => [press(user, "f:go"), press(user, "f:go")]));
+    const secrets = users.map((user) => {
+      const found = new Set(textsTo(user).join("\n").match(/omp-[A-Za-z0-9_-]{20,}/g) ?? []);
+      expect(found.size).toBe(1);
+      return [...found][0] as string;
+    });
+    expect(new Set(secrets).size).toBe(users.length);
+    for (const [index, user] of users.entries()) {
+      const keys = await store.keysOf(user);
+      expect(keys.map((key) => key.apiKeyId)).toEqual([`tg-trial-${user}`]);
+      expect((await deps.apiKeys.credential(`tg-trial-${user}`))?.key).toBe(secrets[index] as string);
+    }
+    expect(Number((await pool`SELECT count(*) AS n FROM trial_claims`)[0].n)).toBe(users.length);
+
+    sent.length = 0;
+    const [owner, stranger] = users as [number, number];
+    for (const action of ["show", "reveal", "delY"]) await press(stranger, `k:${action}:tg-trial-${owner}`);
+    expect(textsTo(stranger).join()).not.toContain(secrets[0] as string);
+    expect(await store.keysOf(owner)).toHaveLength(1);
+  });
+
   test("deleting, expiring or losing the key never unlocks a second trial", async () => {
     await press(BUYER, "f:go");
     await press(BUYER, `k:delY:tg-trial-${BUYER}`);

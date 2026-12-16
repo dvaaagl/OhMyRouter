@@ -18,7 +18,7 @@ export interface TrialSettings {
   readonly maxIps: number;
 }
 
-export const DEFAULT_TRIAL: TrialSettings = { enabled: true, hours: 5, parallel: 2, rpm: 20, maxIps: 2 };
+export const DEFAULT_TRIAL: TrialSettings = { enabled: true, hours: 5, parallel: 5, rpm: 20, maxIps: 2 };
 
 const whole = (value: unknown, min: number, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
 
