@@ -5,6 +5,10 @@ import { Providers, queryClient } from "../../app/providers";
 import { router } from "../../app/router";
 import { setUnauthorizedHandler } from "../../lib/api";
 import "../../index.css";
+import { applyPalette, readPalette } from "../../lib/palette";
+
+// Before the first paint, so a stored theme never flashes the default one.
+applyPalette(readPalette());
 
 
 // Both the router and the handler slot are module singletons, so this needs no

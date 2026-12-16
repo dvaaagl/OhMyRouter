@@ -22,6 +22,7 @@ import {
   BackgroundUpload,
   useCustomizationSettings,
 } from "./background";
+import { ThemePicker } from "./theme-picker";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -181,7 +182,7 @@ export function CustomizationPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <CardHeader
             title="Customization"
-            sub="Backdrop, glass and sidebar identity — all stored locally. Changes apply instantly."
+            sub="Theme, backdrop, glass and sidebar identity — all stored locally. Changes apply instantly."
             icon={Palette}
           />
           <Badge tone="accent" className="shrink-0">
@@ -189,6 +190,8 @@ export function CustomizationPage() {
           </Badge>
         </div>
       </Card>
+
+      <ThemePicker />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         {/* Background */}

@@ -1339,3 +1339,216 @@ h1 {
     transform: none;
   }
 }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Color themes (Customization → Theme). Each sets the ambient light, the
+   accent and, in dark mode, the tint of the glass. The original Indigo Glass
+   theme has no attribute. Selectors carry html[...] so they win over the glass
+   rules above in both modes.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Aurora ─────────────────────────────────────────────────────────────── */
+html[data-palette="aurora"]:not(.dark) {
+  --page-bg: #e4f1ee;
+  --lg-ambient:
+    radial-gradient(64rem 46rem at 0% -10%, rgba(16, 185, 129, 0.5), transparent 62%),
+    radial-gradient(56rem 40rem at 100% 0%, rgba(34, 211, 238, 0.42), transparent 60%),
+    radial-gradient(52rem 48rem at 75% 110%, rgba(139, 92, 246, 0.36), transparent 62%),
+    radial-gradient(40rem 34rem at 20% 80%, rgba(163, 230, 53, 0.22), transparent 70%);
+  --accent: #047857;
+  --accent-fill: #059669;
+  --accent-hover: #047857;
+  --accent-soft: rgba(5, 150, 105, 0.11);
+  --focus-ring: #059669;
+  --lg-select: rgba(5, 150, 105, 0.22);
+}
+html.dark[data-palette="aurora"] {
+  --page-bg: #020d0b;
+  --lg-ambient:
+    radial-gradient(62rem 44rem at 4% -10%, rgba(16, 185, 129, 0.32), transparent 62%),
+    radial-gradient(54rem 40rem at 104% 2%, rgba(6, 182, 212, 0.22), transparent 60%),
+    radial-gradient(50rem 48rem at 64% 112%, rgba(139, 92, 246, 0.24), transparent 62%),
+    radial-gradient(40rem 32rem at 86% 52%, rgba(52, 211, 153, 0.1), transparent 70%);
+  --lg-fill: rgba(10, 26, 22, 0.46);
+  --lg-fill-2: rgba(14, 32, 28, 0.64);
+  --surface-1: rgba(12, 28, 24, 0.92);
+  --surface-2: rgba(16, 34, 30, 0.95);
+  --popover-bg: rgba(14, 32, 28, 0.94);
+  --lg-thead: rgba(8, 22, 19, 0.86);
+  --accent: #34d399;
+  --accent-fill: #059669;
+  --accent-hover: #10b981;
+  --accent-soft: rgba(52, 211, 153, 0.16);
+  --focus-ring: #34d399;
+  --lg-select: rgba(52, 211, 153, 0.3);
+}
+
+/* ── Sunset ─────────────────────────────────────────────────────────────── */
+html[data-palette="sunset"]:not(.dark) {
+  --page-bg: #f7ece5;
+  --lg-ambient:
+    radial-gradient(64rem 46rem at 0% -10%, rgba(251, 146, 60, 0.52), transparent 62%),
+    radial-gradient(56rem 40rem at 100% 0%, rgba(244, 63, 94, 0.32), transparent 60%),
+    radial-gradient(52rem 48rem at 75% 110%, rgba(250, 204, 21, 0.34), transparent 62%),
+    radial-gradient(40rem 34rem at 20% 80%, rgba(192, 132, 252, 0.26), transparent 70%);
+  --accent: #c2410c;
+  --accent-fill: #ea580c;
+  --accent-hover: #c2410c;
+  --accent-soft: rgba(234, 88, 12, 0.11);
+  --focus-ring: #ea580c;
+  --lg-select: rgba(234, 88, 12, 0.22);
+}
+html.dark[data-palette="sunset"] {
+  --page-bg: #110705;
+  --lg-ambient:
+    radial-gradient(62rem 44rem at 4% -10%, rgba(249, 115, 22, 0.32), transparent 62%),
+    radial-gradient(54rem 40rem at 104% 2%, rgba(225, 29, 72, 0.26), transparent 60%),
+    radial-gradient(50rem 48rem at 64% 112%, rgba(168, 85, 247, 0.18), transparent 62%),
+    radial-gradient(40rem 32rem at 86% 52%, rgba(250, 204, 21, 0.08), transparent 70%);
+  --lg-fill: rgba(30, 16, 12, 0.46);
+  --lg-fill-2: rgba(36, 20, 15, 0.64);
+  --surface-1: rgba(32, 18, 14, 0.92);
+  --surface-2: rgba(38, 22, 17, 0.95);
+  --popover-bg: rgba(36, 20, 15, 0.94);
+  --lg-thead: rgba(26, 13, 9, 0.86);
+  --accent: #fb923c;
+  --accent-fill: #ea580c;
+  --accent-hover: #f97316;
+  --accent-soft: rgba(251, 146, 60, 0.16);
+  --focus-ring: #fb923c;
+  --lg-select: rgba(251, 146, 60, 0.3);
+}
+
+/* ── Deep Ocean ─────────────────────────────────────────────────────────── */
+html[data-palette="ocean"]:not(.dark) {
+  --page-bg: #e3edf8;
+  --lg-ambient:
+    radial-gradient(64rem 46rem at 0% -10%, rgba(14, 165, 233, 0.52), transparent 62%),
+    radial-gradient(56rem 40rem at 100% 0%, rgba(37, 99, 235, 0.4), transparent 60%),
+    radial-gradient(52rem 48rem at 75% 110%, rgba(6, 182, 212, 0.38), transparent 62%),
+    radial-gradient(40rem 34rem at 20% 80%, rgba(99, 102, 241, 0.2), transparent 70%);
+  --accent: #0369a1;
+  --accent-fill: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.11);
+  --focus-ring: #0284c7;
+  --lg-select: rgba(2, 132, 199, 0.22);
+}
+html.dark[data-palette="ocean"] {
+  --page-bg: #020713;
+  --lg-ambient:
+    radial-gradient(62rem 44rem at 4% -10%, rgba(37, 99, 235, 0.36), transparent 62%),
+    radial-gradient(54rem 40rem at 104% 2%, rgba(6, 182, 212, 0.24), transparent 60%),
+    radial-gradient(50rem 48rem at 64% 112%, rgba(14, 165, 233, 0.2), transparent 62%),
+    radial-gradient(40rem 32rem at 86% 52%, rgba(99, 102, 241, 0.1), transparent 70%);
+  --lg-fill: rgba(10, 20, 38, 0.46);
+  --lg-fill-2: rgba(14, 26, 46, 0.64);
+  --surface-1: rgba(12, 22, 40, 0.92);
+  --surface-2: rgba(16, 28, 48, 0.95);
+  --popover-bg: rgba(14, 26, 46, 0.94);
+  --lg-thead: rgba(8, 16, 32, 0.86);
+  --accent: #38bdf8;
+  --accent-fill: #0284c7;
+  --accent-hover: #0ea5e9;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --focus-ring: #38bdf8;
+  --lg-select: rgba(56, 189, 248, 0.3);
+}
+
+/* ── Neon Night ─────────────────────────────────────────────────────────── */
+html[data-palette="neon"]:not(.dark) {
+  --page-bg: #f2eaf9;
+  --lg-ambient:
+    radial-gradient(64rem 46rem at 0% -10%, rgba(236, 72, 153, 0.42), transparent 62%),
+    radial-gradient(56rem 40rem at 100% 0%, rgba(34, 211, 238, 0.4), transparent 60%),
+    radial-gradient(52rem 48rem at 75% 110%, rgba(168, 85, 247, 0.44), transparent 62%),
+    radial-gradient(40rem 34rem at 20% 80%, rgba(250, 204, 21, 0.16), transparent 70%);
+  --accent: #a21caf;
+  --accent-fill: #c026d3;
+  --accent-hover: #a21caf;
+  --accent-soft: rgba(192, 38, 211, 0.11);
+  --focus-ring: #c026d3;
+  --lg-select: rgba(192, 38, 211, 0.22);
+}
+html.dark[data-palette="neon"] {
+  --page-bg: #06020e;
+  --lg-ambient:
+    radial-gradient(62rem 44rem at 4% -10%, rgba(236, 72, 153, 0.34), transparent 62%),
+    radial-gradient(54rem 40rem at 104% 2%, rgba(34, 211, 238, 0.28), transparent 60%),
+    radial-gradient(50rem 48rem at 64% 112%, rgba(168, 85, 247, 0.32), transparent 62%),
+    radial-gradient(40rem 32rem at 86% 52%, rgba(236, 72, 153, 0.1), transparent 70%);
+  --lg-fill: rgba(20, 10, 34, 0.46);
+  --lg-fill-2: rgba(26, 14, 42, 0.64);
+  --surface-1: rgba(22, 12, 36, 0.92);
+  --surface-2: rgba(28, 16, 44, 0.95);
+  --popover-bg: rgba(26, 14, 42, 0.94);
+  --lg-thead: rgba(16, 8, 28, 0.86);
+  --lg-rim: rgba(232, 121, 249, 0.16);
+  --accent: #e879f9;
+  --accent-fill: #c026d3;
+  --accent-hover: #d946ef;
+  --accent-soft: rgba(232, 121, 249, 0.16);
+  --focus-ring: #e879f9;
+  --lg-select: rgba(232, 121, 249, 0.32);
+}
+/* Neon glow: the primary button and the active route light up. */
+html.dark[data-palette="neon"] .btn-accent {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 0 0 1px rgba(232, 121, 249, 0.35),
+    0 0 18px -2px rgba(232, 121, 249, 0.55),
+    0 0 36px -8px rgba(34, 211, 238, 0.35);
+}
+html.dark[data-palette="neon"] nav a[data-active="true"] svg {
+  filter: drop-shadow(0 0 6px rgba(232, 121, 249, 0.75));
+}
+
+/* ── Graphite ───────────────────────────────────────────────────────────── */
+html[data-palette="graphite"]:not(.dark) {
+  --page-bg: #ececee;
+  --lg-ambient:
+    radial-gradient(64rem 46rem at 0% -10%, rgba(255, 255, 255, 0.9), transparent 62%),
+    radial-gradient(56rem 40rem at 100% 0%, rgba(161, 161, 170, 0.32), transparent 60%),
+    radial-gradient(52rem 48rem at 75% 110%, rgba(113, 113, 122, 0.22), transparent 62%);
+  --accent: #18181b;
+  --accent-fill: #18181b;
+  --accent-hover: #000000;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(24, 24, 27, 0.08);
+  --focus-ring: #18181b;
+  --lg-select: rgba(24, 24, 27, 0.16);
+}
+html.dark[data-palette="graphite"] {
+  --page-bg: #050505;
+  --lg-ambient:
+    radial-gradient(62rem 44rem at 4% -10%, rgba(255, 255, 255, 0.07), transparent 62%),
+    radial-gradient(54rem 40rem at 104% 2%, rgba(255, 255, 255, 0.045), transparent 60%),
+    radial-gradient(50rem 48rem at 64% 112%, rgba(161, 161, 170, 0.06), transparent 62%);
+  --lg-fill: rgba(22, 22, 24, 0.5);
+  --lg-fill-2: rgba(28, 28, 30, 0.68);
+  --surface-1: rgba(22, 22, 24, 0.94);
+  --surface-2: rgba(28, 28, 30, 0.96);
+  --popover-bg: rgba(26, 26, 28, 0.96);
+  --lg-thead: rgba(16, 16, 18, 0.88);
+  --accent: #fafafa;
+  --accent-fill: #fafafa;
+  --accent-hover: #e4e4e7;
+  --accent-foreground: #0a0a0a;
+  --accent-soft: rgba(250, 250, 250, 0.12);
+  --focus-ring: #fafafa;
+  --lg-select: rgba(250, 250, 250, 0.22);
+}
+html[data-palette="graphite"] .btn-accent {
+  background-image: none;
+}
+
+/* Switching themes fades the ambient light instead of snapping. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-palette-fade] body,
+  html[data-palette-fade] .card-solid,
+  html[data-palette-fade] .card-elevated,
+  html[data-palette-fade] .glass,
+  html[data-palette-fade] .btn-accent {
+    transition: background-color 400ms ease, border-color 400ms ease, box-shadow 400ms ease, color 400ms ease;
+  }
+}
