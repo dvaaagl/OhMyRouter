@@ -141,6 +141,8 @@ export function admissionRejection(error: unknown): InternalFailure {
     safeMessage: typeof shape.safeMessage === "string" && shape.safeMessage.length > 0 ? shape.safeMessage : "API key limit exceeded",
     statusCode: suspended ? 403 : 429,
     retryable: false,
+    // The caller's own key limit, not a provider failure: keeps its message and stays out of provider health.
+    source: "client",
   });
 }
 

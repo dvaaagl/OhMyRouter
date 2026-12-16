@@ -415,6 +415,8 @@ export function normalizeInternalFailure(error: InternalFailure, context: Provid
   // (e.g. "model not enabled for this API key"). Relabelling them as a provider failure
   // made healthy providers look down to clients.
   if (error.upstream === null && (error.kind === "model_not_found" || error.kind === "capability_unsupported")) return error;
+  // The caller's own key limits (RPM, parallel, IPs, token balance, suspension) never reached a provider.
+  if (error.upstream === null && error.source === "client") return error;
   const failureCode = classifyProviderFailure({
     ...context,
     statusCode: (context as unknown as { statusCode?: number | null }).statusCode ?? error.statusCode,
