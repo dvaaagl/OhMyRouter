@@ -138,6 +138,32 @@ export class CustomProviderAdapter implements Adapter {
     return fetchOpenAICompatibleModels({ baseUrl: record.baseUrl, headers, signal: input.signal });
   }
 
+  /**
+   * One plain chat request for console diagnostics such as context detection: no retries,
+   * no translation, and the raw status and body come back so limits in error text can be read.
+   *
+   * @param input Credential, model, user prompt, output cap and abort signal.
+   * @returns Upstream HTTP status, its body (bounded) and whether the host speaks Anthropic.
+   */
+  async rawChat(input: { readonly credential: string; readonly modelId: string; readonly prompt: string; readonly maxTokens: number; readonly signal: AbortSignal }): Promise<{ status: number; body: string; anthropic: boolean }> {
+    const record = this.source.getBySlug(this.metadata.id);
+    if (record === null) throw new Error(`Custom provider "${this.metadata.id}" no longer exists.`);
+    const anthropic = record.type === "anthropic-compatible";
+    const url = compatibilityUrl(record.baseUrl.replace(/\/+$/, ""), anthropic ? "/messages" : "/chat/completions", record.compatibility);
+    await assertPublicUrlAtDispatch(url, { label: `Custom provider "${record.name}" base URL` });
+    const headers = customHeaders(record, input.credential, false);
+    applyCompatibilityHeaders(headers, record.compatibility);
+    const payload = {
+      model: this.models.get(input.modelId)?.upstreamId ?? input.modelId,
+      max_tokens: input.maxTokens,
+      stream: false,
+      messages: [{ role: "user", content: input.prompt }],
+    };
+    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload), signal: input.signal });
+    const body = await response.text();
+    return { status: response.status, body: body.slice(0, 16_384), anthropic };
+  }
+
   async call(input: ProviderRequest): Promise<ProviderOutput> {
     this.assertSupported(input);
     const record = this.source.getBySlug(this.metadata.id);

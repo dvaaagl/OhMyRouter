@@ -18,6 +18,22 @@ export function registerSystemRoutes(app: Elysia, deps: ConsoleDependencies): vo
       return errorResponse(501, "capability_unsupported", "model probe not configured");
     },
   );
+  (app as unknown as { post: (path: string, handler: (ctx: unknown) => unknown) => unknown }).post(
+    "/console/api/probe/context",
+    async ({ body }: any /* Elysia ctx */) => {
+      const service = deps.services.contextProbe;
+      if (service === undefined) return errorResponse(501, "capability_unsupported", "context detection not configured");
+      return toResponse(await service.start(body));
+    },
+  );
+  (app as unknown as { get: (path: string, handler: (ctx: unknown) => unknown) => unknown }).get(
+    "/console/api/probe/context/:jobId",
+    async ({ params }: any /* Elysia ctx */) => {
+      const service = deps.services.contextProbe;
+      if (service === undefined) return errorResponse(501, "capability_unsupported", "context detection not configured");
+      return toResponse(service.get(String((params as { jobId: string }).jobId)));
+    },
+  );
   (app as unknown as { get: (path: string, handler: (ctx: unknown) => unknown) => unknown }).get(
     "/console/api/updates/release",
     async () => {

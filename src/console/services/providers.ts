@@ -251,10 +251,27 @@ export function createProvidersService(
             };
           }).filter((model): model is NonNullable<typeof model> => model !== null);
           // Discovered models live in provider_models; accounts are keyed by the provider slug.
-          const discoveredRows = (await pool`SELECT model_id, display_name, enabled FROM provider_models WHERE provider = ${row.id} OR provider = ${row.slug} ORDER BY model_id`) as unknown as Array<{ model_id: string; display_name: string | null; enabled: boolean }>;
+          const discoveredRows = (await pool`SELECT model_id, display_name, enabled, metadata_json FROM provider_models WHERE provider = ${row.id} OR provider = ${row.slug} ORDER BY model_id`) as unknown as Array<{ model_id: string; display_name: string | null; enabled: boolean; metadata_json: unknown }>;
           const known = new Set(models.map((model) => model.modelId));
           for (const discovered of discoveredRows) {
-            if (!known.has(discovered.model_id)) models.push({ modelId: discovered.model_id, enabled: discovered.enabled, metadata: {} } as (typeof models)[number]);
+            if (known.has(discovered.model_id)) continue;
+            known.add(discovered.model_id);
+            // Keep the discovered (or probed) context, categories and pricing instead of dropping them.
+            const meta = isPlainRecord(discovered.metadata_json) ? discovered.metadata_json : {};
+            const ctx = isPlainRecord(meta.context) ? meta.context : {};
+            models.push({
+              modelId: discovered.model_id,
+              enabled: discovered.enabled,
+              metadata: {
+                context: {
+                  inputTokens: typeof ctx.inputTokens === "number" ? ctx.inputTokens : null,
+                  outputTokens: typeof ctx.outputTokens === "number" ? ctx.outputTokens : null,
+                },
+                categories: Array.isArray(meta.categories) ? meta.categories.filter((value): value is string => typeof value === "string") : [],
+                pricing: isPlainRecord(meta.pricing) ? meta.pricing : null,
+                contextProbe: isPlainRecord(meta.contextProbe) ? meta.contextProbe : null,
+              },
+            } as (typeof models)[number]);
           }
           const accountRows = (await pool`SELECT id, name, active, credential_kind, credential_hint, proxy_id FROM provider_accounts WHERE provider = ${row.slug} ORDER BY priority, created_at`) as unknown as Array<{ id: string; name: string; active: boolean; credential_kind: string; credential_hint: string; proxy_id: string | null }>;
           return {

@@ -333,6 +333,11 @@ export interface ConsolePorts {
   readonly probe?: {
     test(body: unknown): Promise<ConsoleServiceResult>;
   };
+  /** Background max-context / max-output detection for custom provider models. */
+  readonly contextProbe?: {
+    start(body: unknown): Promise<ConsoleServiceResult>;
+    get(jobId: string): ConsoleServiceResult;
+  };
   readonly updates?: {
     release(): Promise<unknown>;
     repository(): Promise<unknown>;

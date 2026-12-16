@@ -22,6 +22,7 @@ import type { ProviderRegistry } from "../providers/registry.js";
 import { createAuthDriverRegistry } from "../auth/driver-registry.js";
 import { OAuthLoginSessionManager } from "../auth/login-session.js";
 import { createProbeService } from "../console/services/probe.js";
+import { createContextProbeService } from "../console/services/context-probe.js";
 import { createBuyersService } from "../console/services/buyers.js";
 import { createCustomersService, type CustomerKeyPort } from "../console/services/customers.js";
 import { createCoolifyService } from "../console/services/coolify.js";
@@ -55,9 +56,11 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
   const diagnostics = createDiagnosticsService(deps.pool, deps.telemetry, deps.coordination);
   const accounts = createAccountsService(deps.pool, deps.quota.refreshAccountQuota, deps.onRouteMutation, deps.registry, deps.getAccountCredential, deps.quota.refreshOAuthAccount, (accountId) => deps.quota.state.get(accountId), (accountIds) => deps.quota.state.listForAccountIds([...accountIds]));
   const probe = createProbeService(deps.registry, deps.getAccountCredential, deps.pool, deps.telemetry);
+  const contextProbe = createContextProbeService(deps.registry, deps.pool);
 
   return {
     session: auth.session,
+    contextProbe,
     oauth,
     auth: auth.auth,
     setup: auth.setup,

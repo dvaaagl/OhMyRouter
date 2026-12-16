@@ -1,7 +1,7 @@
 /** Custom provider detail page (REQ-8) — console-registered OpenAI/Anthropic-compatible endpoint. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Activity, Bot, Copy, Eye, FlaskConical, Link2, ListChecks, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, Activity, Bot, Copy, Eye, FlaskConical, Link2, ListChecks, Loader2, Pencil, Plus, RefreshCw, Ruler, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "../../lib/toast";
@@ -20,6 +20,31 @@ import { Switch } from "../../components/ui/switch";
 import { ConfirmDialog } from "../../components/shared";
 import { HeaderPairsEditor, headersToPairs, pairsToHeaders, type HeaderPair } from "../../components/header-pairs-editor";
 import { accountIdentity } from "./formatters";
+
+interface ContextJob {
+  id: string;
+  status: "running" | "done" | "error";
+  steps: Array<{ at: string; text: string }>;
+  error: string | null;
+  result: {
+    contextTokens: number | null;
+    rejectedAtTokens: number | null;
+    exact: boolean;
+    method: string;
+    maxOutputTokens: number | null;
+    billedPromptTokens: number;
+    saved: boolean;
+  } | null;
+}
+
+const CONTEXT_CEILINGS = [
+  { value: 262_144, label: "256K" },
+  { value: 1_048_576, label: "1M" },
+  { value: 2_097_152, label: "2M" },
+  { value: 4_194_304, label: "4M" },
+] as const;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface CustomProviderModel {
   id: string;
@@ -171,7 +196,17 @@ export function CustomProviderDetailPage() {
   const [deleteAccount, setDeleteAccount] = useState<CustomAccount | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [manualModelId, setManualModelId] = useState("");
-  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
+  const [pendingModels, setPendingModels] = useState<ReadonlySet<string>>(new Set());
+  const markPending = (modelId: string, on: boolean) => setPendingModels((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(modelId); else next.delete(modelId);
+    return next;
+  });
+  const [testAllProgress, setTestAllProgress] = useState<{ done: number; total: number; passed: number } | null>(null);
+  const [contextJobs, setContextJobs] = useState<Record<string, ContextJob>>({});
+  const [contextCeiling, setContextCeiling] = useState<number>(1_048_576);
+  const [detectAllOpen, setDetectAllOpen] = useState(false);
+  const [detectAllProgress, setDetectAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [modelTestStatus, setModelTestStatus] = useState<Record<string, ModelTestResult>>({});
 
   // Form fields track the loaded record; re-sync whenever the query refetches
@@ -331,8 +366,9 @@ export function CustomProviderDetailPage() {
   });
 
 
-  async function runTest(modelId: string) {
-    setPendingModelId(modelId);
+  async function runTest(modelId: string, silent = false): Promise<boolean> {
+    markPending(modelId, true);
+    let outcome = false;
     setModelTestStatus((prev) => ({ ...prev, [modelId]: { resolveOk: true, ok: false, latencyMs: 0 } }));
     try {
       const probe = await apiPost<{ ok: boolean; latencyMs: number; sample?: string; error?: { message?: string }; returnedModel?: string }>("/probe", {
@@ -353,7 +389,10 @@ export function CustomProviderDetailPage() {
         aliased: returned ? returnedLast !== requestedLast : undefined,
       };
       setModelTestStatus((prev) => ({ ...prev, [modelId]: result }));
-      if (!result.ok) {
+      outcome = result.ok;
+      if (silent) {
+        // Test all reports one summary at the end.
+      } else if (!result.ok) {
         toast.error(`${modelId} failed`, { description: result.error ?? "Unknown error." });
       } else {
         const modelLine = returned
@@ -375,11 +414,82 @@ export function CustomProviderDetailPage() {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Test failed";
-      setModelTestStatus((prev) => ({ ...prev, [modelId]: { resolveOk: false, ok: false, latencyMs: 0, error: message } }));
-      toast.error(`${modelId} failed`, { description: message });
+      setModelTestStatus((prev) => ({ ...prev, [modelId]: { resolveOk: false, ok: false, latencyMs: 1, error: message } }));
+      if (!silent) toast.error(`${modelId} failed`, { description: message });
+      return false;
     } finally {
-      setPendingModelId(null);
+      markPending(modelId, false);
     }
+    return outcome;
+  }
+
+  async function testAllModels() {
+    if (!data || testAllProgress !== null) return;
+    const ids = data.models.map((model) => model.id);
+    let done = 0;
+    let passed = 0;
+    setTestAllProgress({ done, total: ids.length, passed });
+    const queue = [...ids];
+    const failed: string[] = [];
+    // Three at a time: fast, without hammering one upstream account.
+    const worker = async () => {
+      for (let modelId = queue.shift(); modelId !== undefined; modelId = queue.shift()) {
+        const ok = await runTest(modelId, true);
+        done += 1;
+        if (ok) passed += 1; else failed.push(modelId);
+        setTestAllProgress({ done, total: ids.length, passed });
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    setTestAllProgress(null);
+    if (failed.length === 0) toast.success(`All ${ids.length} models passed`);
+    else toast.error(`${passed}/${ids.length} models passed`, { description: `Failed: ${failed.join(", ")}` });
+  }
+
+  /** Starts a background context detection and follows it until it finishes. */
+  async function detectContext(modelId: string, silent = false): Promise<ContextJob | null> {
+    if (!data) return null;
+    try {
+      const started = await apiPost<{ jobId: string }>("/probe/context", { provider: data.slug, model: modelId, ceiling: contextCeiling });
+      for (;;) {
+        const job = await apiGet<ContextJob>(`/probe/context/${started.jobId}`);
+        setContextJobs((prev) => ({ ...prev, [modelId]: job }));
+        if (job.status !== "running") {
+          if (job.status === "done" && job.result) {
+            void queryClient.invalidateQueries({ queryKey: qk.providers.detail(id) });
+            const result = job.result;
+            const context = result.contextTokens === null ? "unknown" : result.exact ? formatTokens(result.contextTokens) : result.rejectedAtTokens !== null ? `${formatTokens(result.contextTokens)}–${formatTokens(result.rejectedAtTokens)}` : `≥ ${formatTokens(result.contextTokens)}`;
+            if (!silent) toast.success(`${modelId} · context ${context}`, { description: `${result.maxOutputTokens ? `Max output ${formatTokens(result.maxOutputTokens)} · ` : ""}${result.exact ? "stated by upstream" : "measured"} · ~${formatTokens(result.billedPromptTokens)} prompt tokens billed` });
+          } else if (!silent) {
+            toast.error(`${modelId} · context detection failed`, { description: job.error ?? "Unknown error." });
+          }
+          return job;
+        }
+        await sleep(2000);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Context detection failed";
+      setContextJobs((prev) => ({ ...prev, [modelId]: { id: "", status: "error", steps: [], error: message, result: null } }));
+      if (!silent) toast.error(`${modelId} · context detection failed`, { description: message });
+      return null;
+    }
+  }
+
+  async function detectAllContexts() {
+    if (!data || detectAllProgress !== null) return;
+    const ids = data.models.map((model) => model.id);
+    let done = 0;
+    let found = 0;
+    setDetectAllProgress({ done, total: ids.length });
+    // One at a time: each probe can send a very large prompt.
+    for (const modelId of ids) {
+      const job = await detectContext(modelId, true);
+      if (job?.status === "done" && job.result?.contextTokens) found += 1;
+      done += 1;
+      setDetectAllProgress({ done, total: ids.length });
+    }
+    setDetectAllProgress(null);
+    toast.success(`Context detected for ${found}/${ids.length} models`);
   }
 
   const cancelEdit = useMemo(
@@ -665,6 +775,23 @@ export function CustomProviderDetailPage() {
             </div>
             <Button variant="secondary" size="sm" disabled={fetchMutation.isPending} onClick={() => fetchMutation.mutate()}><RefreshCw size={12} className={fetchMutation.isPending ? "animate-spin" : ""} /> Fetch</Button>
             <Button variant="secondary" size="sm" disabled={healthCheckMutation.isPending} onClick={() => healthCheckMutation.mutate()}><Activity size={12} className={healthCheckMutation.isPending ? "animate-spin" : ""} /> Health</Button>
+            <Button variant="secondary" size="sm" disabled={data.models.length === 0 || testAllProgress !== null} onClick={() => void testAllModels()}>
+              {testAllProgress !== null ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
+              {testAllProgress !== null ? ` Testing ${testAllProgress.done}/${testAllProgress.total}` : " Test all"}
+            </Button>
+            <select
+              aria-label="Context probe ceiling"
+              title="Largest prompt the context probe may send"
+              className="h-7 rounded-lg border border-[var(--inner-border)] bg-[var(--input-bg)] px-1.5 text-[10px] text-[var(--text-1)]"
+              value={contextCeiling}
+              onChange={(event) => setContextCeiling(Number(event.target.value))}
+            >
+              {CONTEXT_CEILINGS.map((ceiling) => <option key={ceiling.value} value={ceiling.value}>probe ≤ {ceiling.label}</option>)}
+            </select>
+            <Button variant="secondary" size="sm" disabled={data.models.length === 0 || detectAllProgress !== null} onClick={() => setDetectAllOpen(true)}>
+              {detectAllProgress !== null ? <Loader2 size={12} className="animate-spin" /> : <Ruler size={12} />}
+              {detectAllProgress !== null ? ` Context ${detectAllProgress.done}/${detectAllProgress.total}` : " Detect context all"}
+            </Button>
           </div>
         </CardHeader>
         {data.models.length === 0 ? (
@@ -676,6 +803,8 @@ export function CustomProviderDetailPage() {
             {data.models.map((model) => {
               const qualified = `${data.slug}/${model.id}`;
               const testStatus = modelTestStatus[model.id];
+              const contextJob = contextJobs[model.id];
+              const detecting = contextJob?.status === "running";
               return (
                   <Card className="flex h-full flex-col gap-1.5 p-2.5">
                     <div className="flex items-start gap-1.5">
@@ -699,9 +828,24 @@ export function CustomProviderDetailPage() {
                     <div className="text-[9px] text-[var(--text-2)]">
                       {formatCustomPricing(model.pricing)}
                     </div>
+                    {contextJob && (
+                      <div className={`text-[9px] ${contextJob.status === "error" ? "text-[var(--err,#ff453a)]" : "text-[var(--text-3)]"}`} aria-live="polite">
+                        {contextJob.status === "running" && <Loader2 size={9} className="mr-1 inline animate-spin" aria-hidden="true" />}
+                        {contextJob.status === "error"
+                          ? contextJob.error
+                          : contextJob.status === "done" && contextJob.result
+                            ? contextJob.result.contextTokens === null
+                              ? "Context: upstream did not reveal it"
+                              : `Context ${contextJob.result.exact ? formatTokens(contextJob.result.contextTokens) : contextJob.result.rejectedAtTokens !== null ? `${formatTokens(contextJob.result.contextTokens)}–${formatTokens(contextJob.result.rejectedAtTokens)}` : `≥ ${formatTokens(contextJob.result.contextTokens)}`} · ${contextJob.result.exact ? "stated by upstream" : "measured"}`
+                            : contextJob.steps.at(-1)?.text ?? "Starting…"}
+                      </div>
+                    )}
                     <div className="mt-auto flex gap-1 pt-0.5">
-                      <Button variant="secondary" size="sm" className="flex-1" disabled={pendingModelId === model.id} onClick={() => void runTest(model.id)}>
-                        <FlaskConical size={12} /> {pendingModelId === model.id ? "Testing…" : "Test"}
+                      <Button variant="secondary" size="sm" className="flex-1" disabled={pendingModels.has(model.id)} onClick={() => void runTest(model.id)}>
+                        <FlaskConical size={12} /> {pendingModels.has(model.id) ? "Testing…" : "Test"}
+                      </Button>
+                      <Button variant="ghost" size="sm" aria-label={`Detect max context of ${model.id}`} title="Detect max context and max output" disabled={detecting} onClick={() => void detectContext(model.id)}>
+                        {detecting ? <Loader2 size={12} className="animate-spin" /> : <Ruler size={12} />}
                       </Button>
                       <Button variant="ghost" size="sm" aria-label={`Copy ${qualified}`} onClick={() => void copyToClipboard(qualified)}>
                         <Copy size={12} />
@@ -717,6 +861,14 @@ export function CustomProviderDetailPage() {
         )}
       </Card>
 
+      <ConfirmDialog
+        open={detectAllOpen}
+        onClose={() => setDetectAllOpen(false)}
+        onConfirm={() => { setDetectAllOpen(false); void detectAllContexts(); }}
+        title="Detect context for every model?"
+        message={`Each model gets one oversized prompt (up to ${CONTEXT_CEILINGS.find((ceiling) => ceiling.value === contextCeiling)?.label ?? ""} tokens). Most upstreams reject it and state their limit, which costs nothing. A model that accepts it is billed for those prompt tokens, and one that rejects without a number is measured with a few smaller prompts. Models run one at a time.`}
+        confirmLabel="Detect all"
+      />
       <ConfirmDialog
         open={deleteAccount !== null}
         onClose={() => setDeleteAccount(null)}
