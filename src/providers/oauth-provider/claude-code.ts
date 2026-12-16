@@ -233,7 +233,7 @@ export class AnthropicOAuthAdapter implements Adapter {
         try {
           await parseUpstreamFailure(response);
         } catch (error) {
-          const rejection = error instanceof UpstreamError ? classifyCompatibilityRejection(internalFailureFromUnknown(error)) : null;
+          const rejection = classifyCompatibilityRejection(internalFailureFromUnknown(error));
           if (rejection === null || !rejection.retryable || !removeCompatibilityProjection(payload, rejection)) throw error;
           recordCompatibilityFallback(input, rejection);
           response = await executeFetch(`${ANTHROPIC_BASE_URL}/messages`, { method: "POST", headers, body: attestClaudePayload(JSON.stringify(payload)) }, coordinator, network, input.capture);

@@ -104,7 +104,7 @@ export async function dispatchChatCompletions(
         await parseUpstreamFailure(failedResponse, input.target.providerId);
         return null;
       } catch (error) {
-        const rejection = error instanceof UpstreamError ? classifyCompatibilityRejection(internalFailureFromUnknown(error)) : null;
+        const rejection = classifyCompatibilityRejection(internalFailureFromUnknown(error));
         if (rejection === null || !rejection.retryable || !removeCompatibilityProjection(payload, rejection)) throw error;
         recordCompatibilityFallback(input, rejection);
         return executeFetch(endpoint, { method: "POST", headers: finalHeaders, body: JSON.stringify(payload) }, coordinator, network, input.capture);
@@ -185,7 +185,7 @@ export async function dispatchResponses(
         await parseUpstreamFailure(failedResponse, input.target.providerId);
         return null;
       } catch (error) {
-        const rejection = error instanceof UpstreamError ? classifyCompatibilityRejection(internalFailureFromUnknown(error)) : null;
+        const rejection = classifyCompatibilityRejection(internalFailureFromUnknown(error));
         if (rejection === null || !rejection.retryable || !removeCompatibilityProjection(payload, rejection)) throw error;
         recordCompatibilityFallback(input, rejection);
         return executeFetch(endpoint, { method: "POST", headers: finalHeaders, body: JSON.stringify(applyResponsesToolCloak(payload, quirks)) }, coordinator, network, input.capture);

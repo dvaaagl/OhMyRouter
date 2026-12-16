@@ -4,6 +4,7 @@ import type { FieldDisposition } from "../protocol-request.js";
 import { isRecord } from "../validation.js";
 import type { ClientFormat, ClientProfile } from "./cross-surface.js";
 import { classifyProviderFailure } from "../types/error-types.js";
+import { SAMPLING_FIELDS } from "../types/optional-fields.js";
 import type { ModelCacheMode, ModelCompatibility, ModelSamplingCompatibility, ModelToolCompatibility, ProviderCaps, ProviderModel, ProviderQuirkPolicy } from "../types/provider.js";
 import type { InternalFailure } from "../types/error-types.js";
 import type { ProviderFailureCode, ReasoningEffort, Surface } from "../types/surface.js";
@@ -529,10 +530,12 @@ function providerFailureCode(error: InternalFailure): ProviderFailureCode {
 /** Classifies explicit optional-parameter rejections for a bounded fallback. */
 export function classifyCompatibilityRejection(error: InternalFailure): CompatibilityRejection | null {
   const stableCode = error.failureCode;
-  if (stableCode !== null && stableCode !== "optional_parameter_rejected") return null;
-  if (stableCode === null && error.statusCode !== 400) return null;
+  // An unclassified 400 still names the field it rejects (e.g. "Unsupported value: 'temperature' must be 1.").
+  if (stableCode !== null && stableCode !== "optional_parameter_rejected" && stableCode !== "unknown_provider_failure") return null;
+  if (stableCode !== "optional_parameter_rejected" && error.statusCode !== 400) return null;
   const message = error.safeMessage.toLowerCase();
-  const fieldPath = extractRejectedField(message);
+  // The client-safe message no longer holds provider text; the capture kept the allowlisted field name.
+  const fieldPath = extractRejectedField(message) ?? error.upstream?.rejectedField ?? null;
   if (fieldPath === null) return null;
   const category = compatibilityCategory(fieldPath, message);
   const optional = isOptionalProjectionPath(fieldPath);
@@ -574,7 +577,7 @@ export function removeCompatibilityProjection(payload: Record<string, unknown>, 
   if (path === "reasoning_effort" || path === "thinking") return deletePayloadField(payload, path);
   if (path === "output_config") return deletePayloadField(payload, path);
   if (path.startsWith("output_config.")) return removeNestedField(payload.output_config, path.slice("output_config.".length));
-  if (path === "response_format" || path === "parallel_tool_calls" || path === "tool_choice" || path === "stream_options") {
+  if (path === "response_format" || path === "parallel_tool_calls" || path === "tool_choice" || path === "stream_options" || SAMPLING_FIELDS.has(path)) {
     return deletePayloadField(payload, path);
   }
   return false;
@@ -595,15 +598,18 @@ function isOptionalProjectionPath(value: string): boolean {
   if (path === "reasoning" || path === "reasoning_effort" || path === "thinking") return true;
   if (/^reasoning\.(?:effort|max_tokens|summary|exclude|enabled|mode)$/.test(path)) return true;
   if (path === "output_config" || /^output_config\.effort$/.test(path)) return true;
+  if (SAMPLING_FIELDS.has(path)) return true;
   return path === "response_format" || path === "parallel_tool_calls" || path === "tool_choice" || path === "stream_options";
 }
+
+
 
 function normalizeFieldPath(value: string): string {
   return value.trim().toLowerCase().replace(/^["'`]|["'`]$/g, "");
 }
 
 function extractRejectedField(message: string): string | null {
-  const match = message.match(/(?:unsupported parameter|parameter unsupported|unknown parameter|invalid parameter|unsupported field|unknown field)[:\s]+["'`]?([a-z][a-z0-9_.-]*)/i);
+  const match = message.match(/(?:unsupported parameter|parameter unsupported|unknown parameter|invalid parameter|unsupported field|unknown field|unsupported value)[:\s]+["'`]?([a-z][a-z0-9_.-]*)/i);
   if (match?.[1] !== undefined) return normalizeFieldPath(match[1]);
   const known = ["prompt_cache_options", "prompt_cache_breakpoint", "reasoning.max_tokens", "reasoning.effort", "output_config.effort", "response_format", "parallel_tool_calls", "tool_choice", "stream_options"];
   return known.find((field) => message.includes(field)) ?? null;

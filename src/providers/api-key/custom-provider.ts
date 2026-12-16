@@ -182,7 +182,7 @@ export class CustomProviderAdapter implements Adapter {
         try {
           await parseUpstreamFailure(response, input.target.providerId);
         } catch (error) {
-          const rejection = error instanceof UpstreamError ? classifyCompatibilityRejection(internalFailureFromUnknown(error)) : null;
+          const rejection = classifyCompatibilityRejection(internalFailureFromUnknown(error));
           if (rejection === null || !rejection.retryable || !removeCompatibilityProjection(payload, rejection)) throw error;
           recordCompatibilityFallback(input, rejection);
           response = await executeFetch(url, { method: "POST", headers, body: JSON.stringify(payload) }, coordinator, input.network, input.capture);

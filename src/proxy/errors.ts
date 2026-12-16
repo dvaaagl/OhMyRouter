@@ -12,6 +12,7 @@ import type {
   UpstreamFailureTrace,
 } from "./types/error-types.js";
 import type { ErrorSource, ProviderFailureCode, RouteScope } from "./types/surface.js";
+import { rejectedOptionalField } from "./types/optional-fields.js";
 
 const MAX_RETRY_AFTER_MS = 30_000;
 const PROVIDER_FAILURE_CODES: ReadonlySet<string> = new Set([
@@ -97,6 +98,7 @@ export function upstreamFailureSummary(trace: UpstreamFailureTrace): UpstreamFai
     requestId: trace.requestId,
     retryAfterMs: trace.retryAfterMs,
     bodyTruncated: trace.bodyTruncated,
+    rejectedField: trace.statusCode === 400 ? rejectedOptionalField(trace.rawMessage) : null,
   };
 }
 

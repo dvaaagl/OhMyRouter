@@ -254,7 +254,7 @@ export async function dispatchAnthropic(
         await parseUpstreamFailure(failedResponse, input.target.providerId);
         return null;
       } catch (error) {
-        const rejection = error instanceof UpstreamError ? classifyCompatibilityRejection(internalFailureFromUnknown(error)) : null;
+        const rejection = classifyCompatibilityRejection(internalFailureFromUnknown(error));
         if (rejection === null || !rejection.retryable || !removeCompatibilityProjection(payload, rejection)) throw error;
         recordCompatibilityFallback(input, rejection);
         return executeFetch(endpoint, { method: "POST", headers: requestHeaders, body: JSON.stringify(payload) }, coordinator, network, input.capture);

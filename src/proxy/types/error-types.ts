@@ -107,6 +107,8 @@ export interface UpstreamFailureSummary {
   readonly requestId: string | null;
   readonly retryAfterMs: number | null;
   readonly bodyTruncated: boolean;
+  /** An optional request field the upstream rejected, from the router's allowlist only. */
+  readonly rejectedField?: string | null;
 }
 
 export interface InternalFailure {
