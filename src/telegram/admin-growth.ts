@@ -5,6 +5,7 @@ import { bar, dateTime, DIV, E, esc, idr, tokens } from "./format.js";
 import { closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, profitReport, replyTicket, trialSettings, type ProfitRow } from "./growth.js";
 import { referralSettings } from "./referral.js";
 import type { BotUser } from "./store.js";
+import { maintenanceKeys, readMaintenance, setMaintenance } from "./maintenance.js";
 
 const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a:home" };
 const TICKETS: InlineButton = { text: "✉️ Tiket", callback_data: "a:tix" };
@@ -43,9 +44,28 @@ const SECTIONS: Readonly<Record<string, { readonly title: string; readonly sub: 
     rows: [
       [{ text: "📈 Trafik", callback_data: "a:traffic", style: "primary" }, { text: "🧠 Provider", callback_data: "a:health", style: "primary" }],
       [{ text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🚨 Abuse & token", callback_data: "a:ab" }],
+      [{ text: "🛠 Maintenance", callback_data: "a:mt" }],
     ],
   },
 };
+
+/** Maintenance status, with the keys that keep working. */
+async function showMaintenance(deps: BotDeps, target: Target, confirm: "on" | "off" | null = null): Promise<void> {
+  const settings = await readMaintenance(deps);
+  const keep = (await maintenanceKeys(deps, settings)).filter((key) => key.allowed);
+  const keys = keep.length === 0 ? `${E.warn} Tidak ada key admin yang dikecualikan. Atur di web console, menu Maintenance.` : keep.map((key) => `${E.key} <code>${esc(key.keyPrefix)}…</code> ${esc(key.name)}`).join("\n");
+  const head = settings.enabled
+    ? `🛠 <b>Maintenance AKTIF</b>\nSejak ${dateTime(settings.since)}. Semua key pelanggan berhenti.`
+    : `${E.ok} <b>Maintenance mati</b>\nRouter melayani semua pelanggan seperti biasa.`;
+  const ask = confirm === "on"
+    ? `\n\n${E.warn} <b>Yakin mulai maintenance?</b>\nSemua API key pelanggan langsung berhenti dan semua pengguna menerima pengumuman.`
+    : confirm === "off" ? `\n\n${E.warn} <b>Selesaikan maintenance?</b>\nSemua key pelanggan aktif lagi dan pengguna menerima kabar.` : "";
+  const rows: Keyboard = confirm === "on"
+    ? [[{ text: "✅ Ya, mulai sekarang", callback_data: "a:mtY", style: "danger" }, { text: "⬅️ Batal", callback_data: "a:mt" }]]
+    : confirm === "off" ? [[{ text: "✅ Ya, selesai", callback_data: "a:mtN", style: "success" }, { text: "⬅️ Batal", callback_data: "a:mt" }]]
+      : [[settings.enabled ? { text: "✅ Selesaikan maintenance", callback_data: "a:mtoff", style: "success" } : { text: "🛠 Mulai maintenance", callback_data: "a:mton", style: "danger" }], [{ text: "🔄 Muat ulang", callback_data: "a:mt" }, ADMIN_HOME]];
+  await show(deps, target, `${head}\n\n<b>Tetap jalan selama maintenance</b>\n${keys}${ask}`, rows);
+}
 
 async function showTickets(deps: BotDeps, target: Target): Promise<void> {
   const list = await deps.shop.listTickets({ limit: 12 });
@@ -158,6 +178,16 @@ export async function handleGrowthAdminCallback(deps: BotDeps, target: Target, a
     case "fun": await showFunnel(deps, target, a ?? "30"); return true;
     case "prof": await showProfit(deps, target, a === "7" ? 7 : 30); return true;
     case "tri": await showTrial(deps, target); return true;
+    case "mt": await showMaintenance(deps, target); return true;
+    case "mton": await showMaintenance(deps, target, "on"); return true;
+    case "mtoff": await showMaintenance(deps, target, "off"); return true;
+    case "mtY":
+    case "mtN": {
+      const result = await setMaintenance(deps, action === "mtY");
+      await toast(deps, target, !result.changed ? "Tidak ada perubahan" : `Pengumuman dikirim ke ${result.recipients} pengguna`);
+      await showMaintenance(deps, target);
+      return true;
+    }
     case "trt": {
       const settings = await trialSettings(deps);
       await deps.store.setSetting("trial", JSON.stringify({ ...settings, enabled: !settings.enabled }));

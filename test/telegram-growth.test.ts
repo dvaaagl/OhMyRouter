@@ -10,6 +10,7 @@ import { profitReport, startTrial } from "../src/telegram/growth.js";
 import { createShopRepository } from "../src/telegram/shop-repo.js";
 import { createShopService } from "../src/telegram/shop-service.js";
 import { createStoreRepository } from "../src/telegram/store.js";
+import { blockedByMaintenance } from "../src/runtime/maintenance.js";
 
 const url = Bun.env.TEST_DATABASE_URL;
 const ADMIN = 1000;
@@ -143,6 +144,36 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
     for (const action of ["show", "reveal", "delY"]) await press(stranger, `k:${action}:tg-trial-${owner}`);
     expect(textsTo(stranger).join()).not.toContain(secrets[0] as string);
     expect(await store.keysOf(owner)).toHaveLength(1);
+  });
+
+  test("maintenance pauses customer keys, keeps admin keys, and tells buyers once", async () => {
+    await pool`DELETE FROM api_keys WHERE id = 'admin-unlimited'`;
+    expect((await apiKeys.consoleApiKeys.create({ id: "admin-unlimited", name: "Admin (unlimited)" })).ok).toBe(true);
+    const customer = await buy(BUYER);
+    sent.length = 0;
+    const on = await web.setMaintenance({ enabled: true, message: "Pindah server" });
+    expect(on.ok).toBe(true);
+    expect((on.data as { allowKeyIds: string[] }).allowKeyIds).toEqual(["admin-unlimited"]);
+    expect(blockedByMaintenance(customer)).toBe(true);
+    expect(blockedByMaintenance("admin-unlimited")).toBe(false);
+    await until(() => textsTo(BUYER).some((value) => value.includes("Pindah server")));
+    expect(textsTo(ADMIN).some((value) => value.includes("berhenti sementara"))).toBe(false);
+    // Repeating the same state sends nothing new.
+    const before = sent.length;
+    expect((await web.setMaintenance({ enabled: true })).data).toMatchObject({ changed: false, recipients: 0 });
+    await Bun.sleep(50);
+    expect(textsTo(BUYER).filter((value) => value.includes("berhenti sementara"))).toHaveLength(1);
+    expect(sent.length).toBeLessThanOrEqual(before + 1);
+    // The bot's switch is the same switch.
+    await press(ADMIN, "a:mt");
+    expect(buttons(ADMIN).map((button) => button.callback_data)).toContain("a:mtoff");
+    await press(ADMIN, "a:mtoff");
+    await press(ADMIN, "a:mtN");
+    expect(blockedByMaintenance(customer)).toBe(false);
+    await until(() => textsTo(BUYER).some((value) => value.includes("Maintenance selesai")));
+    expect((await web.maintenance()).data).toMatchObject({ enabled: false });
+    expect((await web.setMaintenance({ enabled: true, allowKeyIds: [customer] })).status).toBe(400);
+    await web.setMaintenance({ enabled: false });
   });
 
   test("deleting, expiring or losing the key never unlocks a second trial", async () => {

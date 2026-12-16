@@ -2,6 +2,7 @@ import type { ConsoleServiceResult } from "../api/guard.js";
 import type { BotDeps } from "./context.js";
 import { approveOrder, closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, parseProviderCosts, profitReport, referralError, rejectOrder, replyTicket, trialError, trialSettings } from "./growth.js";
 import { referralSettings } from "./referral.js";
+import { MAX_MAINTENANCE_MESSAGE, maintenanceKeys, readMaintenance, setMaintenance } from "./maintenance.js";
 
 /** Reviews made in the web console; Telegram ids are always positive. */
 const WEB_ADMIN = 0;
@@ -51,6 +52,26 @@ export function createShopService(deps: BotDeps, enabled: boolean) {
       const order = await deps.store.getOrder(orderId);
       if (!enabled || order === null || order.proofFileId === null || order.proofFileId === "free-promo" || deps.client.download === undefined) return null;
       return deps.client.download(order.proofFileId).catch(() => null);
+    },
+
+    async maintenance(): Promise<ConsoleServiceResult> {
+      const settings = await readMaintenance(deps);
+      return ok({ ...settings, keys: await maintenanceKeys(deps, settings), botReady: enabled });
+    },
+
+    /** Turns maintenance on or off, or only changes its message and key list. */
+    async setMaintenance(body: unknown): Promise<ConsoleServiceResult> {
+      const v = record(body);
+      if (typeof v.enabled !== "boolean") return fail(400, "enabled must be true or false");
+      if (v.message !== undefined && (typeof v.message !== "string" || v.message.length > MAX_MAINTENANCE_MESSAGE)) return fail(400, `message must be at most ${MAX_MAINTENANCE_MESSAGE} characters`);
+      let allowKeyIds: string[] | undefined;
+      if (v.allowKeyIds !== undefined) {
+        const known = new Set((await deps.shop.staffKeys()).map((key) => key.id));
+        if (!Array.isArray(v.allowKeyIds) || !v.allowKeyIds.every((id) => typeof id === "string" && known.has(id))) return fail(400, "allowKeyIds must list admin keys");
+        allowKeyIds = v.allowKeyIds as string[];
+      }
+      const result = await setMaintenance(deps, v.enabled, { ...(typeof v.message === "string" ? { message: v.message } : {}), ...(allowKeyIds === undefined ? {} : { allowKeyIds }) }, enabled);
+      return ok({ ...result.settings, keys: await maintenanceKeys(deps, result.settings), botReady: enabled, recipients: result.recipients, changed: result.changed });
     },
 
     async promos(): Promise<ConsoleServiceResult> {

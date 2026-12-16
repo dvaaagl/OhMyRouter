@@ -20,6 +20,7 @@ export const CACHED_BODY_LIMIT = computeBodyLimit();
 export const CACHED_TRUST_PROXY =
   Bun.env.TRUST_PROXY === "1" || Bun.env.TRUST_PROXY?.toLowerCase() === "true";
 
+import { MAINTENANCE_MESSAGE, blockedByMaintenance } from "../runtime/maintenance.js";
 import { utf8Encoder as sharedUtf8Encoder } from "../proxy/protocol-request.js";
 import { isIpLiteral as sharedIsIpLiteral } from "../proxy/media-guard.js";
 import { applySecurityHeaders, errorResponse, jsonResponse, requestIsSecure } from "./errors.js";
@@ -683,6 +684,9 @@ export async function authenticateApiKey(
   }
   if (record.suspended === true) {
     return { key: null, response: errorResponse(403, "authorization_denied", KEY_SUSPENDED_MESSAGE) };
+  }
+  if (blockedByMaintenance(record.id)) {
+    return { key: null, response: errorResponse(503, "provider_unavailable", MAINTENANCE_MESSAGE) };
   }
   return { key: record, response: null };
 }

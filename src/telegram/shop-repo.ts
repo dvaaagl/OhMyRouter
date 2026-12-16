@@ -98,6 +98,12 @@ export function createShopRepository(pool: PostgresPool) {
   const transaction = <T>(run: (t: Query) => Promise<T>): Promise<T> => pool.begin(async (tx) => run(tx as unknown as Query)) as Promise<T>;
 
   const repo = {
+    /** Keys not sold through the shop, oldest first: the ones maintenance may keep running. */
+    async staffKeys(): Promise<Array<{ readonly id: string; readonly name: string; readonly keyPrefix: string }>> {
+      const rows = await q`SELECT id, name, key_prefix FROM api_keys a WHERE a.revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM store_keys s WHERE s.api_key_id = a.id) ORDER BY a.created_at, a.id`;
+      return rows.map((row) => ({ id: String(row.id), name: String(row.name), keyPrefix: String(row.key_prefix) }));
+    },
+
     // ── Free trial ──────────────────────────────────────────────────────────
     /**
      * Claims the one trial a Telegram account can ever have.

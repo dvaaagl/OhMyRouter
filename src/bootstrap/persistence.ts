@@ -108,6 +108,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     telemetry,
     abuse,
   });
+  await telegram.loadMaintenance();
   abuseListener = (event) => void telegram.onAbuse(event).catch((error: unknown) => console.warn(`[abuse] notify failed: ${String(error)}`));
 
   const consoleServices = createConsoleServices({

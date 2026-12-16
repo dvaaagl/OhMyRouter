@@ -1,4 +1,5 @@
 import { handleAdminCallback, handleAdminState } from "./admin.js";
+import { loadMaintenance } from "./maintenance.js";
 import { handleBuyerCallback, handleBuyerState, showHome, type TelegramMessage } from "./buyer.js";
 import { plainLabel, withButtonIcons } from "./button-icons.js";
 import { TelegramApiError, createTelegramClient, type TelegramClient } from "./client.js";
@@ -401,6 +402,8 @@ export interface TelegramRuntime {
   readonly enabled: boolean;
   /** Orders, promos, tickets, trials, compensation and profit for the web console. */
   readonly shop: ShopService;
+  /** Restores maintenance mode after a restart. */
+  loadMaintenance(): Promise<unknown>;
   /** Public store data for the website. */
   publicStore(): Promise<PublicStore>;
   /** Null until a webhook secret is configured. */
@@ -519,6 +522,8 @@ export function createTelegramRuntime(input: {
   return {
     enabled: token !== null,
     shop: createShopService(deps, token !== null),
+    /** Restores maintenance mode after a restart. */
+    loadMaintenance: () => loadMaintenance(deps),
     async publicStore() {
       const packages = await store.listPackages();
       return {

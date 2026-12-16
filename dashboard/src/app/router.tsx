@@ -107,6 +107,7 @@ export const router = createBrowserRouter(
         { path: "providers/:id", lazy: lazyPage(() => import("../features/providers/detail"), (m) => m.ProviderDetailPage) },
         { path: "combos-routes", lazy: lazyPage(() => import("../features/combos/page"), (m) => m.CombosPage) },
         { path: "customers", lazy: lazyPage(() => import("../features/customers/page"), (m) => m.CustomersPage) },
+        { path: "maintenance", lazy: lazyPage(() => import("../features/maintenance/page"), (m) => m.MaintenancePage) },
         { path: "orders", lazy: lazyPage(() => import("../features/orders/page"), (m) => m.OrdersPage) },
         { path: "support", lazy: lazyPage(() => import("../features/support/page"), (m) => m.SupportPage) },
         { path: "growth", lazy: lazyPage(() => import("../features/growth/page"), (m) => m.GrowthPage) },

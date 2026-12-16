@@ -33,6 +33,8 @@ export function registerShopRoutes(app: Elysia, deps: ConsoleDependencies): void
     router[method](`/console/api/shop${path}`, async (ctx) => (shop === undefined ? errorResponse(501, "capability_unsupported", "store not configured") : toResponse(await run(shop, ctx))));
   };
   on("get", "/orders", (service, { query }) => service.orders(query));
+  on("get", "/maintenance", (service) => service.maintenance());
+  on("put", "/maintenance", (service, { body }) => service.setMaintenance(body));
   on("post", "/orders/:id/approve", (service, { params }) => service.approve(params.id ?? ""));
   on("post", "/orders/:id/reject", (service, { params, body }) => service.reject(params.id ?? "", body));
   router.get("/console/api/shop/orders/:id/proof", async ({ params }) => {
