@@ -239,6 +239,13 @@
       "when": 1794182400000,
       "tag": "034_key_request_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1794268800000,
+      "tag": "035_bot_language",
+      "breakpoints": true
     }
   ]
 }

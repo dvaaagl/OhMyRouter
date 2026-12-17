@@ -1,6 +1,7 @@
 import type { InlineButton, Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
-import { adminIds, send, show, toast, type BotDeps, type Target } from "./context.js";
+import { adminIds, send, sendInLang, show, toast, type BotDeps, type Target } from "./context.js";
+import { t } from "./i18n.js";
 import { bar, dateTime, DIV, E, esc, idr, parseIdr, requestLimitsLine, tokens } from "./format.js";
 import type { TelegramMessage } from "./buyer.js";
 import { handleGrowthAdminCallback, handleGrowthAdminState } from "./admin-growth.js";
@@ -57,10 +58,14 @@ async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
   const todo = [...(pending > 0 ? [`${E.order} <b>${pending}</b> pesanan menunggu dicek`] : []), ...(waiting > 0 ? [`${E.help} <b>${waiting}</b> tiket menunggu jawaban`] : []), ...issues.map((issue) => `${E.warn} ${esc(issue)}`)];
   await show(deps, target, `${E.crown} <b>Panel penjual</b>\n\n<blockquote>${E.money} Omzet hari ini <b>${idr(stats.revenueToday)}</b>\n${E.chartUp} 7 hari <b>${idr(stats.revenue7d)}</b> · 30 hari <b>${idr(stats.revenue30d)}</b>\n${E.key} Key aktif <b>${stats.activeKeys}</b>\n${E.users} Pengguna <b>${stats.users}</b> (+${stats.newUsers7d} minggu ini)\n${E.bolt} Request 5 menit <b>${traffic?.requests ?? "-"}</b></blockquote>\n\n${todo.length === 0 ? `${E.ok} <b>Semua beres, toko siap berjualan.</b>` : `<b>Perlu tindakan</b>\n${todo.join("\n")}`}`, [
     [{ text: `📥 Pesanan${badge(pending)}`, callback_data: "a:orders", ...urgent(pending) }, { text: `✉️ Tiket${badge(waiting)}`, callback_data: "a:tix", ...urgent(waiting) }],
-    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "success" }],
-    [{ text: "📦 Toko", callback_data: "a:m:shop", style: "primary" }, { text: "👥 Pelanggan", callback_data: "a:m:buyers", style: "primary" }],
-    [{ text: "💰 Keuangan", callback_data: "a:m:money", style: "primary" }, { text: "🧠 Sistem", callback_data: "a:m:system", style: "primary" }],
-    [{ text: "⚙️ Pengaturan", callback_data: "a:set" }, { text: "🔄 Muat ulang", callback_data: "a:home" }],
+    // Every admin tool sits on this one screen, no sub-menus.
+    [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "success" }, { text: "📈 Trafik", callback_data: "a:traffic", style: "success" }],
+    [{ text: "📦 Paket", callback_data: "a:pkgs", style: "primary" }, { text: "🎟 Promo", callback_data: "a:promos", style: "primary" }, { text: "🆓 Free trial", callback_data: "a:tri", style: "primary" }],
+    [{ text: "👥 Cari pembeli", callback_data: "a:users" }, { text: "⏳ Akan habis", callback_data: "a:exp" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }],
+    [{ text: "📣 Broadcast", callback_data: "a:bc" }, { text: "🎁 Kompensasi", callback_data: "a:comp" }, { text: "👥 Undang teman", callback_data: "a:ref" }],
+    [{ text: "📊 Laporan omzet", callback_data: "a:stats" }, { text: "💰 Untung paket", callback_data: "a:prof" }, { text: "📈 Corong", callback_data: "a:fun" }],
+    [{ text: "🧠 Provider", callback_data: "a:health" }, { text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🚨 Abuse", callback_data: "a:ab" }],
+    [{ text: "🛠 Maintenance", callback_data: "a:mt" }, { text: "⚙️ Pengaturan", callback_data: "a:set" }, { text: "🔄 Muat ulang", callback_data: "a:home" }],
     [{ text: "🛒 Lihat sebagai pembeli", callback_data: "m:home" }],
   ]);
 }
@@ -488,7 +493,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       if (key === null) return;
       await deps.apiKeys.revoke(key.apiKeyId);
       await deps.store.markKeyExpired(key.apiKeyId);
-      await send(deps, key.telegramId, `⛔ Key <code>${esc(key.keyPrefix)}…</code> dicabut oleh admin. Hubungi bantuan jika ada pertanyaan.`, [[{ text: "🆘 Bantuan", callback_data: "h:help" }]]).catch(() => undefined);
+      await sendInLang(deps, key.telegramId, () => [t(`⛔ Key <code>${esc(key.keyPrefix)}…</code> dicabut oleh admin. Hubungi bantuan jika ada pertanyaan.`, `⛔ The admin revoked key <code>${esc(key.keyPrefix)}…</code>. Contact support if you have questions.`), [[{ text: t("🆘 Bantuan", "🆘 Help"), callback_data: "h:help" }]]] as const).catch(() => undefined);
       await toast(deps, target, "Key dicabut");
       return send(deps, target.chatId, "Key sudah dicabut.", [[{ text: "👤 Lihat pembeli", callback_data: `a:u:${key.telegramId}` }]]);
     }
@@ -520,7 +525,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       const key = await deps.store.getKey(a ?? "");
       if (key === null || key.expiredAt !== null) return toast(deps, target, "Key sudah tidak aktif", true);
       try {
-        await send(deps, key.telegramId, `⏰ <b>Pengingat</b>\nKey <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, [[{ text: "🔁 Perpanjang", callback_data: `k:renew:${key.apiKeyId}` }]]);
+        await sendInLang(deps, key.telegramId, () => [t(`⏰ <b>Pengingat</b>\nKey <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, `⏰ <b>Reminder</b>\nKey <code>${esc(key.keyPrefix)}…</code> has ${timeLeft(key.expiresAt)} left (ends ${dateTime(key.expiresAt)}).\nRenew now so your apps keep running; the remaining time carries over.`), [[{ text: t("🔁 Perpanjang", "🔁 Renew"), callback_data: `k:renew:${key.apiKeyId}` }]]] as const);
         return await toast(deps, target, "Pengingat terkirim");
       } catch {
         return toast(deps, target, "Gagal terkirim, pembeli mungkin memblokir bot", true);
@@ -705,7 +710,7 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
       const keyId = String(data.keyId ?? "");
       await deps.store.extendKey(keyId, days);
       const key = await deps.store.getKey(keyId);
-      if (key !== null) await send(deps, key.telegramId, `🎁 Key <code>${esc(key.keyPrefix)}…</code> diperpanjang ${days} hari oleh admin.`).catch(() => undefined);
+      if (key !== null) await sendInLang(deps, key.telegramId, () => [t(`🎁 Key <code>${esc(key.keyPrefix)}…</code> diperpanjang ${days} hari oleh admin.`, `🎁 The admin extended key <code>${esc(key.keyPrefix)}…</code> by ${days} days.`)] as const).catch(() => undefined);
       await send(deps, chatId, "✅ Key diperbarui.", [[ADMIN_HOME]]);
       return true;
     }

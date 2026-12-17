@@ -1,15 +1,16 @@
 import { handleAdminCallback, handleAdminState } from "./admin.js";
 import { loadMaintenance } from "./maintenance.js";
-import { handleBuyerCallback, handleBuyerState, showHome, type TelegramMessage } from "./buyer.js";
+import { handleBuyerCallback, handleBuyerState, showHome, showLanguagePicker, type TelegramMessage } from "./buyer.js";
+import { BUYER_COMMANDS, L, langOf, PROFILE, t, withLang, type Lang } from "./i18n.js";
 import { plainLabel, withButtonIcons } from "./button-icons.js";
 import { TelegramApiError, createTelegramClient, type TelegramClient } from "./client.js";
-import { adminIds, isAdmin, isPublicUrl, notifyAdmins, send, toast, type BotDeps, type BotKeyPort, type Target } from "./context.js";
+import { adminIds, dropMessage, isAdmin, isPublicUrl, notifyAdmins, send, sendInLang, toast, type BotDeps, type BotKeyPort, type Target } from "./context.js";
 import { dateTime, esc } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
 import { handleSaweriaWebhook, saweriaConfigFrom } from "./saweria.js";
 import { createShopRepository } from "./shop-repo.js";
-import { createStoreRepository } from "./store.js";
+import { createStoreRepository, type BotUser } from "./store.js";
 import { trialEndedText } from "./growth.js";
 import { createShopService, type ShopService } from "./shop-service.js";
 import { notifyAbuseEvent } from "./abuse.js";
@@ -53,6 +54,14 @@ const BUYER_LABELS: Readonly<Record<string, string>> = {
   "📖 Panduan": "g:guide",
   "🆘 Bantuan": "h:help",
   "🏠 Menu": "m:home",
+  "🛒 Buy a plan": "m:buy",
+  "🔑 My keys": "k:list",
+  "📈 Model status": "s:status",
+  "📊 Live usage": "u:live",
+  "🆓 Free trial": "f:home",
+  "👥 Invite friends": "r:home",
+  "📖 Guide": "g:guide",
+  "🆘 Help": "h:help",
 };
 const ADMIN_LABELS: Readonly<Record<string, string>> = {
   "📥 Pesanan masuk": "a:orders",
@@ -62,9 +71,10 @@ const ADMIN_LABELS: Readonly<Record<string, string>> = {
   "📣 Broadcast": "a:bc",
   "📊 Laporan": "a:stats",
   "✉️ Tiket": "a:tix",
-  "💰 Keuangan": "a:m:money",
-  "📦 Toko": "a:m:shop",
-  "👥 Pelanggan": "a:m:buyers",
+  // Old category labels on keyboards sent before the flat menu open the panel.
+  "💰 Keuangan": "a:home",
+  "📦 Toko": "a:home",
+  "👥 Pelanggan": "a:home",
   "🛰 Live monitor": "a:live",
   "📈 Status model": "a:status",
   "⚙️ Pengaturan": "a:set",
@@ -78,18 +88,18 @@ function routeOf(labels: Readonly<Record<string, string>>, text: string): string
   return labels[text] ?? Object.entries(labels).find(([label]) => plainLabel(label) === text)?.[1];
 }
 
-function buyerKeyboard(admin: boolean): Readonly<Record<string, unknown>> {
+function buyerKeyboard(admin: boolean, lang: Lang = "id"): Readonly<Record<string, unknown>> {
   return {
     keyboard: [
-      [{ text: "🛒 Beli paket", style: "success" }, { text: "🔑 Key saya" }],
-      [{ text: "📈 Status model", style: "primary" }, { text: "📊 Pemakaian live", style: "primary" }],
-      [{ text: "🆓 Coba gratis" }, { text: "👥 Undang teman" }],
-      [{ text: "🏠 Menu" }, { text: "📖 Panduan" }, { text: "🆘 Bantuan" }],
+      [{ text: L(lang, "🛒 Beli paket", "🛒 Buy a plan"), style: "success" }, { text: L(lang, "🔑 Key saya", "🔑 My keys"), style: "primary" }],
+      [{ text: L(lang, "📈 Status model", "📈 Model status") }, { text: L(lang, "📊 Pemakaian live", "📊 Live usage") }],
+      [{ text: L(lang, "🆓 Coba gratis", "🆓 Free trial") }, { text: L(lang, "👥 Undang teman", "👥 Invite friends") }],
+      [{ text: "🏠 Menu" }, { text: L(lang, "📖 Panduan", "📖 Guide") }, { text: L(lang, "🆘 Bantuan", "🆘 Help"), style: "danger" }],
       ...(admin ? [[{ text: TO_SELLER, style: "primary" }]] : []),
     ],
     is_persistent: true,
     resize_keyboard: true,
-    input_field_placeholder: "Pilih menu di bawah",
+    input_field_placeholder: L(lang, "Pilih menu di bawah", "Pick a menu below"),
   };
 }
 
@@ -97,7 +107,7 @@ const SELLER_KEYBOARD: Readonly<Record<string, unknown>> = {
   keyboard: [
     [{ text: "📥 Pesanan masuk", style: "primary" }, { text: "✉️ Tiket", style: "primary" }],
     [{ text: "🛰 Live monitor", style: "success" }, { text: "📈 Status model", style: "success" }],
-    [{ text: "📦 Toko" }, { text: "👥 Pelanggan" }, { text: "💰 Keuangan" }],
+    [{ text: "📦 Paket" }, { text: "👥 Pembeli" }, { text: "📊 Laporan" }],
     [{ text: "🛠 Panel" }, { text: "⚙️ Pengaturan" }, { text: TO_BUYER }],
   ],
   is_persistent: true,
@@ -105,25 +115,31 @@ const SELLER_KEYBOARD: Readonly<Record<string, unknown>> = {
   input_field_placeholder: "Menu penjual",
 };
 
+/** The last message that carried each chat's bottom keyboard; replaced, never piled up. */
+const keyboardMessages = new Map<number, number>();
+
 async function setKeyboard(deps: BotDeps, chatId: number, text: string, markup: Readonly<Record<string, unknown>>): Promise<void> {
-  await deps.client.call("sendMessage", { chat_id: chatId, text, reply_markup: markup });
+  const sent = await deps.client.call<{ message_id?: number } | null>("sendMessage", { chat_id: chatId, text, reply_markup: markup });
+  const previous = keyboardMessages.get(chatId);
+  if (previous !== undefined) void dropMessage(deps, chatId, previous);
+  keyboardMessages.delete(chatId);
+  if (sent?.message_id !== undefined) keyboardMessages.set(chatId, sent.message_id);
+  if (keyboardMessages.size > 50_000) keyboardMessages.delete(keyboardMessages.keys().next().value as number);
 }
 
-const BUYER_COMMANDS = [
-  { command: "start", description: "🏠 Mulai & menu utama" },
-  { command: "beli", description: "🛒 Lihat & beli paket" },
-  { command: "trial", description: "🆓 Coba gratis, token unlimited" },
-  { command: "key", description: "🔑 Kelola API key kamu" },
-  { command: "statusmodel", description: "📈 Status semua model, realtime" },
-  { command: "live", description: "📊 Pemakaian key kamu, realtime" },
-  { command: "model", description: "🧠 Daftar & ID model" },
-  { command: "promo", description: "🎁 Promo yang berjalan" },
-  { command: "undang", description: "👥 Undang teman, dapat bonus" },
-  { command: "tiket", description: "💬 Percakapan dengan admin" },
-  { command: "bantuan", description: "🆘 Hubungi admin" },
-  { command: "batal", description: "↩️ Batalkan proses input" },
-];
-const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "monitor", description: "Live monitor semua trafik" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS];
+/** Opens the bot after /start or a language pick: the bottom keyboard, then the deep-linked screen or home. */
+async function openStart(deps: BotDeps, target: Target, user: BotUser, admin: boolean, argument: string | undefined): Promise<void> {
+  const lang = langOf(user);
+  await setKeyboard(deps, target.chatId, L(lang, "Selamat datang di Oh My Router 👋", "Welcome to Oh My Router 👋"), buyerKeyboard(admin, lang));
+  // Deep links from the website: /start buy_<package>.
+  if (argument?.startsWith("buy_")) return handleBuyerCallback(deps, target, user, `b:pkg:${argument.slice(4)}`, admin);
+  if (argument === "key") return handleBuyerCallback(deps, target, user, "k:list", admin);
+  if (argument === "trial") return handleBuyerCallback(deps, target, user, "f:home", admin);
+  if (argument === "status") return handleBuyerCallback(deps, target, user, "s:status", admin);
+  return showHome(deps, target, user, admin);
+}
+
+const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "monitor", description: "Live monitor semua trafik" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS.id];
 
 /**
  * Processes one Telegram update. Only private chats are served, because keys are sent in messages.
@@ -134,6 +150,13 @@ const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { co
  * @returns Resolves once handled.
  */
 export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegramId: number) => boolean = () => true): Promise<void> {
+  // Every reply to this update speaks the sender's chosen language.
+  const fromId = update.callback_query?.from.id ?? update.message?.from?.id;
+  const lang = fromId === undefined ? "id" : langOf(await deps.store.getUser(fromId).catch(() => null));
+  return withLang(lang, () => handleUpdateIn(deps, update, allow));
+}
+
+async function handleUpdateIn(deps: BotDeps, update: Update, allow: (telegramId: number) => boolean): Promise<void> {
   const query = update.callback_query;
   if (query !== undefined) {
     const message = query.message;
@@ -150,6 +173,22 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
           return await toast(deps, target, "Menu ini khusus admin.", true);
         }
         return await handleAdminCallback(deps, target, user, query.data);
+      }
+      if (query.data === "l:pick") return await showLanguagePicker(deps, target);
+      const picked = /^l:(id|en)(?::(.*))?$/.exec(query.data);
+      if (picked !== null) {
+        const language = picked[1] as Lang;
+        await deps.store.setLanguage(user.telegramId, language);
+        // Buyers get the "/" menu in their language; admins keep their admin command list.
+        if (!admin) await deps.client.call("setMyCommands", { commands: BUYER_COMMANDS[language], scope: { type: "chat", chat_id: user.telegramId } }).catch(() => undefined);
+        await toast(deps, target, language === "en" ? "English selected" : "Bahasa Indonesia dipilih");
+        const chosen = { ...user, language };
+        if (!admin) {
+          const missing = await missingChats(deps, user.telegramId);
+          if (missing.length > 0) return await showJoinGate(deps, target, missing);
+        }
+        // A fresh home below the bottom-keyboard greeting; the picker is replaced as the old screen.
+        return await withLang(language, () => openStart(deps, { chatId: target.chatId, messageId: null, press: target.press }, chosen, admin, picked[2]));
       }
       if (user.isBanned && !admin) return await toast(deps, target, "Akun kamu diblokir.", true);
       if (!admin && (await deps.store.getSetting("maintenance")) === "on") return await toast(deps, target, "🛠 Bot sedang dalam perawatan. Coba lagi nanti.", true);
@@ -187,6 +226,10 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
   const text = message.text?.trim() ?? "";
   const [command, argument] = text.split(/\s+/, 2);
   const isCommand = command?.startsWith("/") === true;
+  // Commands and bottom-keyboard taps are navigation, not conversation: remove them so the
+  // chat holds only the current menu and real notices.
+  const navigation = isCommand || routeOf(BUYER_LABELS, text) !== undefined || (admin && (routeOf(ADMIN_LABELS, text) !== undefined || plainLabel(text) === plainLabel(TO_SELLER) || plainLabel(text) === plainLabel(TO_BUYER)));
+  if (navigation) void dropMessage(deps, target.chatId, message.message_id);
 
   if (command === "/admin" || (admin && plainLabel(text) === plainLabel(TO_SELLER))) {
     if (!admin) return;
@@ -204,7 +247,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
   }
   if (admin && plainLabel(text) === plainLabel(TO_BUYER)) {
     await deps.store.setState(user.telegramId, null);
-    await setKeyboard(deps, target.chatId, "🛒 Mode pembeli aktif.", buyerKeyboard(true));
+    await setKeyboard(deps, target.chatId, "🛒 Mode pembeli aktif.", buyerKeyboard(true, langOf(user)));
     return showHome(deps, target, user, true);
   }
   // Bottom keyboard labels navigate from anywhere and cancel any pending prompt.
@@ -221,6 +264,11 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
   // Before the join gate, which drops the link's argument. Only accounts new to the bot count.
   const referrer = command === "/start" && user.isNew ? /^ref_(\d{1,15})$/.exec(argument ?? "")?.[1] : undefined;
   if (referrer !== undefined) await deps.shop.addReferral(user.telegramId, Number(referrer)).catch(() => undefined);
+  // First /start: pick a language before anything else, keeping a deep link to resume after.
+  if ((command === "/start" && user.language === null) || command === "/bahasa" || command === "/language") {
+    await deps.store.setState(user.telegramId, null);
+    return showLanguagePicker(deps, target, command === "/start" && argument !== undefined && !argument.startsWith("ref_") ? argument : "");
+  }
   if (!admin) {
     const missing = await missingChats(deps, user.telegramId);
     if (missing.length > 0) {
@@ -237,13 +285,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
     await deps.store.setState(user.telegramId, null);
     switch (command) {
       case "/start":
-        await setKeyboard(deps, target.chatId, "Selamat datang di Oh My Router 👋", buyerKeyboard(admin));
-        // Deep links from the website: /start buy_<package>.
-        if (argument?.startsWith("buy_")) return handleBuyerCallback(deps, target, user, `b:pkg:${argument.slice(4)}`, admin);
-        if (argument === "key") return handleBuyerCallback(deps, target, user, "k:list", admin);
-        if (argument === "trial") return handleBuyerCallback(deps, target, user, "f:home", admin);
-        if (argument === "status") return handleBuyerCallback(deps, target, user, "s:status", admin);
-        return showHome(deps, target, user, admin);
+        return openStart(deps, target, user, admin, argument);
       case "/menu":
         return showHome(deps, target, user, admin);
       case "/beli":
@@ -292,8 +334,9 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
  * @returns Resolves once done.
  */
 export async function runMaintenance(deps: BotDeps): Promise<void> {
-  const notify = async (telegramId: number, text: string, renewKeyId: string, label = "🔁 Perpanjang"): Promise<void> => {
-    await send(deps, telegramId, text, [[{ text: label, callback_data: `k:renew:${renewKeyId}` }]]).catch(async (error: unknown) => {
+  // Each notice is composed in its buyer's language.
+  const notify = async (telegramId: number, text: () => string, renewKeyId: string, label = (): string => t("🔁 Perpanjang", "🔁 Renew")): Promise<void> => {
+    await sendInLang(deps, telegramId, () => [text(), [[{ text: label(), callback_data: `k:renew:${renewKeyId}` }]]] as const).catch(async (error: unknown) => {
       if (error instanceof TelegramApiError && error.code === 403) await deps.store.setBlocked(telegramId);
     });
   };
@@ -301,21 +344,21 @@ export async function runMaintenance(deps: BotDeps): Promise<void> {
     await deps.apiKeys.revoke(key.apiKeyId);
     if (!(await deps.store.markKeyExpired(key.apiKeyId))) continue;
     if (key.isTrial) {
-      await notify(key.telegramId, trialEndedText(key.keyPrefix), key.apiKeyId, "🛒 Lanjut dengan paket");
+      await notify(key.telegramId, () => trialEndedText(key.keyPrefix), key.apiKeyId, () => t("🛒 Lanjut dengan paket", "🛒 Continue with a plan"));
       continue;
     }
-    await notify(key.telegramId, `⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.`, key.apiKeyId);
+    await notify(key.telegramId, () => t(`⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.`, `⌛ Key <code>${esc(key.keyPrefix)}…</code> has ended and was switched off.`), key.apiKeyId);
   }
   // The last-day claim runs first, so a key with under a day left is warned once, not twice.
   for (const key of await deps.store.claimLastDayWarnings()) {
-    await notify(key.telegramId, `⏰ <b>Besok habis!</b> Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, key.apiKeyId);
+    await notify(key.telegramId, () => t(`⏰ <b>Besok habis!</b> Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang sekarang supaya aplikasimu tidak berhenti; sisa hari tetap terbawa.`, `⏰ <b>Ends tomorrow!</b> Key <code>${esc(key.keyPrefix)}…</code> has ${timeLeft(key.expiresAt)} left (ends ${dateTime(key.expiresAt)}).\nRenew now so your apps keep running; the remaining time carries over.`), key.apiKeyId);
   }
   for (const key of await deps.store.claimExpiryWarnings(3)) {
-    await notify(key.telegramId, `⏰ Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang lebih awal tidak memotong sisa hari.`, key.apiKeyId);
+    await notify(key.telegramId, () => t(`⏰ Key <code>${esc(key.keyPrefix)}…</code> tinggal ${timeLeft(key.expiresAt)} (berakhir ${dateTime(key.expiresAt)}).\nPerpanjang lebih awal tidak memotong sisa hari.`, `⏰ Key <code>${esc(key.keyPrefix)}…</code> has ${timeLeft(key.expiresAt)} left (ends ${dateTime(key.expiresAt)}).\nRenewing early keeps the remaining time.`), key.apiKeyId);
   }
   for (const stale of await deps.store.staleUnpaidOrders(24)) {
     const closed = await deps.store.closeOrder(stale.id, ["awaiting_payment"], "expired", null);
-    if (closed !== null) await send(deps, closed.telegramId, `⌛ Pesanan <code>${esc(closed.id)}</code> kedaluwarsa karena belum dibayar.`).catch(() => undefined);
+    if (closed !== null) await sendInLang(deps, closed.telegramId, () => [t(`⌛ Pesanan <code>${esc(closed.id)}</code> kedaluwarsa karena belum dibayar.`, `⌛ Order <code>${esc(closed.id)}</code> expired before payment.`)] as const).catch(() => undefined);
   }
   await checkAlerts(deps);
   await sendDailyReport(deps);
@@ -492,12 +535,15 @@ export function createTelegramRuntime(input: {
   };
 
   const configureProfile = async (): Promise<void> => {
-    await client.call("setMyCommands", { commands: BUYER_COMMANDS });
+    await client.call("setMyCommands", { commands: BUYER_COMMANDS.id });
+    await client.call("setMyCommands", { commands: BUYER_COMMANDS.en, language_code: "en" }).catch(() => undefined);
     for (const id of await adminIds(deps)) {
       await client.call("setMyCommands", { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: id } }).catch(() => undefined);
     }
-    await client.call("setMyShortDescription", { short_description: "Satu API key untuk puluhan model AI. Unlimited mulai Rp5.000, kompatibel OpenAI & Anthropic, bayar QRIS." });
-    await client.call("setMyDescription", { description: "Oh My Router - AI Gateway\n\nSatu API key, puluhan model AI. Satu endpoint yang langsung jalan di SDK OpenAI & Anthropic.\n\n♾️ Unlimited - pakai sepuasnya sampai masa aktif habis\n⚡️ Cukup ganti base URL + key, kodemu langsung jalan\n🧠 Semua model di satu tempat, tanpa ganti-ganti akun\n💳 Bayar QRIS, key dikirim ke chat ini\n🔑 Cek pemakaian, kelola & perpanjang key dari sini\n\nMulai Rp5.000/hari. Tekan Mulai untuk lihat paket." });
+    await client.call("setMyShortDescription", { short_description: PROFILE.id.short });
+    await client.call("setMyDescription", { description: PROFILE.id.description });
+    await client.call("setMyShortDescription", { short_description: PROFILE.en.short, language_code: "en" }).catch(() => undefined);
+    await client.call("setMyDescription", { description: PROFILE.en.description, language_code: "en" }).catch(() => undefined);
     if (isPublicUrl(deps.config.publicOrigin)) {
       await client.call("setChatMenuButton", { menu_button: { type: "web_app", text: "Website", web_app: { url: deps.config.publicOrigin } } });
     }

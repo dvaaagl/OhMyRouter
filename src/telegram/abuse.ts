@@ -1,7 +1,8 @@
 // Telegram screens and notices for fair use and key suspension. Every action goes through the
 // shared AbuseService, so the web console sees exactly the same state.
 import type { InlineButton, Keyboard } from "./client.js";
-import { notifyAdmins, send, show, toast, type BotDeps, type Target } from "./context.js";
+import { notifyAdmins, send, sendInLang, show, toast, type BotDeps, type Target } from "./context.js";
+import { t } from "./i18n.js";
 import { DIV, E, bar, dateTime, esc, tokens } from "./format.js";
 import type { AbuseEvent } from "../runtime/abuse/monitor.js";
 import type { AbuseNotice } from "../console/services/abuse.js";
@@ -13,10 +14,10 @@ const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a
 /** Human label for a suspension reason. */
 export function reasonLabel(reason: string | null): string {
   switch (reason) {
-    case "fair_use": return "Melebihi batas wajar pemakaian harian paket";
-    case "hammering": return "Request berlebihan, melebihi batas paralel/RPM paket";
-    case "key_sharing": return "Key dipakai di terlalu banyak IP (dibagikan)";
-    case "admin": return "Ditangguhkan admin";
+    case "fair_use": return t("Melebihi batas wajar pemakaian harian paket", "Over the plan's daily fair-use limit");
+    case "hammering": return t("Request berlebihan, melebihi batas paralel/RPM paket", "Too many requests, over the plan's parallel/RPM limit");
+    case "key_sharing": return t("Key dipakai di terlalu banyak IP (dibagikan)", "Key used from too many IPs (shared)");
+    case "admin": return t("Ditangguhkan admin", "Suspended by the admin");
     default: return reason ?? "-";
   }
 }
@@ -302,18 +303,21 @@ export async function buyerUnban(deps: BotDeps, target: Target, telegramId: numb
   if (deps.abuse === null) return;
   const result = await deps.abuse.unban(apiKeyId, { kind: "self", telegramId });
   const max = deps.abuse.policy().selfUnbanMax;
-  const back: InlineButton = { text: "🔑 Buka key", callback_data: `k:show:${apiKeyId}` };
+  const back: InlineButton = { text: t("🔑 Buka key", "🔑 Open key"), callback_data: `k:show:${apiKeyId}` };
   if (result.ok) {
-    await toast(deps, target, "Key aktif lagi");
+    await toast(deps, target, t("Key aktif lagi", "Key is active again"));
     const left = Math.max(0, max - result.selfUnbansUsed);
-    await show(deps, target, `${E.ok} <b>Key aktif lagi</b>\n\nUnban mandiri terpakai <b>${result.selfUnbansUsed}/${max}</b>${left === 0 ? ". Jatahmu habis: kalau ditangguhkan lagi, hubungi admin." : `, sisa ${left}x.`}\n\n<blockquote>Kalau kuota harian sudah habis, key tetap menolak dengan pesan kuota sampai reset jam 00:00 WIB, tapi tidak akan ditangguhkan lagi hari ini karena alasan yang sama.</blockquote>`, [[back]]);
+    await show(deps, target, t(
+      `${E.ok} <b>Key aktif lagi</b>\n\nUnban mandiri terpakai <b>${result.selfUnbansUsed}/${max}</b>${left === 0 ? ". Jatahmu habis: kalau ditangguhkan lagi, hubungi admin." : `, sisa ${left}x.`}\n\n<blockquote>Kalau kuota harian sudah habis, key tetap menolak dengan pesan kuota sampai reset jam 00:00 WIB, tapi tidak akan ditangguhkan lagi hari ini karena alasan yang sama.</blockquote>`,
+      `${E.ok} <b>Key is active again</b>\n\nSelf-unbans used <b>${result.selfUnbansUsed}/${max}</b>${left === 0 ? ". None left: if it is suspended again, contact the admin." : `, ${left} left.`}\n\n<blockquote>If the daily quota is used up, the key keeps refusing with a quota message until the 00:00 WIB reset, but it will not be suspended again today for the same reason.</blockquote>`,
+    ), [[back]]);
     return;
   }
   if (result.reason === "limit_reached") {
-    await show(deps, target, `${E.warn} <b>Jatah unban mandiri habis</b> (${max}/${max})\n\nHubungi admin untuk membuka key ini.`, [[{ text: "🆘 Hubungi admin", callback_data: `t:new:${apiKeyId}`, style: "primary" }], [back]]);
+    await show(deps, target, t(`${E.warn} <b>Jatah unban mandiri habis</b> (${max}/${max})\n\nHubungi admin untuk membuka key ini.`, `${E.warn} <b>No self-unbans left</b> (${max}/${max})\n\nContact the admin to unlock this key.`), [[{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${apiKeyId}`, style: "primary" }], [back]]);
     return;
   }
-  await toast(deps, target, result.reason === "not_suspended" ? "Key tidak sedang ditangguhkan" : "Key tidak ditemukan", true);
+  await toast(deps, target, result.reason === "not_suspended" ? t("Key tidak sedang ditangguhkan", "The key is not suspended") : t("Key tidak ditemukan", "Key not found"), true);
 }
 
 /**
@@ -327,10 +331,10 @@ export function buyerSuspendBlock(key: { readonly apiKeyId: string; readonly sus
   if (!key.suspended) return null;
   const left = Math.max(0, selfUnbanMax - key.selfUnbanCount);
   return {
-    text: `🚫 <b>Key ditangguhkan</b>\n${esc(reasonLabel(key.suspendReason))}${key.suspendDetail === null ? "" : `\n<i>${esc(key.suspendDetail)}</i>`}\nUnban mandiri: sisa <b>${left}/${selfUnbanMax}</b>`,
+    text: `🚫 <b>${t("Key ditangguhkan", "Key suspended")}</b>\n${esc(reasonLabel(key.suspendReason))}${key.suspendDetail === null ? "" : `\n<i>${esc(key.suspendDetail)}</i>`}\n${t("Unban mandiri: sisa", "Self-unbans left:")} <b>${left}/${selfUnbanMax}</b>`,
     row: left > 0
-      ? [{ text: `🔓 Buka blokir (sisa ${left}x)`, callback_data: `k:unban:${key.apiKeyId}`, style: "success" }]
-      : [{ text: "🆘 Hubungi admin", callback_data: `t:new:${key.apiKeyId}`, style: "primary" }],
+      ? [{ text: t(`🔓 Buka blokir (sisa ${left}x)`, `🔓 Unlock (${left} left)`), callback_data: `k:unban:${key.apiKeyId}`, style: "success" }]
+      : [{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${key.apiKeyId}`, style: "primary" }],
   };
 }
 
@@ -347,9 +351,11 @@ export async function notifyAbuseEvent(deps: BotDeps, event: AbuseEvent | AbuseN
   const owner = info.ownerTelegramId;
   const prefix = esc(info.keyPrefix);
   const left = Math.max(0, info.selfUnbanMax - info.selfUnbanCount);
-  const buyerButtons: Keyboard = left > 0
-    ? [[{ text: `🔓 Buka blokir (sisa ${left}x)`, callback_data: `k:unban:${event.apiKeyId}`, style: "success" }], [{ text: "🔑 Key saya", callback_data: "k:list" }]]
-    : [[{ text: "🆘 Hubungi admin", callback_data: `t:new:${event.apiKeyId}`, style: "primary" }]];
+  const buyerButtons = (): Keyboard => left > 0
+    ? [[{ text: t(`🔓 Buka blokir (sisa ${left}x)`, `🔓 Unlock (${left} left)`), callback_data: `k:unban:${event.apiKeyId}`, style: "success" }], [{ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" }]]
+    : [[{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${event.apiKeyId}`, style: "primary" }]];
+  const myKeys = (): Keyboard => [[{ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" }]];
+  const topUp = (): InlineButton => ({ text: t("🎟 Isi ulang token", "🎟 Top up tokens"), callback_data: `k:renew:${event.apiKeyId}`, style: "success" });
   const adminButtons: Keyboard = [[{ text: "🔓 Unban", callback_data: `a:unb:${event.apiKeyId}`, style: "success" }, ...(owner === null ? [] : [{ text: "👤 Pembeli", callback_data: `a:u:${owner}` }])], [{ text: "🚨 Abuse", callback_data: "a:ab" }]];
 
   switch (event.type) {
@@ -358,38 +364,38 @@ export async function notifyAbuseEvent(deps: BotDeps, event: AbuseEvent | AbuseN
       const reason = event.type === "suspended" ? event.reason : "admin";
       const detail = event.detail;
       if (owner !== null) {
-        await send(deps, owner, `🚫 <b>Key ditangguhkan</b>\n<code>${prefix}…</code>\n\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\n\n${left > 0 ? `Kamu bisa membuka blokir sendiri, sisa <b>${left}x</b>. Pakai sesuai batas paketmu supaya tidak ditangguhkan lagi.` : "Jatah unban mandiri habis. Hubungi admin untuk membuka key ini."}`, buyerButtons).catch(() => undefined);
+        await sendInLang(deps, owner, () => [`🚫 <b>${t("Key ditangguhkan", "Key suspended")}</b>\n<code>${prefix}…</code>\n\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\n\n${left > 0 ? t(`Kamu bisa membuka blokir sendiri, sisa <b>${left}x</b>. Pakai sesuai batas paketmu supaya tidak ditangguhkan lagi.`, `You can unlock it yourself, <b>${left}</b> left. Stay within your plan's limits so it is not suspended again.`) : t("Jatah unban mandiri habis. Hubungi admin untuk membuka key ini.", "No self-unbans left. Contact the admin to unlock this key.")}`, buyerButtons()] as const).catch(() => undefined);
       }
       await notifyAdmins(deps, `🚨 <b>${event.type === "suspended" ? "Auto-ban" : "Suspend manual"}</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`}\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\nUnban mandiri ${info.selfUnbanCount}/${info.selfUnbanMax}`, adminButtons);
       return;
     }
     case "tokens_low": {
       if (owner === null) return;
-      await send(deps, owner, `${E.warn} <b>Saldo token hampir habis</b>\n<code>${prefix}…</code> sisa <b>${tokens(Math.max(0, event.quota - event.used))}</b> dari ${tokens(event.quota)} token.\n\nIsi ulang supaya tidak terputus.`, [[{ text: "🎟 Isi ulang token", callback_data: `k:renew:${event.apiKeyId}`, style: "success" }]]).catch(() => undefined);
+      await sendInLang(deps, owner, () => [t(`${E.warn} <b>Saldo token hampir habis</b>\n<code>${prefix}…</code> sisa <b>${tokens(Math.max(0, event.quota - event.used))}</b> dari ${tokens(event.quota)} token.\n\nIsi ulang supaya tidak terputus.`, `${E.warn} <b>Token balance running low</b>\n<code>${prefix}…</code> has <b>${tokens(Math.max(0, event.quota - event.used))}</b> of ${tokens(event.quota)} tokens left.\n\nTop up to avoid an interruption.`), [[topUp()]]] as const).catch(() => undefined);
       return;
     }
     case "tokens_exhausted": {
       if (owner !== null) {
-        await send(deps, owner, `🎟 <b>Saldo token habis</b>\n<code>${prefix}…</code> sudah memakai ${tokens(event.quota)} token. Key menolak request sampai diisi ulang; sisa masa aktif tetap.`, [[{ text: "🎟 Isi ulang token", callback_data: `k:renew:${event.apiKeyId}`, style: "success" }], [{ text: "🔑 Key saya", callback_data: "k:list" }]]).catch(() => undefined);
+        await sendInLang(deps, owner, () => [t(`🎟 <b>Saldo token habis</b>\n<code>${prefix}…</code> sudah memakai ${tokens(event.quota)} token. Key menolak request sampai diisi ulang; sisa masa aktif tetap.`, `🎟 <b>Token balance is empty</b>\n<code>${prefix}…</code> has used ${tokens(event.quota)} tokens. The key refuses requests until you top up; the active period stays.`), [[topUp()], ...myKeys()]] as const).catch(() => undefined);
       }
       await notifyAdmins(deps, `🎟 <b>Saldo token habis</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`} · ${tokens(event.quota)} token terpakai`, [[{ text: "🎟 Atur saldo", callback_data: `a:ktk:${event.apiKeyId}` }, ...(owner === null ? [] : [{ text: "👤 Pembeli", callback_data: `a:u:${owner}` }])]]);
       return;
     }
     case "tokens_added": {
       if (owner === null || event.delta <= 0) return;
-      await send(deps, owner, `${E.ok} <b>Saldo token ditambah admin</b>\n<code>${prefix}…</code> +${tokens(event.delta)} token. Sisa sekarang <b>${tokens(Math.max(0, event.quota - event.used))}</b>.`, [[{ text: "🔑 Key saya", callback_data: "k:list" }]]).catch(() => undefined);
+      await sendInLang(deps, owner, () => [t(`${E.ok} <b>Saldo token ditambah admin</b>\n<code>${prefix}…</code> +${tokens(event.delta)} token. Sisa sekarang <b>${tokens(Math.max(0, event.quota - event.used))}</b>.`, `${E.ok} <b>The admin added tokens</b>\n<code>${prefix}…</code> +${tokens(event.delta)} tokens. Balance now <b>${tokens(Math.max(0, event.quota - event.used))}</b>.`), myKeys()] as const).catch(() => undefined);
       return;
     }
     case "warned": {
       if (owner === null) return;
-      await send(deps, owner, `${E.warn} <b>Pemakaian hampir batas wajar</b>\n<code>${prefix}…</code> sudah memakai <b>${tokens(event.used)}</b> dari <b>${tokens(event.budget)}</b> token hari ini.\n\nKalau melewati batas, key otomatis ditangguhkan. Kuota reset jam 00:00 WIB.`).catch(() => undefined);
+      await sendInLang(deps, owner, () => [t(`${E.warn} <b>Pemakaian hampir batas wajar</b>\n<code>${prefix}…</code> sudah memakai <b>${tokens(event.used)}</b> dari <b>${tokens(event.budget)}</b> token hari ini.\n\nKalau melewati batas, key otomatis ditangguhkan. Kuota reset jam 00:00 WIB.`, `${E.warn} <b>Close to the fair-use limit</b>\n<code>${prefix}…</code> has used <b>${tokens(event.used)}</b> of <b>${tokens(event.budget)}</b> tokens today.\n\nPast the limit, the key is suspended automatically. The quota resets at 00:00 WIB.`)] as const).catch(() => undefined);
       return;
     }
     case "unbanned": {
       if (event.actor.kind === "self") {
         await notifyAdmins(deps, `🔓 <b>Unban mandiri</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`}\nTerpakai ${event.selfUnbansUsed}/${info.selfUnbanMax}`);
       } else if (owner !== null) {
-        await send(deps, owner, `${E.ok} <b>Key dibuka admin</b>\n<code>${prefix}…</code> bisa dipakai lagi. Pakai sesuai batas paketmu ya.`, [[{ text: "🔑 Key saya", callback_data: "k:list" }]]).catch(() => undefined);
+        await sendInLang(deps, owner, () => [t(`${E.ok} <b>Key dibuka admin</b>\n<code>${prefix}…</code> bisa dipakai lagi. Pakai sesuai batas paketmu ya.`, `${E.ok} <b>The admin unlocked your key</b>\n<code>${prefix}…</code> works again. Please stay within your plan's limits.`), myKeys()] as const).catch(() => undefined);
       }
       return;
     }

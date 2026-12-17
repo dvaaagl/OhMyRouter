@@ -1,10 +1,11 @@
 import { generateApiKeySecret } from "../console/services/api-keys.js";
 import type { Keyboard } from "./client.js";
-import { notifyAdmins, send, type BotDeps } from "./context.js";
+import { notifyAdmins, send, sendInLang, type BotDeps } from "./context.js";
 import { dateTime, DIV, E, esc, idr, tokens } from "./format.js";
 import { parsePaymentEvent, verifySignature } from "./payments.js";
 import { settleReferrals } from "./referral.js";
 import type { BotUser, OwnedKey, StoreOrder } from "./store.js";
+import { t } from "./i18n.js";
 
 /**
  * Formats the base URL and key for delivery in chat.
@@ -26,8 +27,8 @@ export function keyDeliveryText(deps: BotDeps, secret: string): string {
  */
 export function keyDeliveryButtons(deps: BotDeps, secret: string): Keyboard {
   return [
-    [{ text: "📋 Salin key", copy_text: { text: secret }, style: "primary" }, { text: "📋 Salin base URL", copy_text: { text: `${deps.config.publicOrigin.replace(/\/$/, "")}/v1` } }],
-    [{ text: "🧹 Hapus pesan ini", callback_data: "m:drop" }],
+    [{ text: t("📋 Salin key", "📋 Copy key"), copy_text: { text: secret }, style: "primary" }, { text: t("📋 Salin base URL", "📋 Copy base URL"), copy_text: { text: `${deps.config.publicOrigin.replace(/\/$/, "")}/v1` } }],
+    [{ text: t("🧹 Hapus pesan ini", "🧹 Delete this message"), callback_data: "m:drop" }],
   ];
 }
 
@@ -134,8 +135,11 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
     if (!applied) return;
     deps.abuse?.invalidate(order.renewApiKeyId);
     const key = await deps.store.getKey(order.renewApiKeyId);
-    const balance = key !== null && key.tokenQuota !== null ? `\n🎟 +${tokens(order.tokenQuota ?? 0)} token. Sisa saldo: <b>${tokens(Math.max(0, key.tokenQuota - key.tokenUsed))}</b> dari ${tokens(key.tokenQuota)}.` : "";
-    await send(deps, order.telegramId, `${E.ok} <b>${order.kind === "token" ? "Isi ulang berhasil" : "Perpanjangan berhasil"}</b>\n\nPesanan <code>${esc(order.id)}</code>\nKey <code>${esc(key?.keyPrefix ?? "")}…</code> diperpanjang.${balance}\nAktif sampai ${dateTime(key?.expiresAt ?? null)}.`, [[{ text: "🔑 Key saya", callback_data: "k:list" }]]);
+    await sendInLang(deps, order.telegramId, () => {
+      const balance = key !== null && key.tokenQuota !== null ? t(`\n🎟 +${tokens(order.tokenQuota ?? 0)} token. Sisa saldo: <b>${tokens(Math.max(0, key.tokenQuota - key.tokenUsed))}</b> dari ${tokens(key.tokenQuota)}.`, `\n🎟 +${tokens(order.tokenQuota ?? 0)} tokens. Balance: <b>${tokens(Math.max(0, key.tokenQuota - key.tokenUsed))}</b> of ${tokens(key.tokenQuota)}.`) : "";
+      const title = order.kind === "token" ? t("Isi ulang berhasil", "Top-up complete") : t("Perpanjangan berhasil", "Renewal complete");
+      return [t(`${E.ok} <b>${title}</b>\n\nPesanan <code>${esc(order.id)}</code>\nKey <code>${esc(key?.keyPrefix ?? "")}…</code> diperpanjang.${balance}\nAktif sampai ${dateTime(key?.expiresAt ?? null)}.`, `${E.ok} <b>${title}</b>\n\nOrder <code>${esc(order.id)}</code>\nKey <code>${esc(key?.keyPrefix ?? "")}…</code> extended.${balance}\nActive until ${dateTime(key?.expiresAt ?? null)}.`), [[{ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" }]]] as const;
+    });
     await notifyPurchase(deps, order, order.renewApiKeyId);
     await settleReferrals(deps, order);
     return;
@@ -159,15 +163,19 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
   await deps.store.completeNewKey(order, keyId);
   deps.abuse?.invalidate(keyId);
   const key = await deps.store.getKey(keyId);
-  const terms = order.kind === "token" && order.tokenQuota !== null
-    ? `🎟 Saldo <b>${tokens(order.tokenQuota)} token</b>, berlaku sampai ${dateTime(key?.expiresAt ?? null)}.`
-    : `${E.infinity} Unlimited${order.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(order.fairUseDailyTokens)} token/hari)`}, aktif sampai ${dateTime(key?.expiresAt ?? null)}.`;
-  await send(
-    deps,
-    order.telegramId,
-    `${E.ok} <b>Pembayaran diterima</b>\n\nPesanan <code>${esc(order.id)}</code>, paket ${esc(order.packageName)}.\n${terms}\n\n${keyDeliveryText(deps, secret ?? "(buka menu Key saya)")}\n\n<blockquote>${E.guide} <b>Mulai cepat:</b> pasang base URL di atas + key ini ke SDK OpenAI/Anthropic, lalu ambil ID model dari menu Model.</blockquote>\n🔒 Ketuk key untuk membukanya. Simpan baik-baik dan jangan bagikan.`,
-    [...keyDeliveryButtons(deps, secret ?? ""), [{ text: "🔑 Kelola key", callback_data: `k:show:${keyId}` }, { text: "📖 Cara pakai", callback_data: "g:guide" }]],
-  );
+  await sendInLang(deps, order.telegramId, () => {
+    const until = dateTime(key?.expiresAt ?? null);
+    const terms = order.kind === "token" && order.tokenQuota !== null
+      ? t(`🎟 Saldo <b>${tokens(order.tokenQuota)} token</b>, berlaku sampai ${until}.`, `🎟 <b>${tokens(order.tokenQuota)} tokens</b>, valid until ${until}.`)
+      : `${E.infinity} Unlimited${order.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(order.fairUseDailyTokens)} ${t("token/hari", "tokens/day")})`}, ${t("aktif sampai", "active until")} ${until}.`;
+    return [
+      t(
+        `${E.ok} <b>Pembayaran diterima</b>\n\nPesanan <code>${esc(order.id)}</code>, paket ${esc(order.packageName)}.\n${terms}\n\n${keyDeliveryText(deps, secret ?? "(buka menu Key saya)")}\n\n<blockquote>${E.guide} <b>Mulai cepat:</b> pasang base URL di atas + key ini ke SDK OpenAI/Anthropic, lalu ambil ID model dari menu Model.</blockquote>\n🔒 Ketuk key untuk membukanya. Simpan baik-baik dan jangan bagikan.`,
+        `${E.ok} <b>Payment received</b>\n\nOrder <code>${esc(order.id)}</code>, plan ${esc(order.packageName)}.\n${terms}\n\n${keyDeliveryText(deps, secret ?? "(open My keys)")}\n\n<blockquote>${E.guide} <b>Quick start:</b> put the base URL above + this key in the OpenAI/Anthropic SDK, then get a model ID from the Models menu.</blockquote>\n🔒 Tap the key to reveal it. Keep it safe and never share it.`,
+      ),
+      [...keyDeliveryButtons(deps, secret ?? ""), [{ text: t("🔑 Kelola key", "🔑 Manage key"), callback_data: `k:show:${keyId}` }, { text: t("📖 Cara pakai", "📖 How to use"), callback_data: "g:guide" }]],
+    ] as const;
+  });
   await notifyPurchase(deps, order, keyId);
   await settleReferrals(deps, order);
 }
@@ -200,7 +208,7 @@ export async function handlePaymentWebhook(deps: BotDeps, secret: string, rawBod
   }
   if (event.event !== "payment.paid") {
     const closed = await deps.store.closeOrder(order.id, ["awaiting_payment"], event.event === "payment.expired" ? "expired" : "cancelled", null);
-    if (closed !== null) await send(deps, order.telegramId, `⌛ Pesanan <code>${esc(order.id)}</code> ${event.event === "payment.expired" ? "kedaluwarsa karena belum dibayar" : "dibatalkan"}.`, [[{ text: "🛒 Beli lagi", callback_data: "m:buy" }]]);
+    if (closed !== null) await sendInLang(deps, order.telegramId, () => [t(`⌛ Pesanan <code>${esc(order.id)}</code> ${event.event === "payment.expired" ? "kedaluwarsa karena belum dibayar" : "dibatalkan"}.`, `⌛ Order <code>${esc(order.id)}</code> ${event.event === "payment.expired" ? "expired before payment" : "was cancelled"}.`), [[{ text: t("🛒 Beli lagi", "🛒 Buy again"), callback_data: "m:buy" }]]] as const);
     return { status: 200, body: { ok: true } };
   }
   if (event.amount !== order.amountIdr) {

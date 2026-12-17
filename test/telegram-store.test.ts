@@ -68,8 +68,8 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
   const press = (from: number, data: string, d: BotDeps = deps) => handleUpdate(d, { update_id: updateId++, callback_query: { id: "q", from: { id: from, first_name: "T" }, data, message: { message_id: 1, chat: { id: from, type: "private" } } } });
   const photo = (from: number, fileId: string) => handleUpdate(deps, { update_id: updateId++, message: { message_id: updateId, chat: { id: from, type: "private" }, from: { id: from, first_name: "T" }, photo: [{ file_id: fileId }] } });
   const lastText = (chatId: number): string => {
-    const hit = [...sent].reverse().find((entry) => entry.params.chat_id === chatId && (entry.method === "sendMessage" || entry.method === "editMessageText" || entry.method === "sendPhoto"));
-    return String(hit?.params.text ?? hit?.params.caption ?? "");
+    const hit = [...sent].reverse().find((entry) => entry.params.chat_id === chatId && (entry.method === "sendMessage" || entry.method === "editMessageText" || entry.method === "sendPhoto" || entry.method === "sendRichMessage"));
+    return String(hit?.params.text ?? hit?.params.caption ?? hit?.params.rich_message?.html ?? "");
   };
   const reset = async () => {
     sent.length = 0;

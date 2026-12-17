@@ -12,43 +12,6 @@ const TICKETS: InlineButton = { text: "✉️ Tiket", callback_data: "a:tix" };
 const STATUS_ICON = { OPEN: "🔴", ANSWERED: "🟢", CLOSED: "⚪️" } as const;
 
 /** The panel's sections, so the home screen stays short. */
-const SECTIONS: Readonly<Record<string, { readonly title: string; readonly sub: string; readonly rows: Keyboard }>> = {
-  shop: {
-    title: `${E.buy} <b>Toko</b>`,
-    sub: "Apa yang dijual dan cara menarik pembeli baru.",
-    rows: [
-      [{ text: "📦 Paket", callback_data: "a:pkgs", style: "primary" }, { text: "🎟 Promo", callback_data: "a:promos", style: "primary" }],
-      [{ text: "🆓 Free trial", callback_data: "a:tri" }, { text: "👥 Undang teman", callback_data: "a:ref" }],
-    ],
-  },
-  buyers: {
-    title: `${E.users} <b>Pelanggan</b>`,
-    sub: "Cari pembeli, kirim pesan, dan beri kompensasi.",
-    rows: [
-      [{ text: "👥 Cari pembeli", callback_data: "a:users", style: "primary" }, { text: "⏳ Akan habis", callback_data: "a:exp", style: "primary" }],
-      [{ text: "📣 Broadcast", callback_data: "a:bc" }, { text: "🎁 Kompensasi", callback_data: "a:comp" }],
-      [{ text: "🏆 Top pembeli", callback_data: "a:tb" }, { text: "✉️ Tiket", callback_data: "a:tix" }],
-    ],
-  },
-  money: {
-    title: `${E.money} <b>Keuangan</b>`,
-    sub: "Omzet, untung per paket, dan perjalanan pembeli.",
-    rows: [
-      [{ text: "📊 Laporan omzet", callback_data: "a:stats", style: "primary" }, { text: "💰 Untung per paket", callback_data: "a:prof", style: "primary" }],
-      [{ text: "📈 Corong pembeli", callback_data: "a:fun" }, { text: "🏆 Top pembeli", callback_data: "a:tb" }],
-    ],
-  },
-  system: {
-    title: `${E.gear} <b>Sistem</b>`,
-    sub: "Kesehatan router, trafik, dan penyalahgunaan.",
-    rows: [
-      [{ text: "📈 Trafik", callback_data: "a:traffic", style: "primary" }, { text: "🧠 Provider", callback_data: "a:health", style: "primary" }],
-      [{ text: "🏆 Top model", callback_data: "a:tm:1" }, { text: "🚨 Abuse & token", callback_data: "a:ab" }],
-      [{ text: "🛠 Maintenance", callback_data: "a:mt" }],
-    ],
-  },
-};
-
 /** Maintenance status, with the keys that keep working. */
 async function showMaintenance(deps: BotDeps, target: Target, confirm: "on" | "off" | null = null): Promise<void> {
   const settings = await readMaintenance(deps);
@@ -102,7 +65,7 @@ async function showFunnel(deps: BotDeps, target: Target, window: string): Promis
   const body = steps.map(([label, value]) => `<b>${label}</b> · ${value}\n${bar(counts.users === 0 ? 0 : value / counts.users)} ${percent(value, counts.users)}`).join("\n");
   await show(deps, target, `${E.chartUp} <b>Corong pembeli</b>\n<i>${days === null ? "Semua pengguna sejak awal." : `Pengguna baru ${days} hari terakhir.`}</i>\n\n${body}\n${DIV}\n${E.free} Pakai free trial: <b>${counts.trial}</b>\n${E.buy} Lanjut beli setelah trial: <b>${counts.trialPaid}</b> (${percent(counts.trialPaid, counts.trial)})`, [
     (["7", "30", "all"] as const).map((key): InlineButton => ({ text: `${key === (days === null ? "all" : String(days)) ? "✅ " : ""}${key === "all" ? "Semua" : `${key} hari`}`, callback_data: `a:fun:${key}` })),
-    [{ text: "⬅️ Keuangan", callback_data: "a:m:money" }, ADMIN_HOME],
+    [ADMIN_HOME],
   ]);
 }
 
@@ -117,7 +80,7 @@ async function showProfit(deps: BotDeps, target: Target, days: number): Promise<
   const warning = report.unpriced.length === 0 ? "" : `\n\n<blockquote>${E.warn} Harga modal belum diisi untuk <b>${report.unpriced.slice(0, 8).map(esc).join(", ")}</b>${report.unpriced.length > 8 ? ` dan ${report.unpriced.length - 8} lainnya` : ""}, jadi untung di atas masih ketinggian. Isi di web console, menu Profit.</blockquote>`;
   await show(deps, target, `${E.money} <b>Untung per paket</b>\n<i>${days} hari terakhir.</i>\n\n<blockquote>Omzet <b>${idr(report.revenueIdr)}</b>\nModal <b>${idr(report.costIdr)}</b>\nUntung <b>${idr(report.profitIdr)}</b></blockquote>\n\n${body}${extra}${warning}`, [
     [7, 30].map((value): InlineButton => ({ text: `${value === days ? "✅ " : ""}${value} hari`, callback_data: `a:prof:${value}` })),
-    [{ text: "⬅️ Keuangan", callback_data: "a:m:money" }, ADMIN_HOME],
+    [ADMIN_HOME],
   ]);
 }
 
@@ -125,7 +88,7 @@ async function showTrial(deps: BotDeps, target: Target): Promise<void> {
   const [settings, stats] = await Promise.all([trialSettings(deps), deps.shop.trialStats()]);
   await show(deps, target, `${E.free} <b>Free trial</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>${E.infinity} Token unlimited selama <b>${settings.hours} jam</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} RPM · maks ${settings.maxIps} IP\n${requestLimitsLine(settings.maxInputTokens, settings.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n${E.lock} 1 ID Telegram hanya 1x klaim</blockquote>\n\nSudah klaim: <b>${stats.claimed}</b>\nSedang berjalan: <b>${stats.running}</b>\n\n<i>${E.info} Durasi dan batas diubah di web console, menu Growth.</i>`, [
     [settings.enabled ? { text: "⏸ Matikan free trial", callback_data: "a:trt", style: "danger" } : { text: "▶️ Nyalakan free trial", callback_data: "a:trt", style: "success" }],
-    [{ text: "⬅️ Toko", callback_data: "a:m:shop" }, ADMIN_HOME],
+    [ADMIN_HOME],
   ]);
 }
 
@@ -133,16 +96,16 @@ async function showReferrals(deps: BotDeps, target: Target): Promise<void> {
   const [settings, top] = await Promise.all([referralSettings(deps), deps.shop.topReferrers(10)]);
   await show(deps, target, `${E.users} <b>Undang teman</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>Bonus pengundang <b>+${settings.days} hari</b>${settings.tokens > 0 ? `, key per token juga <b>+${tokens(settings.tokens)}</b>` : ""}, saat temannya pertama kali membayar.</blockquote>\n\n<b>${E.trophy} Pengundang teratas</b>\n${top.length === 0 ? "Belum ada." : top.map((row, index) => `${["🥇", "🥈", "🥉"][index] ?? `${index + 1}.`} ${esc(row.name || String(row.telegramId))} · undang ${row.invited} · beli ${row.paid}`).join("\n")}\n\n<i>${E.info} Besar bonus diubah di web console, menu Growth.</i>`, [
     [settings.enabled ? { text: "⏸ Matikan", callback_data: "a:rft", style: "danger" } : { text: "▶️ Nyalakan", callback_data: "a:rft", style: "success" }],
-    [{ text: "⬅️ Toko", callback_data: "a:m:shop" }, ADMIN_HOME],
+    [ADMIN_HOME],
   ]);
 }
 
 async function askCompensation(deps: BotDeps, target: Target): Promise<void> {
   const audience = await deps.shop.compensationAudience();
-  if (audience.keys === 0) return show(deps, target, `${E.promo} <b>Kompensasi massal</b>\n\nBelum ada pembeli dengan paket aktif.`, [[{ text: "⬅️ Pelanggan", callback_data: "a:m:buyers" }, ADMIN_HOME]]);
+  if (audience.keys === 0) return show(deps, target, `${E.promo} <b>Kompensasi massal</b>\n\nBelum ada pembeli dengan paket aktif.`, [[ADMIN_HOME]]);
   await show(deps, target, `${E.promo} <b>Kompensasi massal</b>\n\nTambah masa aktif semua pembeli sekaligus, misalnya setelah gangguan.\n\n<blockquote>Akan kena <b>${audience.keys}</b> key milik <b>${audience.buyers}</b> pembeli.</blockquote>\n\nTambah berapa hari?`, [
     [1, 2, 3, 7].map((days): InlineButton => ({ text: `+${days} hari`, callback_data: `a:cmp:${days}`, style: "primary" })),
-    [{ text: "⬅️ Pelanggan", callback_data: "a:m:buyers" }, ADMIN_HOME],
+    [ADMIN_HOME],
   ]);
 }
 
@@ -158,12 +121,6 @@ async function askCompensation(deps: BotDeps, target: Target): Promise<void> {
  */
 export async function handleGrowthAdminCallback(deps: BotDeps, target: Target, admin: BotUser, action: string, a: string | undefined): Promise<boolean> {
   switch (action) {
-    case "m": {
-      const section = SECTIONS[a ?? ""];
-      if (section === undefined) return false;
-      await show(deps, target, `${section.title}\n<i>${section.sub}</i>`, [...section.rows, [ADMIN_HOME]]);
-      return true;
-    }
     case "tix": await showTickets(deps, target); return true;
     case "tk": await showTicket(deps, target, a ?? ""); return true;
     case "tkr":

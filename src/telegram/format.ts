@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 /**
  * Escapes text for Telegram HTML parse mode.
  *
@@ -56,7 +58,7 @@ export function dateTime(value: string | Date | null): string {
   if (value === null) return "-";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "-";
-  return `${date.toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} WIB`;
+  return `${date.toLocaleString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} WIB`;
 }
 
 /**
@@ -103,7 +105,7 @@ export const DIV = "━━━━━━━━━━━━━━━";
  * @returns For example "≈Rp3.571/hari", or "" when days is not positive.
  */
 export function perDay(price: number, days: number): string {
-  return days > 0 ? `≈${idr(Math.round(price / days))}/hari` : "";
+  return days > 0 ? `≈${idr(Math.round(price / days))}${t("/hari", "/day")}` : "";
 }
 
 /**
@@ -217,7 +219,7 @@ export const E = {
  */
 export function requestLimitsLine(maxInputTokens: number | null, models: readonly string[] | null): string | null {
   const parts: string[] = [];
-  if (maxInputTokens !== null && maxInputTokens > 0) parts.push(`📥 Maks <b>${tokens(maxInputTokens)}</b> token input per request`);
+  if (maxInputTokens !== null && maxInputTokens > 0) parts.push(t(`📥 Maks <b>${tokens(maxInputTokens)}</b> token input per request`, `📥 Max <b>${tokens(maxInputTokens)}</b> input tokens per request`));
   if (models !== null && models.length > 0) parts.push(`🧠 Model: ${models.map((model) => `<code>${esc(model)}</code>`).join(", ")}`);
   return parts.length === 0 ? null : parts.join("\n");
 }

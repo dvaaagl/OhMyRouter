@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { DIV, E, esc, idr } from "./format.js";
 
 /** Hour of the day, Jakarta time, after which the daily report goes out. */
@@ -88,9 +89,11 @@ export function providerFailureAlerts(rows: ReadonlyArray<{ readonly name: strin
  */
 export function timeLeft(expiresAt: string, now = Date.now()): string {
   const hours = Math.floor((Date.parse(expiresAt) - now) / 3_600_000);
-  if (hours < 1) return "kurang dari 1 jam";
+  if (hours < 1) return t("kurang dari 1 jam", "under 1 hour");
   const days = Math.floor(hours / 24);
   const rest = hours % 24;
-  if (days === 0) return `${hours} jam`;
-  return rest === 0 ? `${days} hari` : `${days} hari ${rest} jam`;
+  const h = (n: number): string => t(`${n} jam`, `${n}h`);
+  const d = (n: number): string => t(`${n} hari`, n === 1 ? "1 day" : `${n} days`);
+  if (days === 0) return h(hours);
+  return rest === 0 ? d(days) : `${d(days)} ${h(rest)}`;
 }

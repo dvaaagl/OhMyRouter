@@ -82,6 +82,8 @@ export interface BotUser {
   readonly createdAt: string;
   /** True only on the update that created this user. */
   readonly isNew: boolean;
+  /** The bot language the user picked; null until they choose one. */
+  readonly language: "id" | "en" | null;
 }
 
 /** A sold key with its live quota. */
@@ -219,6 +221,7 @@ function toUser(row: Row): BotUser {
     stateData,
     createdAt: iso(row.created_at),
     isNew: row.is_new === true,
+    language: row.language === "en" || row.language === "id" ? row.language : null,
   };
 }
 
@@ -285,6 +288,9 @@ export function createStoreRepository(pool: PostgresPool) {
         ON CONFLICT (telegram_id) DO UPDATE SET username = EXCLUDED.username, first_name = EXCLUDED.first_name, is_blocked = false, last_seen_at = now()
         RETURNING *, (xmax = 0) AS is_new`;
       return toUser(rows[0] as Row);
+    },
+    async setLanguage(telegramId: number, language: "id" | "en"): Promise<void> {
+      await q`UPDATE telegram_users SET language = ${language} WHERE telegram_id = ${telegramId}`;
     },
     async getUser(telegramId: number): Promise<BotUser | null> {
       const row = (await q`SELECT * FROM telegram_users WHERE telegram_id = ${telegramId}`)[0];

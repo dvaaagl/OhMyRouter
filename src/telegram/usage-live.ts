@@ -3,6 +3,7 @@ import type { BotDeps, Target } from "./context.js";
 import { bar, DIV, E, esc, tokens } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
 import { percentile, seconds } from "./model-status.js";
+import { t } from "./i18n.js";
 
 const HOUR_MS = 3_600_000;
 const RECENT_MS = 5 * 60_000;
@@ -57,8 +58,8 @@ export function recentOf(samples: readonly RequestSample[], now = Date.now()): R
   return samples.filter((sample) => now - Date.parse(sample.at) <= RECENT_MS);
 }
 
-const clock = (iso: string): string => new Date(iso).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const latency = (totals: UsageTotals): string => (totals.p50Ms === null ? "-" : `p50 <b>${seconds(totals.p50Ms)}</b>${totals.ttftMs === null ? "" : ` · token pertama <b>${seconds(totals.ttftMs)}</b>`}`);
+const clock = (iso: string): string => new Date(iso).toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const latency = (totals: UsageTotals): string => (totals.p50Ms === null ? "-" : `p50 <b>${seconds(totals.p50Ms)}</b>${totals.ttftMs === null ? "" : ` · ${t("token pertama", "first token")} <b>${seconds(totals.ttftMs)}</b>`}`);
 
 async function buyerFrame(deps: BotDeps, telegramId: number, frame: number, live: boolean): Promise<Frame> {
   // Only this buyer's own keys are ever queried.
@@ -69,27 +70,27 @@ async function buyerFrame(deps: BotDeps, telegramId: number, frame: number, live
   const models = rankBy(samples, (sample) => sample.model).slice(0, 5);
   const max = models[0]?.samples.length ?? 1;
   const text = [
-    `${E.stats} <b>Pemakaian live</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
-    `<i>Semua key kamu (${keys.length}), real-time.</i>`,
+    `${E.stats} <b>${t("Pemakaian live", "Live usage")}</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `<i>${t(`Semua key kamu (${keys.length}), real-time.`, `All your keys (${keys.length}), real time.`)}</i>`,
     DIV,
-    `<b>${E.clock} 5 menit terakhir</b>`,
-    `${E.bolt} <b>${recent.requests}</b> request · ${recent.errors === 0 ? "tanpa error" : `<b>${recent.errors}</b> error`} · <b>${tokens(recent.tokens)}</b> token`,
+    `<b>${E.clock} ${t("5 menit terakhir", "Last 5 minutes")}</b>`,
+    `${E.bolt} <b>${recent.requests}</b> request · ${recent.errors === 0 ? t("tanpa error", "no errors") : `<b>${recent.errors}</b> error`} · <b>${tokens(recent.tokens)}</b> token`,
     "",
-    `<b>${E.calendar} 1 jam terakhir</b>`,
-    `${E.bolt} <b>${hour.requests}</b> request · ${hour.errors === 0 ? "tanpa error" : `<b>${hour.errors}</b> error`} · <b>${tokens(hour.tokens)}</b> token`,
-    `${E.rocket} Kecepatan: ${latency(hour)}`,
+    `<b>${E.calendar} ${t("1 jam terakhir", "Last hour")}</b>`,
+    `${E.bolt} <b>${hour.requests}</b> request · ${hour.errors === 0 ? t("tanpa error", "no errors") : `<b>${hour.errors}</b> error`} · <b>${tokens(hour.tokens)}</b> token`,
+    `${E.rocket} ${t("Kecepatan", "Speed")}: ${latency(hour)}`,
     DIV,
-    `<b>${E.brain} Model yang kamu pakai</b>`,
-    models.length === 0 ? "<i>Belum ada request dalam 1 jam terakhir.</i>" : models.map((row) => `<code>${esc(row.key)}</code>\n${bar(row.samples.length / max)} <b>${row.samples.length}</b> req · ${tokens(usageTotals(row.samples).tokens)} token`).join("\n"),
-    ...(samples.length === 0 ? [] : ["", `<b>${E.pin} Request terakhir</b>`, ...samples.slice(0, 5).map((sample) => `${sample.errorKind === null && sample.status < 400 ? "🟢" : "🔴"} ${clock(sample.at)} · <code>${esc(sample.model)}</code> · ${sample.errorKind === null && sample.status < 400 ? `${tokens(sample.inputTokens + sample.outputTokens)} tok${sample.durationMs === null ? "" : ` · ${seconds(sample.durationMs)}`}` : `HTTP ${sample.status}`}`)]),
-    ...(live ? [] : ["", "<i>Live berhenti.</i>"]),
+    `<b>${E.brain} ${t("Model yang kamu pakai", "Models you use")}</b>`,
+    models.length === 0 ? t("<i>Belum ada request dalam 1 jam terakhir.</i>", "<i>No requests in the last hour.</i>") : models.map((row) => `<code>${esc(row.key)}</code>\n${bar(row.samples.length / max)} <b>${row.samples.length}</b> req · ${tokens(usageTotals(row.samples).tokens)} token`).join("\n"),
+    ...(samples.length === 0 ? [] : ["", `<b>${E.pin} ${t("Request terakhir", "Latest requests")}</b>`, ...samples.slice(0, 5).map((sample) => `${sample.errorKind === null && sample.status < 400 ? "🟢" : "🔴"} ${clock(sample.at)} · <code>${esc(sample.model)}</code> · ${sample.errorKind === null && sample.status < 400 ? `${tokens(sample.inputTokens + sample.outputTokens)} tok${sample.durationMs === null ? "" : ` · ${seconds(sample.durationMs)}`}` : `HTTP ${sample.status}`}`)]),
+    ...(live ? [] : ["", t("<i>Live berhenti.</i>", "<i>Live stopped.</i>")]),
   ].join("\n");
   return {
     text,
     keyboard: [
-      [live ? { text: "⏹ Hentikan live", callback_data: "u:stop", style: "danger" } : { text: "📊 Mulai live lagi", callback_data: "u:live", style: "success" }],
-      [{ text: "📈 Status model", callback_data: "s:status", style: "primary" }, { text: "🔑 Key saya", callback_data: "k:list" }],
-      [{ text: "🏠 Menu utama", callback_data: "m:home" }],
+      [live ? { text: t("⏹ Hentikan live", "⏹ Stop live"), callback_data: "u:stop", style: "danger" } : { text: t("📊 Mulai live lagi", "📊 Go live again"), callback_data: "u:live", style: "success" }],
+      [{ text: t("📈 Status model", "📈 Model status"), callback_data: "s:status", style: "primary" }, { text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" }],
+      [{ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" }],
     ],
   };
 }

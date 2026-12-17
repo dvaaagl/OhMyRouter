@@ -6,6 +6,7 @@ import type { ShopRepository } from "./shop-repo.js";
 import type { StoreRepository } from "./store.js";
 import type { AbuseService } from "../console/services/abuse.js";
 import type { SaweriaConfig } from "./saweria.js";
+import { langOf, withLang } from "./i18n.js";
 
 /** The API key operations the bot needs; implemented by the console API key service. */
 export interface BotKeyPort {
@@ -92,6 +93,23 @@ async function sendTracked(deps: BotDeps, chatId: number, text: string, keyboard
 }
 
 /**
+ * Sends a notice to another user in that user's language: `compose` runs with their language
+ * active, so every `t()` inside it picks their side.
+ *
+ * @param deps Bot dependencies.
+ * @param telegramId Recipient.
+ * @param compose Builds the HTML text and optional keyboard.
+ * @returns Resolves once sent; errors propagate like {@link send}.
+ */
+export async function sendInLang(deps: BotDeps, telegramId: number, compose: () => readonly [string, Keyboard?]): Promise<void> {
+  const lang = langOf(await deps.store.getUser(telegramId).catch(() => null));
+  await withLang(lang, async () => {
+    const [text, keyboard] = compose();
+    await send(deps, telegramId, text, keyboard);
+  });
+}
+
+/**
  * Shows a screen, editing the pressed message when possible.
  *
  * @param deps Bot dependencies.
@@ -124,13 +142,110 @@ export async function showTracked(deps: BotDeps, target: Target, text: string, k
         link_preview_options: { is_disabled: true },
         reply_markup: { inline_keyboard: keyboard },
       });
-      return target.messageId;
+      return keepScreen(deps, target.chatId, target.messageId);
     } catch (error) {
-      if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return target.messageId;
+      if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return keepScreen(deps, target.chatId, target.messageId);
       // Photo messages cannot become text; fall through and send a new message.
     }
   }
-  return sendTracked(deps, target.chatId, text, keyboard);
+  return replaceScreen(deps, target, await sendTracked(deps, target.chatId, text, keyboard));
+}
+
+/**
+ * The one menu message each chat keeps on screen. Opening a menu edits it in place; when a
+ * new message has to be sent instead (a command, or a photo that cannot become text), the
+ * old one is deleted, so the chat never piles up stale menus. Notices sent with
+ * {@link send}, such as delivered keys or payment updates, are never tracked or removed.
+ */
+const screens = new Map<number, number>();
+const SCREEN_LIMIT = 50_000;
+
+function keepScreen(deps: BotDeps, chatId: number, messageId: number): number {
+  const previous = screens.get(chatId);
+  if (previous !== undefined && previous !== messageId) void dropMessage(deps, chatId, previous);
+  screens.delete(chatId);
+  screens.set(chatId, messageId);
+  if (screens.size > SCREEN_LIMIT) screens.delete(screens.keys().next().value as number);
+  return messageId;
+}
+
+/**
+ * Makes a message the chat's menu screen, deleting the one it replaces.
+ *
+ * @param deps Bot dependencies.
+ * @param target Where it was shown; its message is deleted when it is not the new one.
+ * @param sent The new screen's message id.
+ * @returns The message id, or null.
+ */
+export async function trackScreen(deps: BotDeps, target: Target, sent: number | null): Promise<number | null> {
+  return replaceScreen(deps, target, sent);
+}
+
+async function replaceScreen(deps: BotDeps, target: Target, sent: number | null): Promise<number | null> {
+  if (sent === null) return null;
+  if (target.messageId !== null && target.messageId !== sent) {
+    // Deleted here, so keepScreen must not delete it a second time.
+    if (screens.get(target.chatId) === target.messageId) screens.delete(target.chatId);
+    void dropMessage(deps, target.chatId, target.messageId);
+  }
+  return keepScreen(deps, target.chatId, sent);
+}
+
+/**
+ * Deletes a message, ignoring messages that are already gone or too old to delete.
+ *
+ * @param deps Bot dependencies.
+ * @param chatId Chat.
+ * @param messageId Message to delete.
+ * @returns Resolves once tried.
+ */
+export async function dropMessage(deps: BotDeps, chatId: number, messageId: number): Promise<void> {
+  await deps.client.call("deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => undefined);
+}
+
+/** A rich-message screen: HTML with headings, lists and button rows, and an optional photo banner. */
+export interface RichScreen {
+  /** Rich HTML for Bot API 10.1+ (`<h2>`, `<p>`, `<ul>`, `<tg-button-row>`). */
+  readonly html: string;
+  /** Classic HTML for clients or chats where rich messages fail. */
+  readonly fallback: string;
+  /** Extra button rows for the fallback, standing in for the in-text buttons. */
+  readonly fallbackKeyboard?: Keyboard;
+  /** Telegram file id of a photo shown above the text. */
+  readonly bannerPhoto?: string | null;
+}
+
+/**
+ * Shows a rich-message screen, editing the pressed message when possible. Falls back to a
+ * classic HTML screen when Telegram rejects the rich message.
+ *
+ * @param deps Bot dependencies.
+ * @param target Where to show it.
+ * @param screen Rich and fallback content.
+ * @param keyboard Inline keyboard under the message.
+ * @returns The message id, or null when Telegram did not return one.
+ */
+export async function showRich(deps: BotDeps, target: Target, screen: RichScreen, keyboard: Keyboard): Promise<number | null> {
+  const banner = screen.bannerPhoto ?? null;
+  const rich = banner === null
+    ? { html: screen.html }
+    : { html: `<img src="tg://photo?id=banner"/>${screen.html}`, media: [{ id: "banner", media: { type: "photo", media: banner } }] };
+  const markup = { inline_keyboard: keyboard };
+  if (target.messageId !== null) {
+    try {
+      await deps.client.call("editMessageText", { chat_id: target.chatId, message_id: target.messageId, rich_message: rich, reply_markup: markup });
+      return keepScreen(deps, target.chatId, target.messageId);
+    } catch (error) {
+      if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return keepScreen(deps, target.chatId, target.messageId);
+    }
+  }
+  try {
+    const sent = await deps.client.call<{ message_id?: number } | null>("sendRichMessage", { chat_id: target.chatId, rich_message: rich, reply_markup: markup });
+    return replaceScreen(deps, target, sent?.message_id ?? null);
+  } catch (error) {
+    console.warn(`[telegram] rich message refused, using classic layout: ${String(error).slice(0, 160)}`);
+    return showTracked(deps, target, screen.fallback, [...(screen.fallbackKeyboard ?? []), ...keyboard]);
+  }
 }
 
 /**

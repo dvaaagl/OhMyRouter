@@ -3,6 +3,7 @@
 import type { InlineButton } from "./client.js";
 import { send, show, toast, type BotDeps, type Target } from "./context.js";
 import { esc } from "./format.js";
+import { t } from "./i18n.js";
 
 /** Default required chats; admins can change them in `store_settings.required_chats`. */
 export const DEFAULT_REQUIRED_CHATS = "@omop_channel,@OmopDiscussions";
@@ -84,10 +85,14 @@ export function forgetMembership(telegramId?: number): void {
  */
 export async function showJoinGate(deps: BotDeps, target: Target, missing: readonly string[], fresh = false): Promise<void> {
   const rows: InlineButton[][] = missing.map((chat, index) => [{ text: `${index === 0 ? "📢" : "💬"} Join ${chat}`, url: `https://t.me/${chat.slice(1)}` }]);
-  rows.push([{ text: "✅ Sudah join semua, cek lagi", callback_data: "j:check", style: "success" }]);
-  const text = `👋 <b>Selamat datang!</b>\n\nSebelum mulai, join dulu channel dan grup diskusi kami supaya dapat info update, promo, dan bantuan:\n\n${missing.map((chat) => `• ${esc(chat)}`).join("\n")}\n\nSetelah join semuanya, tekan <b>Sudah join semua</b>.`;
-  if (fresh) await send(deps, target.chatId, text, rows);
-  else await show(deps, target, text, rows);
+  rows.push([{ text: t("✅ Sudah join semua, cek lagi", "✅ Joined them all, check again"), callback_data: "j:check", style: "success" }]);
+  const list = missing.map((chat) => `• ${esc(chat)}`).join("\n");
+  const text = t(
+    `👋 <b>Selamat datang!</b>\n\nSebelum mulai, join dulu channel dan grup diskusi kami supaya dapat info update, promo, dan bantuan:\n\n${list}\n\nSetelah join semuanya, tekan <b>Sudah join semua</b>.`,
+    `👋 <b>Welcome!</b>\n\nBefore you start, join our channel and discussion group for updates, promos and help:\n\n${list}\n\nOnce you have joined them all, tap <b>Joined them all</b>.`,
+  );
+  // A fresh gate is a new screen; it replaces the previous one like any other menu.
+  await show(deps, fresh ? { chatId: target.chatId, messageId: null } : target, text, rows);
 }
 
 /**
@@ -102,10 +107,10 @@ export async function recheckJoin(deps: BotDeps, target: Target, telegramId: num
   forgetMembership(telegramId);
   const missing = await missingChats(deps, telegramId);
   if (missing.length === 0) {
-    await toast(deps, target, "Terima kasih sudah join!");
+    await toast(deps, target, t("Terima kasih sudah join!", "Thanks for joining!"));
     return true;
   }
-  await toast(deps, target, `Belum join: ${missing.join(", ")}`, true);
+  await toast(deps, target, `${t("Belum join", "Not joined yet")}: ${missing.join(", ")}`, true);
   await showJoinGate(deps, target, missing);
   return false;
 }

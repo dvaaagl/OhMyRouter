@@ -4,6 +4,7 @@ import type { InlineButton, Keyboard } from "./client.js";
 import type { BotDeps, Target } from "./context.js";
 import { DIV, E, esc } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
+import { t } from "./i18n.js";
 
 /** Requests slower than this at the median mark a model as slow. */
 export const SLOW_MS = 15_000;
@@ -163,18 +164,18 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const current = Math.min(Math.max(0, page), pages - 1);
   const scope = detail ? "a" : "s";
-  const time = new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const text = [
     `${E.gem} <b>Oh My Router</b>  ·  <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
     DIV,
-    live ? "<i>Pantauan layanan realtime · update otomatis tiap 1 menit</i>" : "<i>Update otomatis berhenti. Tekan “Pantau live” untuk lanjut.</i>",
+    live ? t("<i>Pantauan layanan realtime · update otomatis tiap 1 menit</i>", "<i>Live service watch · updates every minute</i>") : t("<i>Update otomatis berhenti. Tekan “Pantau live” untuk lanjut.</i>", "<i>Auto-update stopped. Tap “Watch live” to resume.</i>"),
     "",
-    rows.length === 0 ? "<i>Belum ada model aktif saat ini.</i>" : rows.slice(current * size, (current + 1) * size).map((row) => statusLine(row, detail)).join("\n"),
+    rows.length === 0 ? t("<i>Belum ada model aktif saat ini.</i>", "<i>No active models right now.</i>") : rows.slice(current * size, (current + 1) * size).map((row) => statusLine(row, detail)).join("\n"),
     "",
     DIV,
-    `${E.stats} <b>${rows.filter((row) => row.level === "good").length}/${rows.length}</b> model sehat · <b>${rows.filter((row) => row.total > 0).length}</b> live`,
-    "🟢 Bagus  🟡 Lambat/kadang gagal  🔴 Mati  ⚪️ Belum ada data  🐢 p50 15s+",
-    `<i>Dari maks. ${PER_MODEL} request terakhir per model (6 jam) · ${time} WIB</i>`,
+    `${E.stats} <b>${rows.filter((row) => row.level === "good").length}/${rows.length}</b> ${t("model sehat", "models healthy")} · <b>${rows.filter((row) => row.total > 0).length}</b> live`,
+    t("🟢 Bagus  🟡 Lambat/kadang gagal  🔴 Mati  ⚪️ Belum ada data  🐢 p50 15s+", "🟢 Good  🟡 Slow/flaky  🔴 Down  ⚪️ No data yet  🐢 p50 15s+"),
+    t(`<i>Dari maks. ${PER_MODEL} request terakhir per model (6 jam) · ${time} WIB</i>`, `<i>From up to the last ${PER_MODEL} requests per model (6 hours) · ${time} WIB</i>`),
   ].join("\n");
   const nav: InlineButton[] = [];
   if (current > 0) nav.push({ text: "◀️", callback_data: `${scope}:status:${current - 1}` });
@@ -182,11 +183,11 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
   if (current < pages - 1) nav.push({ text: "▶️", callback_data: `${scope}:status:${current + 1}` });
   const keyboard: Keyboard = [
     ...(nav.length === 0 ? [] : [nav]),
-    [live ? { text: "⏹ Hentikan", callback_data: `${scope}:status:${current}:stop`, style: "danger" } : { text: "🛰 Pantau live", callback_data: `${scope}:status:${current}`, style: "success" }, { text: "🔄 Muat ulang", callback_data: `${scope}:status:${current}` }],
+    [live ? { text: t("⏹ Hentikan", "⏹ Stop"), callback_data: `${scope}:status:${current}:stop`, style: "danger" } : { text: t("🛰 Pantau live", "🛰 Watch live"), callback_data: `${scope}:status:${current}`, style: "success" }, { text: t("🔄 Muat ulang", "🔄 Refresh"), callback_data: `${scope}:status:${current}` }],
     detail
       ? [{ text: "🛰 Live monitor", callback_data: "a:live", style: "primary" }, { text: "🛠 Panel", callback_data: "a:home" }]
-      : [{ text: "📊 Pemakaian live", callback_data: "u:live", style: "primary" }, { text: "🧠 ID model", callback_data: "s:models" }],
-    ...(detail ? [] : [[{ text: "🏠 Menu utama", callback_data: "m:home" }]]),
+      : [{ text: t("📊 Pemakaian live", "📊 Live usage"), callback_data: "u:live", style: "primary" }, { text: t("🧠 ID model", "🧠 Model IDs"), callback_data: "s:models" }],
+    ...(detail ? [] : [[{ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" }]]),
   ];
   return { text, keyboard };
 }

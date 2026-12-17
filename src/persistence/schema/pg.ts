@@ -656,6 +656,7 @@ export const telegramUsers = pgTable("telegram_users", {
   isBlocked: boolean("is_blocked").notNull().default(false),
   state: text("state"),
   stateData: text("state_data"),
+  language: text("language"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });

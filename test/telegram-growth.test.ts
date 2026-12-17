@@ -66,7 +66,13 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
   const press = (from: number, data: string) => handleUpdate(deps, { update_id: updateId++, callback_query: { id: "q", from: { id: from, first_name: `U${from}` }, data, message: { message_id: 1, chat: { id: from, type: "private" } } } });
   const photo = (from: number) => handleUpdate(deps, { update_id: updateId++, message: { message_id: updateId, chat: { id: from, type: "private" }, from: { id: from, first_name: `U${from}` }, photo: [{ file_id: "proof" }] } });
   const textsTo = (chatId: number): string[] => sent.filter((entry) => entry.params.chat_id === chatId).map((entry) => String(entry.params.text ?? entry.params.caption ?? ""));
-  const buttons = (chatId: number): Array<{ text: string; callback_data?: string }> => [...sent].reverse().find((entry) => entry.params.chat_id === chatId && entry.params.reply_markup?.inline_keyboard !== undefined)?.params.reply_markup.inline_keyboard.flat() ?? [];
+  // Rich-message screens carry some buttons inside their HTML as <tg-button data="...">.
+  const buttons = (chatId: number): Array<{ text: string; callback_data?: string }> => {
+    const entry = [...sent].reverse().find((item) => item.params.chat_id === chatId && item.params.reply_markup?.inline_keyboard !== undefined);
+    const inline = (entry?.params.reply_markup.inline_keyboard.flat() ?? []) as Array<{ text: string; callback_data?: string }>;
+    const rich = [...String(entry?.params.rich_message?.html ?? "").matchAll(/<tg-button type="callback_data" data="([^"]*)"[^>]*>(.*?)<\/tg-button>/g)].map((match) => ({ text: match[2] ?? "", callback_data: match[1] }));
+    return [...inline, ...rich];
+  };
   /** Creates an order that waits for review, and returns its id. */
   const order = async (from: number, pkg = "starter", keyId = "-"): Promise<string> => {
     await press(from, `b:pay:${pkg}:-:${keyId}`);
@@ -101,6 +107,34 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
   });
 
   // ── Free trial ────────────────────────────────────────────────────────────
+  test("a first /start asks for a language, then opens the home in it and clears the command", async () => {
+    const NEWBIE = 777_000_111;
+    const before = sent.length;
+    await text(NEWBIE, "/start");
+    const picker = sent.slice(before).find((entry) => entry.method === "sendRichMessage" && entry.params.chat_id === NEWBIE);
+    expect(String(picker?.params.rich_message?.html)).toContain('data="l:en"');
+    expect(sent.slice(before).some((entry) => entry.method === "deleteMessage" && entry.params.chat_id === NEWBIE)).toBe(true);
+    await press(NEWBIE, "l:en");
+    expect((await store.getUser(NEWBIE))?.language).toBe("en");
+    const home = [...sent].reverse().find((entry) => entry.params.chat_id === NEWBIE && entry.params.rich_message !== undefined);
+    expect(String(home?.params.rich_message?.html)).toContain("One API key, dozens of AI models.");
+    expect(buttons(NEWBIE).some((button) => button.callback_data === "m:buy")).toBe(true);
+    // Every screen after the pick speaks English.
+    const screen = (): string => { const hit = [...sent].reverse().find((entry) => entry.params.chat_id === NEWBIE && (entry.params.rich_message !== undefined || entry.params.text !== undefined)); return String(hit?.params.rich_message?.html ?? hit?.params.text ?? ""); };
+    await press(NEWBIE, "m:buy");
+    expect(screen()).toContain("Choose a plan");
+    await press(NEWBIE, "k:list");
+    expect(screen()).toContain("My keys");
+    await press(NEWBIE, "h:help");
+    expect(screen()).toContain("Help center");
+    await press(NEWBIE, "f:home");
+    expect(screen()).not.toContain("Coba gratis");
+    // A second /start goes straight home.
+    const again = sent.length;
+    await text(NEWBIE, "/start");
+    expect(sent.slice(again).some((entry) => String(entry.params.rich_message?.html ?? "").includes('data="l:en"'))).toBe(false);
+  });
+
   test("a trial gives unlimited tokens for five hours, once", async () => {
     await press(BUYER, "f:go");
     const key = await store.getKey(`tg-trial-${BUYER}`);

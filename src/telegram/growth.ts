@@ -4,6 +4,7 @@ import { generateApiKeySecret } from "../console/services/api-keys.js";
 import { DEFAULT_ABUSE_POLICY, weightedTokens } from "../runtime/abuse/policy.js";
 import { TelegramApiError, type Keyboard } from "./client.js";
 import { adminIds, send, type BotDeps } from "./context.js";
+import { langOf, t, withLang } from "./i18n.js";
 import { dateTime, E, esc, requestLimitsLine, tokens } from "./format.js";
 import { fulfilOrder } from "./orders.js";
 import { readSettings, type ReferralSettings } from "./referral.js";
@@ -64,8 +65,13 @@ export async function trialSettings(deps: BotDeps): Promise<TrialSettings> {
   return { ...settings, models };
 }
 
-/** Sends a message and remembers buyers who blocked the bot. Returns whether it arrived. */
-async function deliver(deps: BotDeps, telegramId: number, text: string, keyboard: Keyboard): Promise<boolean> {
+/**
+ * Sends a message in the buyer's language and remembers buyers who blocked the bot.
+ * `compose` runs with the buyer's language active. Returns whether it arrived.
+ */
+async function deliver(deps: BotDeps, telegramId: number, compose: () => readonly [string, Keyboard]): Promise<boolean> {
+  const lang = langOf(await deps.store.getUser(telegramId).catch(() => null));
+  const [text, keyboard] = withLang(lang, compose);
   try {
     await send(deps, telegramId, text, keyboard);
     return true;
@@ -132,7 +138,10 @@ export async function startTrial(deps: BotDeps, telegramId: number): Promise<{ r
  */
 export function trialStartedText(settings: TrialSettings, expiresAt: string | null): string {
   const extra = requestLimitsLine(settings.maxInputTokens, settings.models);
-  return `${E.party} <b>Free trial aktif!</b>\n\n${E.infinity} <b>Token unlimited</b> selama <b>${settings.hours} jam</b>\n${E.clock} Sampai <b>${dateTime(expiresAt)}</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} request/menit · maks ${settings.maxIps} IP${extra === null ? "" : `\n${extra}`}`;
+  return t(
+    `${E.party} <b>Free trial aktif!</b>\n\n${E.infinity} <b>Token unlimited</b> selama <b>${settings.hours} jam</b>\n${E.clock} Sampai <b>${dateTime(expiresAt)}</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} request/menit · maks ${settings.maxIps} IP`,
+    `${E.party} <b>Free trial is on!</b>\n\n${E.infinity} <b>Unlimited tokens</b> for <b>${settings.hours} hours</b>\n${E.clock} Until <b>${dateTime(expiresAt)}</b>\n${E.bolt} ${settings.parallel} parallel · ${settings.rpm} requests/min · max ${settings.maxIps} IP`,
+  ) + (extra === null ? "" : `\n${extra}`);
 }
 
 /**
@@ -142,7 +151,7 @@ export function trialStartedText(settings: TrialSettings, expiresAt: string | nu
  * @returns HTML text.
  */
 export function trialEndedText(keyPrefix: string): string {
-  return `⌛ <b>Free trial selesai</b>\n\nKey <code>${esc(keyPrefix)}…</code> sudah berhenti.\n\n<blockquote>Suka hasilnya? Beli paket untuk key ini. Key dan pengaturan aplikasimu tetap sama, langsung aktif lagi.</blockquote>`;
+  return t(`⌛ <b>Free trial selesai</b>\n\nKey <code>${esc(keyPrefix)}…</code> sudah berhenti.\n\n<blockquote>Suka hasilnya? Beli paket untuk key ini. Key dan pengaturan aplikasimu tetap sama, langsung aktif lagi.</blockquote>`, `⌛ <b>Free trial ended</b>\n\nKey <code>${esc(keyPrefix)}…</code> has stopped.\n\n<blockquote>Liked it? Buy a plan for this key. The key and your app settings stay the same and switch right back on.</blockquote>`);
 }
 
 // ── Orders ──────────────────────────────────────────────────────────────────
@@ -182,7 +191,7 @@ export async function approveOrder(deps: BotDeps, orderId: string, adminId: numb
 export async function rejectOrder(deps: BotDeps, orderId: string, reason: string, adminId: number): Promise<boolean> {
   const order = await deps.store.closeOrder(orderId, ["awaiting_review", "fulfilling", "awaiting_payment"], "rejected", adminId);
   if (order === null) return false;
-  await deliver(deps, order.telegramId, `${E.reject} <b>Pesanan ditolak</b>\n<code>${esc(order.id)}</code>\n\n${E.info} Alasan: ${esc(reason)}`, [[{ text: "🛒 Pesan lagi", callback_data: `b:pkg:${order.packageId}`, style: "success" }, { text: "🆘 Bantuan", callback_data: "h:help" }]]);
+  await deliver(deps, order.telegramId, () => [`${E.reject} <b>${t("Pesanan ditolak", "Order rejected")}</b>\n<code>${esc(order.id)}</code>\n\n${E.info} ${t("Alasan", "Reason")}: ${esc(reason)}`, [[{ text: t("🛒 Pesan lagi", "🛒 Order again"), callback_data: `b:pkg:${order.packageId}`, style: "success" }, { text: t("🆘 Bantuan", "🆘 Help"), callback_data: "h:help" }]]] as const);
   return true;
 }
 
@@ -203,7 +212,7 @@ export const MAX_TICKET_TEXT = 3_000;
 export async function replyTicket(deps: BotDeps, ticketId: string, body: string, adminId: number): Promise<"sent" | "undelivered" | "closed"> {
   const telegramId = await deps.shop.adminMessage(ticketId, adminId, body);
   if (telegramId === null) return "closed";
-  const sent = await deliver(deps, telegramId, `${E.help} <b>Balasan admin</b> · tiket <code>${esc(ticketId)}</code>\n\n<blockquote>${esc(body)}</blockquote>`, [[{ text: "↩️ Balas", callback_data: "h:write", style: "primary" }, { text: "✅ Sudah beres", callback_data: `h:done:${ticketId}` }]]);
+  const sent = await deliver(deps, telegramId, () => [`${E.help} <b>${t("Balasan admin", "Admin reply")}</b> · ${t("tiket", "ticket")} <code>${esc(ticketId)}</code>\n\n<blockquote>${esc(body)}</blockquote>`, [[{ text: t("↩️ Balas", "↩️ Reply"), callback_data: "h:write", style: "primary" }, { text: t("✅ Sudah beres", "✅ Solved"), callback_data: `h:done:${ticketId}` }]]] as const);
   return sent ? "sent" : "undelivered";
 }
 
@@ -217,7 +226,7 @@ export async function replyTicket(deps: BotDeps, ticketId: string, body: string,
 export async function closeTicket(deps: BotDeps, ticketId: string): Promise<boolean> {
   const telegramId = await deps.shop.closeTicket(ticketId);
   if (telegramId === null) return false;
-  await deliver(deps, telegramId, `${E.ok} Tiket <code>${esc(ticketId)}</code> ditutup admin. Masih ada kendala? Tulis pesan baru kapan saja.`, [[{ text: "🆘 Bantuan", callback_data: "h:help" }]]);
+  await deliver(deps, telegramId, () => [t(`${E.ok} Tiket <code>${esc(ticketId)}</code> ditutup admin. Masih ada kendala? Tulis pesan baru kapan saja.`, `${E.ok} The admin closed ticket <code>${esc(ticketId)}</code>. Still stuck? Write a new message anytime.`), [[{ text: t("🆘 Bantuan", "🆘 Help"), callback_data: "h:help" }]]] as const);
   return true;
 }
 
@@ -265,9 +274,11 @@ export async function compensate(deps: BotDeps, input: CompensationInput, onDone
   void (async () => {
     let delivered = 0;
     for (const [telegramId, hasTokenKey] of buyers) {
-      const gift = [input.days > 0 ? `<b>+${input.days} hari</b> masa aktif` : null, input.tokens > 0 && hasTokenKey ? `<b>+${tokens(input.tokens)} token</b>` : null].filter((part) => part !== null).join(" dan ");
-      const text = `${E.promo} <b>Kompensasi untuk kamu</b>\n\n<blockquote>${esc(input.message)}</blockquote>\n\n${E.ok} ${gift} sudah ditambahkan otomatis ke key kamu yang aktif.`;
-      if (await deliver(deps, telegramId, text, [[{ text: "🔑 Key saya", callback_data: "k:list", style: "primary" }]])) delivered += 1;
+      const compose = (): readonly [string, Keyboard] => {
+        const gift = [input.days > 0 ? t(`<b>+${input.days} hari</b> masa aktif`, `<b>+${input.days} days</b>`) : null, input.tokens > 0 && hasTokenKey ? `<b>+${tokens(input.tokens)} token</b>` : null].filter((part) => part !== null).join(t(" dan ", " and "));
+        return [t(`${E.promo} <b>Kompensasi untuk kamu</b>\n\n<blockquote>${esc(input.message)}</blockquote>\n\n${E.ok} ${gift} sudah ditambahkan otomatis ke key kamu yang aktif.`, `${E.promo} <b>Compensation for you</b>\n\n<blockquote>${esc(input.message)}</blockquote>\n\n${E.ok} ${gift} added automatically to your active keys.`), [[{ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list", style: "primary" }]]];
+      };
+      if (await deliver(deps, telegramId, compose)) delivered += 1;
       await Bun.sleep(40); // Stays under Telegram's limit of about 30 messages per second.
     }
     await onDone?.(delivered, buyers.size - delivered);
