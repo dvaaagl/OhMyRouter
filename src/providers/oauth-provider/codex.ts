@@ -29,7 +29,8 @@ import type { DiscoveryInput } from "../../proxy/types/request.js";
  */
 const CODEX_SURFACES: readonly Surface[] = ["openai-responses"];
 const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
-const CODEX_VERSION = "0.144.1";
+// The Codex backend unlocks models by client version; keep this at a released Codex CLI.
+const CODEX_VERSION = "0.178.0";
 const CODEX_ORIGINATOR = "pi";
 const CODEX_AUTH_PATH = "https://api.openai.com/auth";
 const CODEX_DISCOVERY_PATHS = ["/codex/models", "/models"] as const;
@@ -208,7 +209,8 @@ function normalizeCodexModels(value: unknown): readonly ProviderModel[] | null {
         canonicalId,
         displayName,
         capabilitiesOf({ surfaces: ["openai-responses"], reasoning: true, images: true, search: true }),
-        { upstreamId: id, context: { inputTokens: contextWindow, outputTokens } },
+        // Codex responses take the plain slug; a "-wm" listing name is refused there.
+        { upstreamId: canonicalId, context: { inputTokens: contextWindow, outputTokens } },
       ),
     );
   }
@@ -230,7 +232,8 @@ async function fetchCodexModelsInternal(options: {
     try {
       const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 3_000);
       const signal = options.signal === undefined ? timeoutSignal : AbortSignal.any([options.signal, timeoutSignal]);
-      const response = await fetcher(`${baseUrl}${path}`, {
+      // /codex/models answers only with the client version as a query parameter.
+      const response = await fetcher(`${baseUrl}${path}?client_version=${encodeURIComponent(options.clientVersion)}`, {
         headers: {
           authorization: `Bearer ${options.accessToken}`,
           "chatgpt-account-id": options.accountId,

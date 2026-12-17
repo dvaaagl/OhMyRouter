@@ -154,7 +154,7 @@ export function createProbeService(
       }
       let target;
       try {
-        target = adapter.resolveTarget(model, surface);
+        target = adapter.resolveTarget(modelId, surface);
       } catch (error) {
         return { ok: false, status: 400, code: "invalid_request", message: error instanceof Error ? error.message : String(error) };
       }
