@@ -1,3 +1,4 @@
+import { classicView } from "./rich-calls.js";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { createApiKeysServices } from "../src/console/services/api-keys.js";
@@ -30,7 +31,7 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}) {
       // Everyone has joined the required channels; join-gate.test.ts covers the gate itself.
       if (method === "getChatMember") return { status: "member" } as T;
-      sent.push({ method, params: { ...params } });
+      sent.push(classicView(method, params));
       return { message_id: sent.length } as T;
     },
   };

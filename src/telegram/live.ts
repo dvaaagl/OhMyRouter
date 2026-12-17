@@ -1,6 +1,6 @@
 import type { Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
-import { show, showTracked, type BotDeps, type Target } from "./context.js";
+import { editScreen, show, showTracked, type BotDeps, type Target } from "./context.js";
 import { bar, DIV, E, esc } from "./format.js";
 import { getInFlightCount } from "../runtime/in-flight.js";
 import { seconds } from "./model-status.js";
@@ -85,7 +85,7 @@ export async function startAutoRefresh(deps: BotDeps, target: Target, build: Bui
       }
       if (liveToken.get(chatId) !== token) return;
       try {
-        await deps.client.call("editMessageText", { chat_id: chatId, message_id: messageId, text: payload.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: payload.keyboard } });
+        await editScreen(deps, chatId, messageId, payload.text, payload.keyboard);
       } catch (error) {
         if (error instanceof TelegramApiError && error.message.includes("not modified")) continue;
         if (error instanceof TelegramApiError && error.retryAfterSeconds !== null) {
@@ -99,7 +99,7 @@ export async function startAutoRefresh(deps: BotDeps, target: Target, build: Bui
     liveToken.delete(chatId);
     try {
       const stopped = await build(pace.cycles, false);
-      await deps.client.call("editMessageText", { chat_id: chatId, message_id: messageId, text: stopped.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: stopped.keyboard } });
+      await editScreen(deps, chatId, messageId, stopped.text, stopped.keyboard);
     } catch {
       /* message may be gone; nothing to do */
     }

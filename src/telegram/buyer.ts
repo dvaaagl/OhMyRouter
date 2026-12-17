@@ -1,5 +1,5 @@
 import type { InlineButton, Keyboard } from "./client.js";
-import { adminIds, isPublicUrl, notifyAdmins, send, show, showRich, toast, trackScreen, type BotDeps, type Target } from "./context.js";
+import { adminIds, isPublicUrl, notifyAdmins, send, sendPhotoScreen, show, showRich, toast, trackScreen, type BotDeps, type Target } from "./context.js";
 import { L, langOf, t } from "./i18n.js";
 import { fallbackRows, richSections, type RichButton, type RichSection } from "./rich.js";
 import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, requestLimitsLine, tokens } from "./format.js";
@@ -395,17 +395,11 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
   }
   const note = (await deps.store.getSetting("payment_note")) ?? t("Scan QRIS, bayar sesuai total, lalu kirim foto bukti pembayaran ke chat ini.", "Scan the QRIS, pay the total, then send a photo of the payment proof to this chat.");
   await deps.store.setState(user.telegramId, "await_proof", { orderId: order.id });
-  const sent = await deps.client.call<{ message_id?: number } | null>("sendPhoto", {
-    chat_id: target.chatId,
-    photo: qrisFileId,
-    caption: t(
+  const sent = await sendPhotoScreen(deps, target.chatId, qrisFileId ?? "", t(
       `${E.card} <b>Scan QRIS untuk bayar</b>\n\n${E.order} Pesanan <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(order.amountIdr)}</b>\n\n<b>Cara bayar</b>\n${E.ok} Scan QR di atas dari m-banking / e-wallet (QRIS)\n${E.ok} Bayar <b>persis</b> sesuai nominal total\n${E.eyes} Kirim <b>foto bukti pembayaran</b> ke chat ini\n${E.search} Admin verifikasi, lalu key dikirim ke sini\n\n<blockquote>${E.info} ${esc(note)}</blockquote>`,
       `${E.card} <b>Scan the QRIS to pay</b>\n\n${E.order} Order <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(order.amountIdr)}</b>\n\n<b>How to pay</b>\n${E.ok} Scan the QR above in your banking or e-wallet app (QRIS)\n${E.ok} Pay the <b>exact</b> total\n${E.eyes} Send a <b>photo of the payment proof</b> to this chat\n${E.search} The admin verifies it, then your key arrives here\n\n<blockquote>${E.info} ${esc(note)}</blockquote>`,
-    ),
-    parse_mode: "HTML",
-    reply_markup: { inline_keyboard: [[copyAmount], [cancelRow]] },
-  });
-  await trackScreen(deps, target, sent?.message_id ?? null);
+  ), [[copyAmount], [cancelRow]]);
+  await trackScreen(deps, target, sent);
 }
 
 async function showKeys(deps: BotDeps, target: Target, telegramId: number): Promise<void> {
@@ -816,13 +810,7 @@ export async function handleBuyerState(deps: BotDeps, user: BotUser, message: Te
       }
       await showOrder(deps, target, order);
       for (const adminId of await adminIds(deps)) {
-        await deps.client.call("sendPhoto", {
-          chat_id: adminId,
-          photo,
-          caption: `${E.order} <b>Bukti pembayaran baru</b>\n\n<code>${esc(order.id)}</code>\n👤 ${esc(user.firstName)} ${user.username === null ? "" : `@${esc(user.username)}`} (<code>${user.telegramId}</code>)\n📦 ${esc(order.packageName)}${order.renewApiKeyId === null ? "" : " · perpanjangan"}\n${E.money} <b>${idr(order.amountIdr)}</b>${order.promoCode === null ? "" : `\n🎟 ${esc(order.promoCode)}`}`,
-          parse_mode: "HTML",
-          reply_markup: { inline_keyboard: [[{ text: "✅ Setujui", callback_data: `a:ok:${order.id}`, style: "success" }, { text: "❌ Tolak", callback_data: `a:no:${order.id}`, style: "danger" }], [{ text: "👤 Lihat pembeli", callback_data: `a:u:${user.telegramId}` }]] },
-        }).catch((error: unknown) => console.warn(`[telegram] proof forward failed: ${String(error)}`));
+        await sendPhotoScreen(deps, adminId, photo, `${E.order} <b>Bukti pembayaran baru</b>\n\n<code>${esc(order.id)}</code>\n👤 ${esc(user.firstName)} ${user.username === null ? "" : `@${esc(user.username)}`} (<code>${user.telegramId}</code>)\n📦 ${esc(order.packageName)}${order.renewApiKeyId === null ? "" : " · perpanjangan"}\n${E.money} <b>${idr(order.amountIdr)}</b>${order.promoCode === null ? "" : `\n🎟 ${esc(order.promoCode)}`}`, [[{ text: "✅ Setujui", callback_data: `a:ok:${order.id}`, style: "success" }, { text: "❌ Tolak", callback_data: `a:no:${order.id}`, style: "danger" }], [{ text: "👤 Lihat pembeli", callback_data: `a:u:${user.telegramId}` }]]).catch((error: unknown) => console.warn(`[telegram] proof forward failed: ${String(error)}`));
       }
       return true;
     }

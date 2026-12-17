@@ -30,6 +30,20 @@ export function plainLabel(text: string): string {
   return LEADING.exec(text)?.[2] ?? text;
 }
 
+/**
+ * A button label as rich-message HTML: a known leading emoji becomes its animated custom emoji.
+ *
+ * @param text Plain label.
+ * @returns Escaped HTML label.
+ */
+export function richLabel(text: string): string {
+  const escape = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const match = LEADING.exec(text);
+  const icon = match?.[1] === undefined ? undefined : ICONS.get(bare(match[1]));
+  if (match === null || icon === undefined || icon === "") return escape(text);
+  return `<tg-emoji emoji-id="${icon}">${match[1]}</tg-emoji> ${escape(match[2] ?? "")}`;
+}
+
 type Markup = Readonly<Record<string, unknown>>;
 
 /** Moves each known leading emoji into an animated icon. Returns null when nothing changed. */

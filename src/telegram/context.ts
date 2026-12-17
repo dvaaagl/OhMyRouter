@@ -7,6 +7,8 @@ import type { StoreRepository } from "./store.js";
 import type { AbuseService } from "../console/services/abuse.js";
 import type { SaweriaConfig } from "./saweria.js";
 import { langOf, withLang } from "./i18n.js";
+import { richLabel } from "./button-icons.js";
+import { classicToRich, keyboardHtml } from "./rich.js";
 
 /** The API key operations the bot needs; implemented by the console API key service. */
 export interface BotKeyPort {
@@ -82,6 +84,13 @@ export async function send(deps: BotDeps, chatId: number, text: string, keyboard
 }
 
 async function sendTracked(deps: BotDeps, chatId: number, text: string, keyboard?: Keyboard): Promise<number | null> {
+  // Buttons float inside a rich message; the classic layout is the fallback.
+  try {
+    const sent = await deps.client.call<{ message_id?: number } | null>("sendRichMessage", { chat_id: chatId, rich_message: richOf(text, keyboard ?? []) });
+    return sent?.message_id ?? null;
+  } catch (error) {
+    if (!richRefused(error)) throw error;
+  }
   const sent = await deps.client.call<{ message_id?: number } | null>("sendMessage", {
     chat_id: chatId,
     text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text,
@@ -90,6 +99,49 @@ async function sendTracked(deps: BotDeps, chatId: number, text: string, keyboard
     ...(keyboard === undefined ? {} : { reply_markup: { inline_keyboard: keyboard } }),
   });
   return sent?.message_id ?? null;
+}
+
+const RICH_LIMIT = 32_000;
+
+/** A classic HTML screen as a rich message with its buttons inside. */
+export function richOf(text: string, keyboard: Keyboard, extra = ""): { html: string } {
+  const body = classicToRich(text);
+  return { html: `${extra}${body.length > RICH_LIMIT ? body.slice(0, RICH_LIMIT) : body}${keyboardHtml(keyboard, richLabel)}` };
+}
+
+/** True when Telegram refused the rich form itself, so the classic form is worth a try. */
+function richRefused(error: unknown): boolean {
+  if (!(error instanceof TelegramApiError)) return false;
+  if (error.retryAfterSeconds !== null) return false;
+  return !/blocked by the user|chat not found|user is deactivated|bot was kicked/i.test(error.message);
+}
+
+/**
+ * Edits a screen in place with its buttons inside the message, falling back to a classic edit.
+ *
+ * @param deps Bot dependencies.
+ * @param chatId Chat.
+ * @param messageId Message to edit.
+ * @param text Classic HTML text.
+ * @param keyboard Buttons.
+ * @returns Resolves once edited; throws like editMessageText.
+ */
+export async function editScreen(deps: BotDeps, chatId: number, messageId: number, text: string, keyboard: Keyboard): Promise<void> {
+  try {
+    await deps.client.call("editMessageText", { chat_id: chatId, message_id: messageId, rich_message: richOf(text, keyboard) });
+    return;
+  } catch (error) {
+    if (error instanceof TelegramApiError && error.message.includes("not modified")) throw error;
+    if (!richRefused(error)) throw error;
+  }
+  await deps.client.call("editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text,
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: keyboard },
+  });
 }
 
 /**
@@ -134,14 +186,7 @@ export async function show(deps: BotDeps, target: Target, text: string, keyboard
 export async function showTracked(deps: BotDeps, target: Target, text: string, keyboard: Keyboard): Promise<number | null> {
   if (target.messageId !== null) {
     try {
-      await deps.client.call("editMessageText", {
-        chat_id: target.chatId,
-        message_id: target.messageId,
-        text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_markup: { inline_keyboard: keyboard },
-      });
+      await editScreen(deps, target.chatId, target.messageId, text, keyboard);
       return keepScreen(deps, target.chatId, target.messageId);
     } catch (error) {
       if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return keepScreen(deps, target.chatId, target.messageId);
@@ -227,20 +272,21 @@ export interface RichScreen {
  */
 export async function showRich(deps: BotDeps, target: Target, screen: RichScreen, keyboard: Keyboard): Promise<number | null> {
   const banner = screen.bannerPhoto ?? null;
+  // Every button floats inside the message; nothing hangs under it.
+  const html = `${screen.html}${keyboardHtml(keyboard, richLabel)}`;
   const rich = banner === null
-    ? { html: screen.html }
-    : { html: `<img src="tg://photo?id=banner"/>${screen.html}`, media: [{ id: "banner", media: { type: "photo", media: banner } }] };
-  const markup = { inline_keyboard: keyboard };
+    ? { html }
+    : { html: `<img src="tg://photo?id=banner"/>${html}`, media: [{ id: "banner", media: { type: "photo", media: banner } }] };
   if (target.messageId !== null) {
     try {
-      await deps.client.call("editMessageText", { chat_id: target.chatId, message_id: target.messageId, rich_message: rich, reply_markup: markup });
+      await deps.client.call("editMessageText", { chat_id: target.chatId, message_id: target.messageId, rich_message: rich });
       return keepScreen(deps, target.chatId, target.messageId);
     } catch (error) {
       if (error instanceof TelegramApiError && error.message.includes("message is not modified")) return keepScreen(deps, target.chatId, target.messageId);
     }
   }
   try {
-    const sent = await deps.client.call<{ message_id?: number } | null>("sendRichMessage", { chat_id: target.chatId, rich_message: rich, reply_markup: markup });
+    const sent = await deps.client.call<{ message_id?: number } | null>("sendRichMessage", { chat_id: target.chatId, rich_message: rich });
     return replaceScreen(deps, target, sent?.message_id ?? null);
   } catch (error) {
     console.warn(`[telegram] rich message refused, using classic layout: ${String(error).slice(0, 160)}`);
@@ -278,6 +324,28 @@ export async function isAdmin(deps: BotDeps, telegramId: number): Promise<boolea
  * @param keyboard Optional keyboard.
  * @returns Resolves once all attempts finish.
  */
+/**
+ * Sends a photo with its caption and buttons as one rich message (photo on top, buttons
+ * inside), falling back to a classic photo message.
+ *
+ * @param deps Bot dependencies.
+ * @param chatId Chat.
+ * @param photo Telegram file id.
+ * @param caption Classic HTML caption.
+ * @param keyboard Buttons.
+ * @returns The message id, or null.
+ */
+export async function sendPhotoScreen(deps: BotDeps, chatId: number, photo: string, caption: string, keyboard: Keyboard): Promise<number | null> {
+  try {
+    const sent = await deps.client.call<{ message_id?: number } | null>("sendRichMessage", { chat_id: chatId, rich_message: { ...richOf(caption, keyboard, `<img src="tg://photo?id=pic"/>`), media: [{ id: "pic", media: { type: "photo", media: photo } }] } });
+    return sent?.message_id ?? null;
+  } catch (error) {
+    if (!richRefused(error)) throw error;
+  }
+  const sent = await deps.client.call<{ message_id?: number } | null>("sendPhoto", { chat_id: chatId, photo, caption, parse_mode: "HTML", reply_markup: { inline_keyboard: keyboard } });
+  return sent?.message_id ?? null;
+}
+
 export async function notifyAdmins(deps: BotDeps, text: string, keyboard?: Keyboard): Promise<void> {
   for (const id of await adminIds(deps)) {
     await send(deps, id, text, keyboard).catch((error: unknown) => console.warn(`[telegram] admin notify failed: ${String(error)}`));

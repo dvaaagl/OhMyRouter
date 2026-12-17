@@ -1,3 +1,4 @@
+import { classicView } from "./rich-calls.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
 import { createApiKeysServices } from "../src/console/services/api-keys.js";
@@ -29,7 +30,7 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
     async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}) {
       if (method === "getChatMember") return { status: "member" } as T;
       if (params.chat_id === blocked) throw new TelegramApiError(method, 403, "bot was blocked by the user", null);
-      sent.push({ method, params: { ...params } });
+      sent.push(classicView(method, params));
       return { message_id: sent.length } as T;
     },
     async download() { return new Uint8Array([0xff, 0xd8, 0xff]); },
@@ -111,7 +112,7 @@ describe.skipIf(url === undefined)("shop growth features against PostgreSQL", ()
     const NEWBIE = 777_000_111;
     const before = sent.length;
     await text(NEWBIE, "/start");
-    const picker = sent.slice(before).find((entry) => entry.method === "sendRichMessage" && entry.params.chat_id === NEWBIE);
+    const picker = sent.slice(before).find((entry) => entry.params.rich_message !== undefined && entry.params.chat_id === NEWBIE);
     expect(String(picker?.params.rich_message?.html)).toContain('data="l:en"');
     expect(sent.slice(before).some((entry) => entry.method === "deleteMessage" && entry.params.chat_id === NEWBIE)).toBe(true);
     await press(NEWBIE, "l:en");

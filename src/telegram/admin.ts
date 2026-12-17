@@ -1,6 +1,6 @@
 import type { InlineButton, Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
-import { adminIds, send, sendInLang, show, toast, type BotDeps, type Target } from "./context.js";
+import { adminIds, send, sendInLang, sendPhotoScreen, show, toast, trackScreen, type BotDeps, type Target } from "./context.js";
 import { t } from "./i18n.js";
 import { bar, dateTime, DIV, E, esc, idr, parseIdr, requestLimitsLine, tokens } from "./format.js";
 import type { TelegramMessage } from "./buyer.js";
@@ -171,7 +171,7 @@ async function showOrderReview(deps: BotDeps, target: Target, orderId: string): 
   const order = await deps.store.getOrder(orderId);
   if (order === null) return show(deps, target, "Pesanan tidak ditemukan.", [[ORDERS]]);
   if (order.proofFileId !== null && order.proofFileId !== "free-promo") {
-    await deps.client.call("sendPhoto", { chat_id: target.chatId, photo: order.proofFileId, caption: orderCaption(order), parse_mode: "HTML", reply_markup: { inline_keyboard: reviewButtons(order) } });
+    await trackScreen(deps, target, await sendPhotoScreen(deps, target.chatId, order.proofFileId, orderCaption(order), reviewButtons(order)));
     return;
   }
   await show(deps, target, orderCaption(order), reviewButtons(order));

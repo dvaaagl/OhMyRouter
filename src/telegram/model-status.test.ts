@@ -61,14 +61,14 @@ test("the status board renders for buyers and admins", async () => {
   const { deps, calls } = fakeDeps([sample()]);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, false);
-  expect(calls[0]?.params.text).toContain("🟢  <code>a</code> · 4.2M  <b>1/1</b> ok · p50 2.0s\n⚪️  <code>b</code>");
-  expect(calls[0]?.params.text).not.toContain("TTFT");
-  expect(calls[1]?.params.text).toContain("TTFT 500ms · p95 2.0s · 20 tok/s");
+  expect(calls[0]?.params.rich_message.html).toContain("🟢  <code>a</code> · 4.2M  <b>1/1</b> ok · p50 2.0s<br/>⚪️  <code>b</code>");
+  expect(calls[0]?.params.rich_message.html).not.toContain("TTFT");
+  expect(calls[1]?.params.rich_message.html).toContain("TTFT 500ms · p95 2.0s · 20 tok/s");
 });
 
 test("a buyer's live usage only reads that buyer's keys", async () => {
   const { deps, calls, queries } = fakeDeps([sample({ model: "<x>" })]);
   await showBuyerUsage(deps, { chatId: 1, messageId: 5 }, 42, false);
   expect(queries[0]?.apiKeyIds).toEqual(["mine"]);
-  expect(calls[0]?.params.text).toContain("&lt;x&gt;");
+  expect(calls[0]?.params.rich_message.html).toContain("&lt;x&gt;");
 });

@@ -63,3 +63,93 @@ export function fallbackRows(sections: readonly RichSection[]): Keyboard {
       : [section.buttons.map((button): InlineButton => ({ text: button.text, ...(button.url !== undefined ? { url: button.url } : { callback_data: button.data ?? "m:home" }), ...(button.style === undefined ? {} : { style: button.style }) }))],
   );
 }
+
+const attr = (value: string): string => esc(value).replaceAll('"', "&quot;");
+
+/**
+ * Renders a classic inline keyboard as centred button rows inside a rich message, so the
+ * buttons sit in the message instead of hanging under it.
+ *
+ * @param keyboard Inline keyboard rows.
+ * @param iconOf Turns a label's leading emoji into custom-emoji HTML, when one is known.
+ * @returns Rich HTML, empty when there are no buttons.
+ */
+export function keyboardHtml(keyboard: Keyboard, iconOf: (label: string) => string = esc): string {
+  return keyboard
+    .filter((row) => row.length > 0)
+    .map((row) => `<tg-button-row align="center">${row.slice(0, 8).map((button) => {
+      const style = button.style === undefined ? "" : ` style="${button.style}"`;
+      const label = iconOf(button.text);
+      if (button.url !== undefined) return `<tg-button type="url" url="${attr(button.url)}"${style}>${label}</tg-button>`;
+      if (button.copy_text !== undefined) return `<tg-button type="copy_text" text="${attr(button.copy_text.text)}"${style}>${label}</tg-button>`;
+      return `<tg-button type="callback_data" data="${attr(button.callback_data ?? "m:home")}"${style}>${label}</tg-button>`;
+    }).join("")}</tg-button-row>`)
+    .join("");
+}
+
+const DIVIDER = /^[━─—-]{6,}$/u;
+const BULLET = /^(?:•|·|-|▫️|▪️)\s+/u;
+const LEAD = String.raw`(?:<tg-emoji[^>]*>[^<]*</tg-emoji>|\p{Extended_Pictographic}️?)\s*`;
+const TITLE = new RegExp(String.raw`^(?:${LEAD})?<b>[^<]+(?:<tg-emoji[^>]*>[^<]*</tg-emoji>[^<]*)*</b>(?:\s*${LEAD})?$`, "u");
+
+function paragraphs(text: string, top: boolean): string {
+  const out: string[] = [];
+  let first = top;
+  for (const block of text.split(/\n{2,}/)) {
+    const lines = block.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim() !== "");
+    if (lines.length === 0) continue;
+    let buffer: string[] = [];
+    let bullets: string[] = [];
+    const flush = (): void => {
+      if (buffer.length > 0) out.push(`<p>${buffer.join("<br/>")}</p>`);
+      if (bullets.length > 0) out.push(`<ul>${bullets.map((item) => `<li>${item}</li>`).join("")}</ul>`);
+      buffer = [];
+      bullets = [];
+    };
+    for (const line of lines) {
+      if (DIVIDER.test(line.trim())) {
+        flush();
+        out.push("<hr/>");
+      } else if (first && TITLE.test(line.trim())) {
+        // The opening bold line becomes the screen's heading.
+        flush();
+        out.push(`<h3>${line.trim().replace(/<\/?b>/g, "")}</h3>`);
+      } else if (BULLET.test(line.trim())) {
+        if (buffer.length > 0) {
+          out.push(`<p>${buffer.join("<br/>")}</p>`);
+          buffer = [];
+        }
+        bullets.push(line.trim().replace(BULLET, ""));
+      } else {
+        if (bullets.length > 0) flush();
+        buffer.push(line);
+      }
+      first = false;
+    }
+    flush();
+  }
+  return out.join("");
+}
+
+/**
+ * Turns a classic Telegram HTML message (lines split by newlines) into rich-message HTML:
+ * paragraphs, bullet lists, dividers, quotes and an opening heading.
+ *
+ * @param text Classic HTML text.
+ * @returns Rich HTML.
+ */
+export function classicToRich(text: string): string {
+  const parts: string[] = [];
+  const block = /<(blockquote|pre)(\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+  let last = 0;
+  let top = true;
+  for (let match = block.exec(text); match !== null; match = block.exec(text)) {
+    parts.push(paragraphs(text.slice(last, match.index), top));
+    top = false;
+    const [, tag, attrs = "", inner = ""] = match;
+    parts.push(tag === "pre" ? match[0] : `<blockquote${attrs}>${paragraphs(inner, false) || "<p></p>"}</blockquote>`);
+    last = match.index + match[0].length;
+  }
+  parts.push(paragraphs(text.slice(last), top));
+  return parts.join("");
+}
