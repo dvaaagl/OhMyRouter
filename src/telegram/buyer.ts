@@ -73,8 +73,22 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
     ...(open === null ? [] : [`${E.order} Pesanan <code>${esc(open.id)}</code>\n${ORDER_STATUS[open.status]}`]),
   ];
   const offer = `${offerLine(packages)}\n${E.brain} <b>${models.length}</b> model dari <b>${providerCount}</b> provider, satu API key\n${E.bolt} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b>`;
+  const cheapest = [...packages].filter((pkg) => pkg.active && pkg.priceIdr > 0).sort((left, right) => left.priceIdr - right.priceIdr)[0];
+  const from = cheapest === undefined ? "" : `${E.fire} Mulai <b>${idr(cheapest.priceIdr)}</b>${cheapest.activeDays === 1 ? "/hari" : ` untuk ${cheapest.activeDays} hari`}`;
+  // Every bullet leads with a Premium custom emoji, so the intro animates for Premium buyers
+  // and falls back to the plain emoji for everyone else.
+  const pitch = [
+    `${E.spark} <b>Satu API key, puluhan model AI.</b>`,
+    `Satu endpoint yang langsung jalan di SDK <b>OpenAI</b> &amp; <b>Anthropic</b>.`,
+    "",
+    `${E.infinity} <b>Unlimited</b> — pakai sepuasnya sampai masa aktif habis`,
+    `${E.rocket} Cukup ganti base URL + key, kodemu langsung jalan`,
+    `${E.brain} <b>${models.length}</b> model dari <b>${providerCount}</b> provider di satu tempat`,
+    `${E.card} Bayar QRIS, key dikirim ke chat ini`,
+    `${E.key} Cek pemakaian, kelola &amp; perpanjang key dari sini`,
+  ].join("\n");
   const body = account.length === 0
-    ? `${head}\n\n<blockquote>${offer}</blockquote>\n\n<b>Mulai dalam 3 langkah</b>\n${E.buy} 1. ${canTry ? "Klaim free trial atau pilih paket" : "Pilih paket dan bayar lewat QRIS"}\n${E.key} 2. API key dikirim ke chat ini\n${E.rocket} 3. Ganti base URL dan key di aplikasimu`
+    ? `${head}\n\n<blockquote>${pitch}</blockquote>${from === "" ? "" : `\n\n${from}`}\n${E.buy} ${canTry ? "Klaim free trial atau tekan <b>Beli paket</b>" : "Tekan <b>Beli paket</b> untuk mulai"}`
     : `${head}\n\n<blockquote>${account.join("\n")}</blockquote>\n\n${offer}`;
   await show(deps, target, body, [
     ...(open === null ? [] : [[{ text: "➡️ Lanjutkan pesanan", callback_data: `o:show:${open.id}`, style: "primary" as const }]]),

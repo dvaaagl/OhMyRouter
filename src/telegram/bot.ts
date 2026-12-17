@@ -496,8 +496,8 @@ export function createTelegramRuntime(input: {
     for (const id of await adminIds(deps)) {
       await client.call("setMyCommands", { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: id } }).catch(() => undefined);
     }
-    await client.call("setMyShortDescription", { short_description: "Satu API key untuk banyak model AI — paket unlimited & per token, kompatibel OpenAI & Anthropic, bayar QRIS." });
-    await client.call("setMyDescription", { description: "Oh My Omop — Router Gateway\n\nSatu API key untuk puluhan model AI dari banyak provider, lewat satu endpoint yang kompatibel OpenAI & Anthropic.\n\n♾ Paket unlimited — bebas pakai sampai masa aktif habis\n🎟 Paket per token — beli saldo, isi ulang kapan saja\n⚡ Ganti base URL + key, kodemu langsung jalan\n💳 Bayar QRIS, key dikirim otomatis ke chat\n🔑 Kelola & perpanjang key langsung dari sini\n\nTekan Mulai untuk melihat paket." });
+    await client.call("setMyShortDescription", { short_description: "Satu API key untuk puluhan model AI. Unlimited mulai Rp5.000, kompatibel OpenAI & Anthropic, bayar QRIS." });
+    await client.call("setMyDescription", { description: "Oh My Omop — Router Gateway\n\nSatu API key, puluhan model AI. Satu endpoint yang langsung jalan di SDK OpenAI & Anthropic.\n\n♾️ Unlimited — pakai sepuasnya sampai masa aktif habis\n⚡️ Cukup ganti base URL + key, kodemu langsung jalan\n🧠 Semua model di satu tempat, tanpa ganti-ganti akun\n💳 Bayar QRIS, key dikirim ke chat ini\n🔑 Cek pemakaian, kelola & perpanjang key dari sini\n\nMulai Rp5.000/hari. Tekan Mulai untuk lihat paket." });
     if (isPublicUrl(deps.config.publicOrigin)) {
       await client.call("setChatMenuButton", { menu_button: { type: "web_app", text: "Website", web_app: { url: deps.config.publicOrigin } } });
     }
