@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Inter, self-hosted (SIL OFL 1.1, see /fonts/inter-OFL.txt): no third-party request before first paint. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/inter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --dur-micro: 150ms;
@@ -683,10 +693,11 @@ html[data-glass-enabled="true"][data-glass-depth="2"] .glass-2 {
   backdrop-filter: none;
 }
 
+/* Resource tiles sit inside the System Overview pane: a flat well, so the pane stays the only raised layer. */
 .health-card-resource {
-  border: 1px solid var(--inner-border);
-  background: var(--surface-2);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--page-bg) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-1) 8%, transparent);
+  background: color-mix(in srgb, var(--text-1) 3%, transparent);
+  box-shadow: none;
 }
 
 .health-resource-grid {
@@ -718,7 +729,7 @@ html[data-glass-enabled="true"][data-glass-depth="2"] .glass-2 {
 
 /* flat like Active Keys Limit — no hover */
 .health-card-resource:hover {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text-1) 5%, transparent);
 }
 
 .health-card .health-stat-card {
@@ -1021,8 +1032,8 @@ html[data-theme-wipe]::view-transition-new(root) {
   --lg-rim: rgba(255, 255, 255, 0.82);
   --lg-spec: #ffffff;
   --lg-shade: rgba(30, 41, 59, 0.07);
-  --lg-blur: 22px;
-  --lg-blur-2: 30px;
+  --lg-blur: 16px;
+  --lg-blur-2: 20px;
   --lg-sat: 1.8;
   --lg-select: rgba(79, 70, 229, 0.2);
 
@@ -1514,7 +1525,6 @@ html.dark[data-palette="neon"] nav a[data-active="true"] svg {
 /* ── Graphite ───────────────────────────────────────────────────────────── */
 html[data-palette="graphite"]:not(.dark) {
   --accent-2: var(--accent-fill);
-  --ambient-drift: none;
   --page-bg: #ececee;
   --lg-ambient:
     radial-gradient(64rem 46rem at 0% -10%, rgba(255, 255, 255, 0.9), transparent 62%),
@@ -1530,7 +1540,6 @@ html[data-palette="graphite"]:not(.dark) {
 }
 html.dark[data-palette="graphite"] {
   --accent-2: var(--accent-fill);
-  --ambient-drift: none;
   --page-bg: #050505;
   --lg-ambient:
     radial-gradient(62rem 44rem at 4% -10%, rgba(255, 255, 255, 0.07), transparent 62%),
@@ -1614,21 +1623,16 @@ html[data-palette="graphite"] .page-title {
   filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 40%, transparent));
 }
 
-/* The ambient light drifts very slowly, so the glass feels alive without drawing the eye. */
-:root {
-  --ambient-drift: ambient-drift 42s ease-in-out infinite alternate;
-}
-@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
-  body::before {
-    inset: -14%;
-    animation: var(--ambient-drift);
-    will-change: transform;
-  }
-}
-@keyframes ambient-drift {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(4%, -3%, 0) scale(1.06); }
-  100% { transform: translate3d(-3%, 4%, 0) scale(1.03); }
+/* The ambient light stays still: a moving backdrop makes every glass pane re-blur on every frame.
+   A pane inside another pane is already over a blurred backdrop, so it skips its own blur. */
+:is(.card-solid, .glass, .card-elevated, .glass-2) :is(.card-solid, .glass, .card-elevated, .glass-2) {
+  /* !important: the glass-depth rules above are more specific, and this must win over all of them.
+     A tile inside a pane is a flat well, not a second pane: no blur, no sheen, no drop shadow. */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--text-1) 3.5%, transparent) !important;
+  border-color: color-mix(in srgb, var(--text-1) 8%, transparent) !important;
+  box-shadow: none !important;
 }
 
 /* Picking a theme: the new colors spread in a circle from the click. */

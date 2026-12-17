@@ -353,9 +353,7 @@ export function OverviewPage() {
                 <span className="overview-card-primary-value">{isFetching && !data ? "…" : requestP95Label}</span>
                 <span className="overview-card-primary-label">p95 latency</span>
               </div>
-              <p className="overview-card-summary mt-2">Avg {isFetching && !data ? "…" : requestAverages} · tail gap {isFetching && !data ? "…" : formatDuration(requestTailGapMs)}
-lower is better · 24h window
-Requests {totals.requests.toLocaleString()} · errors {totals.errors.toLocaleString()}</p>
+              <p className="overview-card-summary mt-2">Avg {isFetching && !data ? "…" : requestAverages} · tail gap {isFetching && !data ? "…" : formatDuration(requestTailGapMs)}{" · "}lower is better · 24h window{" · "}Requests {totals.requests.toLocaleString()} · errors {totals.errors.toLocaleString()}</p>
               <div className="overview-card-footer">
                 <div className="overview-mini-grid">
                   <div className="overview-mini">
@@ -399,9 +397,7 @@ Requests {totals.requests.toLocaleString()} · errors {totals.errors.toLocaleStr
                 <span className="overview-card-primary-value">{totalProxies}</span>
                 <span className="overview-card-primary-label">proxies</span>
               </div>
-              <p className="overview-card-summary mt-2">Socks5 {socks5Count}/{totalProxies} · WireGuard {wireguardCount} · HTTP/S {httpCount + httpsCount}
-pool split across active routes
-Active {activeProxies}/{totalProxies} · flight cap {flightCapacity}</p>
+              <p className="overview-card-summary mt-2">Socks5 {socks5Count}/{totalProxies} · WireGuard {wireguardCount} · HTTP/S {httpCount + httpsCount}{" · "}pool split across active routes{" · "}Active {activeProxies}/{totalProxies} · flight cap {flightCapacity}</p>
               <div className="overview-card-footer">
                 <div className="overview-mini-grid">
                   <div className="overview-mini">
@@ -449,9 +445,7 @@ Active {activeProxies}/{totalProxies} · flight cap {flightCapacity}</p>
                 <span className="overview-card-primary-value overview-card-primary-value-sm">{uptime}</span>
                 <span className="overview-card-primary-label">uptime</span>
               </div>
-              <p className="overview-card-summary mt-2">PID {health?.pid ?? "—"} · {health?.coreCount ?? "—"} cores · Bun {bunVersion}
-host runtime snapshot
-CPU {health ? `${cpuPercent.toFixed(1)}%` : "—"} · memory {health ? formatMemoryMb(health.memoryTotalMb) : "—"}</p>
+              <p className="overview-card-summary mt-2">PID {health?.pid ?? "—"} · {health?.coreCount ?? "—"} cores · Bun {bunVersion}{" · "}host runtime snapshot{" · "}CPU {health ? `${cpuPercent.toFixed(1)}%` : "—"} · memory {health ? formatMemoryMb(health.memoryTotalMb) : "—"}</p>
               <div className="overview-card-footer">
                 <div className="overview-mini-grid">
                   <div className="overview-mini">
