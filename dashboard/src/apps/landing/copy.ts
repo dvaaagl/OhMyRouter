@@ -42,6 +42,7 @@ export interface LandingCopy {
     readonly noteUnlimited: string;
     readonly unset: string;
   };
+  readonly features: { readonly title: string; readonly body: string; readonly compat: { readonly title: string; readonly body: string }; readonly failover: { readonly title: string; readonly body: string }; readonly stream: { readonly title: string; readonly body: string; readonly sample: string }; readonly qris: { readonly title: string; readonly body: string }; readonly telegram: { readonly title: string; readonly body: string; readonly paid: string; readonly key: string }; readonly tools: { readonly title: string; readonly body: string } };
   readonly buy: { readonly title: string; readonly body: string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
   readonly guide: {
     readonly title: string;
@@ -103,6 +104,16 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       note: "Paket unlimited bebas dipakai sampai masa aktif habis. Paket per token berhenti saat saldo habis dan bisa diisi ulang dari bot; sisa saldo tetap terbawa.",
       noteUnlimited: "Paket unlimited bebas dipakai sampai masa aktif habis, lalu bisa diperpanjang dari bot Telegram.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
+    },
+    features: {
+      title: "Semua yang kamu butuh, di satu endpoint",
+      body: "Gateway yang dibuat untuk dipakai coding tiap hari: format standar, jalur cadangan, dan pembayaran yang tidak ribet.",
+      compat: { title: "Kompatibel OpenAI dan Anthropic", body: "Chat Completions, Responses, dan Messages. Cukup ganti base URL dan API key." },
+      failover: { title: "Pindah jalur otomatis", body: "Kalau satu provider gagal, request dicoba lewat jalur lain tanpa kamu ubah apa pun." },
+      stream: { title: "Streaming real-time", body: "SSE dengan \"stream\": true, jawaban muncul sambil ditulis.", sample: "Vector database menyimpan data sebagai vektor angka supaya pencarian berdasarkan makna jadi cepat." },
+      qris: { title: "Bayar pakai QRIS", body: "Scan dari mobile banking atau e-wallet apa pun. Tanpa kartu kredit." },
+      telegram: { title: "Key dikirim lewat Telegram", body: "Beli, perpanjang, ganti, atau jeda key langsung dari chat.", paid: "Pembayaran diterima", key: "Ini API key kamu" },
+      tools: { title: "Siap untuk tool favoritmu", body: "Claude Code, Cline, OpenCode, Codex CLI, dan tool lain yang mendukung endpoint OpenAI." },
     },
     buy: {
       title: "Belinya lewat chat",
@@ -188,6 +199,16 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       note: "Unlimited packages can be used freely until they expire. Token packages stop when the balance runs out and can be topped up from the bot; leftover tokens carry over.",
       noteUnlimited: "Unlimited packages can be used freely until they expire, then renewed from the Telegram bot.",
       unset: "Buy buttons turn on once the Telegram contact is set.",
+    },
+    features: {
+      title: "Everything you need, behind one endpoint",
+      body: "A gateway built for coding every day: standard formats, fallback routes, and payment without the hassle.",
+      compat: { title: "OpenAI and Anthropic compatible", body: "Chat Completions, Responses, and Messages. Just change the base URL and API key." },
+      failover: { title: "Automatic rerouting", body: "When one provider fails, the request is retried on another route without you changing anything." },
+      stream: { title: "Real-time streaming", body: "SSE with \"stream\": true, so answers appear as they are written.", sample: "A vector database stores data as numeric vectors so searching by meaning stays fast." },
+      qris: { title: "Pay with QRIS", body: "Scan from any mobile banking or e-wallet app. No credit card." },
+      telegram: { title: "Keys arrive on Telegram", body: "Buy, renew, rotate, or pause a key right from the chat.", paid: "Payment received", key: "Here is your API key" },
+      tools: { title: "Ready for your favourite tools", body: "Claude Code, Cline, OpenCode, Codex CLI, and other tools that support OpenAI endpoints." },
     },
     buy: {
       title: "Checkout happens in chat",

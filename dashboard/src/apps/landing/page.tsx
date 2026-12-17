@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowRight, Check, Copy, Languages, Menu, Moon, Plus, Search, Send, Sun, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { ArrowRight, Check, Copy, KeyRound, Languages, Menu, Moon, QrCode, Radio, Route, Search, Send, Sun, Terminal, Waypoints, X } from "lucide-react";
 
 import { COPY, type Lang, type LandingCopy } from "./copy";
+import { useLandingMotion } from "./motion";
 import { RouterMark } from "./router-mark";
 
 type Theme = "light" | "dark";
@@ -111,7 +112,7 @@ function BuyButton({ t, botUrl, label, packageId, quiet = false, extraClass }: {
     );
   }
   return (
-    <a className={className} href={url} target="_blank" rel="noreferrer">
+    <a className={className} href={url} target="_blank" rel="noreferrer" {...(quiet ? {} : { "data-magnetic": "" })}>
       <Send size={15} aria-hidden="true" />
       {label ?? t.buyTelegram}
     </a>
@@ -180,7 +181,7 @@ function HeroVisual({ t }: { readonly t: LandingCopy }) {
   const { active, down } = useFailover(figure);
   const route = ROUTES[active] ?? ROUTES[0];
   return (
-    <figure className="flow" ref={figure}>
+    <figure className="flow" ref={figure} data-lg="" data-lg-band="34" data-spot="">
       <div className="flow-bar">
         <span className="flow-title">{v.title}</span>
         <code>POST /v1/chat/completions</code>
@@ -247,9 +248,140 @@ function HeroVisual({ t }: { readonly t: LandingCopy }) {
 function Marquee({ label }: { readonly label: string }) {
   return (
     <section className="marquee" aria-label={label}>
-      <ul className="marquee-track">
-        {MARQUEE.map((item) => <li key={item}><Plus size={14} aria-hidden="true" />{item}</li>)}
-      </ul>
+      <ul className="sr-only">{MARQUEE.map((item) => <li key={item}>{item}</li>)}</ul>
+      <div className="marquee-track" aria-hidden="true">
+        {[0, 1].map((copy) => (
+          <div key={copy} className="marquee-set">
+            {MARQUEE.map((item) => <span key={item}><Terminal size={15} />{item}</span>)}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Types a block of code out once it scrolls into view; the whole text stays readable to assistive tech. */
+function TypedCode({ text }: { readonly text: string }) {
+  const ref = useRef<HTMLPreElement | null>(null);
+  const [shown, setShown] = useState(text.length);
+  useEffect(() => {
+    const node = ref.current;
+    if (node === null || typeof IntersectionObserver !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return;
+    setShown(0);
+    let timer = 0;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      let count = 0;
+      const step = (): void => {
+        count = Math.min(text.length, count + 2);
+        setShown(count);
+        if (count < text.length) timer = window.setTimeout(step, 24);
+      };
+      step();
+    }, { threshold: 0.4 });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [text]);
+  return (
+    <pre ref={ref} tabIndex={0} aria-label={text}>
+      <code aria-hidden="true">{text.slice(0, shown)}<span className={shown < text.length ? "caret is-typing" : "caret"} /></code>
+    </pre>
+  );
+}
+
+const QR_CELLS = (() => {
+  // A fixed decorative pattern, not a payable code.
+  const cells: Array<{ readonly x: number; readonly y: number }> = [];
+  let seed = 7;
+  for (let y = 0; y < 13; y += 1) {
+    for (let x = 0; x < 13; x += 1) {
+      const finder = (x < 4 && y < 4) || (x > 8 && y < 4) || (x < 4 && y > 8);
+      seed = (seed * 9301 + 49297) % 233280;
+      if (!finder && seed / 233280 > 0.52) cells.push({ x, y });
+    }
+  }
+  return cells;
+})();
+
+function Features({ t }: { readonly t: LandingCopy }) {
+  const f = t.features;
+  const words = f.stream.sample.split(" ");
+  return (
+    <section className="section" id="fitur">
+      <div className="section-head" data-reveal=""><h2>{f.title}</h2><p className="lede">{f.body}</p></div>
+      <div className="bento">
+        <article className="tile tile-compat" data-spot="" data-reveal="" data-play="" style={{ "--i": 0 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <div className="compat-pills"><span>OpenAI</span><span>Anthropic</span></div>
+            <div className="compat-endpoint">
+              <code>POST</code>
+              <span className="compat-cycle"><code>/v1/chat/completions</code><code>/v1/responses</code><code>/v1/messages</code></span>
+            </div>
+          </div>
+          <Waypoints size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.compat.title}</h3>
+          <p>{f.compat.body}</p>
+        </article>
+        <article className="tile tile-failover" data-spot="" data-reveal="" data-play="" style={{ "--i": 1 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <div className="fo-row"><i className="fo-dot" /><i className="fo-dot" /><i className="fo-dot" /></div>
+            <div className="fo-ring" />
+          </div>
+          <Route size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.failover.title}</h3>
+          <p>{f.failover.body}</p>
+        </article>
+        <article className="tile tile-stream" data-spot="" data-reveal="" data-play="" style={{ "--i": 2 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <p className="stream-text">
+              {words.map((word, index) => <span key={`${word}-${index}`} style={{ "--w": index } as CSSProperties}>{word} </span>)}
+            </p>
+          </div>
+          <Radio size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.stream.title}</h3>
+          <p>{f.stream.body}</p>
+        </article>
+        <article className="tile tile-qris" data-spot="" data-reveal="" data-play="" style={{ "--i": 3 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <div className="qr">
+              <svg viewBox="0 0 13 13">
+                <path d="M0 0h4v4H0zM1 1v2h2V1zM9 0h4v4H9zM10 1v2h2V1zM0 9h4v4H0zM1 10v2h2v-2z" fillRule="evenodd" />
+                {QR_CELLS.map((cell) => <rect key={`${cell.x}-${cell.y}`} x={cell.x} y={cell.y} width="1" height="1" />)}
+              </svg>
+              <i className="qr-scan" />
+            </div>
+          </div>
+          <QrCode size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.qris.title}</h3>
+          <p>{f.qris.body}</p>
+        </article>
+        <article className="tile tile-telegram" data-spot="" data-reveal="" data-play="" style={{ "--i": 4 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <div className="chat">
+              <span className="bubble bubble-in"><Check size={13} />{f.telegram.paid}</span>
+              <span className="bubble bubble-in">{f.telegram.key}: <code>sk-••••••••</code></span>
+            </div>
+          </div>
+          <KeyRound size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.telegram.title}</h3>
+          <p>{f.telegram.body}</p>
+        </article>
+        <article className="tile tile-tools" data-spot="" data-reveal="" data-play="" style={{ "--i": 5 } as CSSProperties}>
+          <div className="tile-art" aria-hidden="true">
+            <div className="tool-chips">
+              {["Claude Code", "Cline", "OpenCode", "Codex CLI", "Kilo Code", "Droid"].map((name, index) => <span key={name} style={{ "--c": index } as CSSProperties}>{name}</span>)}
+            </div>
+          </div>
+          <Terminal size={18} aria-hidden="true" className="tile-icon" />
+          <h3>{f.tools.title}</h3>
+          <p>{f.tools.body}</p>
+        </article>
+      </div>
     </section>
   );
 }
@@ -285,7 +417,7 @@ function CatalogBoard({ t }: { readonly t: LandingCopy }) {
   const visible = expanded || query.trim() !== "" ? filtered : filtered.slice(0, COLLAPSED_ROWS);
 
   return (
-    <div className="board" id="model">
+    <div className="board" id="model" data-spot="" data-reveal="">
       <div className="board-head">
         <div>
           <h2 className="board-title">{t.catalog.title}</h2>
@@ -384,8 +516,8 @@ function Guide({ t }: { readonly t: LandingCopy }) {
 
   return (
     <section className="section" id="panduan">
-      <div className="section-head"><h2>{t.guide.title}</h2><p className="lede">{t.guide.body}</p></div>
-      <div className="guide-grid">
+      <div className="section-head" data-reveal=""><h2>{t.guide.title}</h2><p className="lede">{t.guide.body}</p></div>
+      <div className="guide-grid" data-reveal="">
         <div className="code-panel">
           <div className="code-bar">
             <div role="tablist" aria-label={t.nav.guide} className="code-tabs">
@@ -401,7 +533,7 @@ function Guide({ t }: { readonly t: LandingCopy }) {
           </div>
           <pre tabIndex={0}><code>{samples[tab]}</code></pre>
         </div>
-        <dl className="endpoints">
+        <dl className="endpoints" data-spot="">
           {endpoints.map((endpoint) => (
             <div key={endpoint.label}>
               <dt>{endpoint.label}</dt>
@@ -417,7 +549,7 @@ function Guide({ t }: { readonly t: LandingCopy }) {
           ))}
         </dl>
       </div>
-      <div className="claude-row">
+      <div className="claude-row" data-reveal="">
         <div>
           <h3>{t.guide.claudeTitle}</h3>
           <p>{t.guide.claudeBody}</p>
@@ -429,15 +561,27 @@ function Guide({ t }: { readonly t: LandingCopy }) {
               {copied === "claude" ? t.guide.copied : t.guide.copy}
             </button>
           </div>
-          <pre tabIndex={0}><code>{claude}</code></pre>
+          <TypedCode text={claude} />
         </div>
       </div>
     </section>
   );
 }
 
+/** Splits a headline line into words that rise in one after another. */
+function Words({ text, offset = 0 }: { readonly text: string; readonly offset?: number }) {
+  return (
+    <>
+      {text.split(" ").map((word, index) => (
+        <span key={`${word}-${index}`} className="word" style={{ "--d": offset + index } as CSSProperties}>{word}{" "}</span>
+      ))}
+    </>
+  );
+}
+
 /**
- * The public sales page: live catalog, packages, chat checkout, integration guide, and FAQ.
+ * The public sales page: router-map hero, features, live catalog, packages, chat checkout,
+ * integration guide, and FAQ, in sharp liquid glass.
  *
  * @returns The full landing page.
  */
@@ -445,10 +589,12 @@ export function LandingPage() {
   const [lang, setLang] = useState<Lang>(() => (readStored("omop.lang") === "en" ? "en" : "id"));
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === "light" ? "light" : "dark"));
   const [menuOpen, setMenuOpen] = useState(false);
+  const root = useRef<HTMLDivElement | null>(null);
   const t = COPY[lang];
   const store = useStore();
   const cheapest = store.packages[0];
   const perToken = store.packages.some((plan) => plan.kind === "token");
+  useLandingMotion(root);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -461,24 +607,24 @@ export function LandingPage() {
   }, [theme]);
 
   const navItems = [
+    { href: "#fitur", label: lang === "id" ? "Fitur" : "Features" },
     { href: "#model", label: t.nav.models },
     { href: "#harga", label: t.nav.pricing },
-    { href: "#beli", label: t.nav.buy },
     { href: "#panduan", label: t.nav.guide },
     { href: "#faq", label: t.nav.faq },
   ];
 
   return (
-    <div className="landing">
-      <div className="ambient" aria-hidden="true" />
+    <div className="landing" ref={root}>
+      <div className="ambient" aria-hidden="true"><i /><i /><i /></div>
+      <div className="grid-floor" aria-hidden="true" />
       <a className="skip-link" href="#konten">{t.a11y.skip}</a>
       <header className="site-header">
-        <div className="site-header-inner">
+        <div className="site-header-inner" data-lg="" data-lg-band="18" data-spot="">
           <a href="#konten" className="brand" aria-label="Oh My Router">
-            <RouterMark size={32} />
+            <RouterMark size={30} />
             <span className="brand-text">
               <strong>Oh My Router</strong>
-              <small>AI GATEWAY</small>
             </span>
           </a>
           <nav className={menuOpen ? "site-nav is-open" : "site-nav"}>
@@ -493,7 +639,7 @@ export function LandingPage() {
             <button type="button" className="icon-button" aria-label={theme === "dark" ? t.a11y.toLight : t.a11y.toDark} onClick={() => { const next = theme === "dark" ? "light" : "dark"; writeStored("omop.theme", next); setTheme(next); }}>
               {theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
             </button>
-            <BuyButton t={t} botUrl={store.botUrl} label="Telegram" quiet extraClass="header-cta" />
+            <BuyButton t={t} botUrl={store.botUrl} label="Telegram" extraClass="header-cta" />
             <button type="button" className="icon-button menu-toggle" aria-label={t.a11y.menu} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
               {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
             </button>
@@ -504,7 +650,10 @@ export function LandingPage() {
       <main id="konten">
         <section className="hero">
           <div className="hero-copy">
-            <h1><span>{t.heroTitle[0]}</span> <em>{t.heroTitle[1]}</em></h1>
+            <h1>
+              <span className="hero-line"><Words text={t.heroTitle[0]} /></span>
+              <span className="hero-line hero-accent"><Words text={t.heroTitle[1]} offset={2} /></span>
+            </h1>
             <p className="hero-body">{t.heroBody}</p>
             <div className="hero-actions">
               <BuyButton t={t} botUrl={store.botUrl} />
@@ -512,18 +661,22 @@ export function LandingPage() {
             </div>
             {cheapest !== undefined && <p className="hero-price">{t.heroPrice(formatIdr(cheapest.priceIdr), perToken)}</p>}
           </div>
-          <HeroVisual t={t} />
+          <div className="hero-stage" data-tilt="">
+            <HeroVisual t={t} />
+          </div>
         </section>
 
         <Marquee label={t.visual.marquee} />
 
+        <Features t={t} />
+
         <section className="section section-catalog"><CatalogBoard t={t} /></section>
 
         <section className="section" id="harga">
-          <div className="section-head"><h2>{perToken ? t.pricing.title : t.pricing.titleUnlimited}</h2><p className="lede">{t.pricing.body}</p></div>
+          <div className="section-head" data-reveal=""><h2>{perToken ? t.pricing.title : t.pricing.titleUnlimited}</h2><p className="lede">{t.pricing.body}</p></div>
           <div className="plans">
-            {store.packages.map((plan) => (
-              <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"}>
+            {store.packages.map((plan, index) => (
+              <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-spot="" data-reveal="" style={{ "--i": index } as CSSProperties}>
                 <div className="plan-top">
                   <h3>{plan.name}</h3>
                   {plan.recommended && <span className="plan-flag">{t.pricing.recommended}</span>}
@@ -542,25 +695,23 @@ export function LandingPage() {
         </section>
 
         <section className="section" id="beli">
-          <div>
-            <div className="section-head"><h2>{t.buy.title}</h2><p className="lede">{t.buy.body}</p></div>
-            <ol className="steps">
-              {t.buy.steps.map((step) => (
-                <li key={step.title}>
-                  <h3>{step.title}</h3>
-                  <p>{step.body}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
+          <div className="section-head" data-reveal=""><h2>{t.buy.title}</h2><p className="lede">{t.buy.body}</p></div>
+          <ol className="steps" data-reveal="">
+            {t.buy.steps.map((step, index) => (
+              <li key={step.title} style={{ "--i": index } as CSSProperties}>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <Guide t={t} />
 
         <section className="section" id="faq">
-          <div className="section-head"><h2>{t.faq.title}</h2></div>
+          <div className="section-head" data-reveal=""><h2>{t.faq.title}</h2></div>
           <div className="faq-grid">
-            <div className="faq-list">
+            <div className="faq-list" data-reveal="">
               {t.faq.items.map((item) => (
                 <details key={item.q}>
                   <summary>{item.q}</summary>
@@ -568,7 +719,7 @@ export function LandingPage() {
                 </details>
               ))}
             </div>
-            <div className="errors">
+            <div className="errors" data-spot="" data-reveal="">
               <h3>{t.faq.errorsTitle}</h3>
               <dl>
                 {t.faq.errors.map((item) => (
@@ -580,11 +731,13 @@ export function LandingPage() {
         </section>
 
         <section className="closing">
-          <div className="closing-card">
-            <RouterMark size={320} />
-            <h2>{t.closing.title}</h2>
-            <p>{t.closing.body}</p>
-            <BuyButton t={t} botUrl={store.botUrl} />
+          <div className="closing-stage" data-reveal="">
+            <div className="closing-logo" aria-hidden="true"><RouterMark size={420} /></div>
+            <div className="closing-card" data-lg="" data-lg-band="40" data-spot="">
+              <h2>{t.closing.title}</h2>
+              <p>{t.closing.body}</p>
+              <BuyButton t={t} botUrl={store.botUrl} />
+            </div>
           </div>
         </section>
       </main>
@@ -592,8 +745,8 @@ export function LandingPage() {
       <footer className="site-footer">
         <div className="site-footer-inner">
           <div className="brand">
-            <RouterMark size={28} />
-            <span className="brand-text"><strong>Oh My Router</strong><small>AI GATEWAY</small></span>
+            <RouterMark size={26} />
+            <span className="brand-text"><strong>Oh My Router</strong></span>
           </div>
           <p>{t.footer.tagline}</p>
           <p className="footer-rights">© {new Date().getFullYear()} {t.footer.rights}</p>
