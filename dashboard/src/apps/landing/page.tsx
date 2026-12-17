@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, ArrowUpRight, Check, Copy, Languages, Menu, Moon, Plus, Search, Send, Sun, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ArrowRight, Check, Copy, Languages, Menu, Moon, Plus, Search, Send, Sun, X } from "lucide-react";
 
-import { BrandMark } from "../../components/brand-logo";
 import { COPY, type Lang, type LandingCopy } from "./copy";
+import { RouterMark } from "./router-mark";
 
 type Theme = "light" | "dark";
 
@@ -99,9 +99,9 @@ function useCopy(): { readonly copied: string | null; readonly copy: (key: strin
   return { copied, copy };
 }
 
-function BuyButton({ t, botUrl, label, packageId, quiet = false }: { readonly t: LandingCopy; readonly botUrl: string | null; readonly label?: string; readonly packageId?: string; readonly quiet?: boolean }) {
+function BuyButton({ t, botUrl, label, packageId, quiet = false, extraClass }: { readonly t: LandingCopy; readonly botUrl: string | null; readonly label?: string; readonly packageId?: string; readonly quiet?: boolean; readonly extraClass?: string }) {
   const url = botUrl === null ? null : packageId === undefined ? botUrl : `${botUrl}?start=buy_${packageId}`;
-  const className = quiet ? "btn btn-quiet" : "btn btn-primary";
+  const className = `${quiet ? "btn btn-glass" : "btn btn-primary"}${extraClass === undefined ? "" : ` ${extraClass}`}`;
   if (url === null) {
     return (
       <button type="button" className={className} disabled title={t.buyUnset}>
@@ -120,43 +120,122 @@ function BuyButton({ t, botUrl, label, packageId, quiet = false }: { readonly t:
 
 const MARQUEE = ["OpenAI SDK", "Anthropic SDK", "Claude Code", "Codex CLI", "Cline", "OpenCode", "Factory Droid", "Hermes Agent", "Kilo Code"];
 
-/** The gateway's mechanism as one picture: requests enter one endpoint and fail over between providers. */
+const ROUTES = [
+  { tail: "H440V92H490", y: 92, name: "A" },
+  { tail: "H490", y: 200, name: "B" },
+  { tail: "H440V308H490", y: 308, name: "C" },
+] as const;
+const ROUTE_MS = 4200;
+const DOWN_MS = 1500;
+
+/**
+ * Cycles the illustrated active route so the fallback is visible: every few seconds the
+ * current provider drops, flashes as down, and traffic moves to the next one. Pauses while the
+ * figure is off screen or the tab is hidden; stays on the first route under reduced motion.
+ */
+function useFailover(target: RefObject<HTMLElement | null>): { readonly active: number; readonly down: number | null } {
+  const [state, setState] = useState<{ readonly active: number; readonly down: number | null }>({ active: 0, down: null });
+  useEffect(() => {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (reduced?.matches === true) return;
+    const node = target.current;
+    let visible = true;
+    let timer = 0;
+    let clear = 0;
+    const step = (): void => {
+      if (visible && document.visibilityState === "visible") {
+        setState((current) => ({ active: (current.active + 1) % ROUTES.length, down: current.active }));
+        window.clearTimeout(clear);
+        clear = window.setTimeout(() => setState((current) => ({ ...current, down: null })), DOWN_MS);
+      }
+      timer = window.setTimeout(step, ROUTE_MS);
+    };
+    timer = window.setTimeout(step, ROUTE_MS);
+    // Turning reduced motion on mid-visit stops the cycle and returns to the first route.
+    const onReduced = (event: MediaQueryListEvent): void => {
+      if (!event.matches) return;
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+      setState({ active: 0, down: null });
+    };
+    reduced?.addEventListener?.("change", onReduced);
+    const observer = node !== null && "IntersectionObserver" in window
+      ? new IntersectionObserver((entries) => { visible = entries.some((entry) => entry.isIntersecting); })
+      : null;
+    if (node !== null) observer?.observe(node);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+      observer?.disconnect();
+      reduced?.removeEventListener?.("change", onReduced);
+    };
+  }, [target]);
+  return state;
+}
+
+/** The gateway's mechanism as one picture: one key enters one hub and fails over between providers. */
 function HeroVisual({ t }: { readonly t: LandingCopy }) {
   const v = t.visual;
+  const figure = useRef<HTMLElement | null>(null);
+  const { active, down } = useFailover(figure);
+  const route = ROUTES[active] ?? ROUTES[0];
   return (
-    <figure className="flow">
+    <figure className="flow" ref={figure}>
       <div className="flow-bar">
         <span className="flow-title">{v.title}</span>
         <code>POST /v1/chat/completions</code>
       </div>
       <svg viewBox="0 0 640 400" role="img" aria-label={v.caption}>
+        <defs>
+          <linearGradient id="hub-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--hub-top)" />
+            <stop offset="1" stopColor="var(--hub-bottom)" />
+          </linearGradient>
+          <radialGradient id="hub-light" cx="0.5" cy="0.5" r="0.5">
+            <stop offset="0" stopColor="var(--hub-glow)" stopOpacity="0.55" />
+            <stop offset="1" stopColor="var(--hub-glow)" stopOpacity="0" />
+          </radialGradient>
+          <filter id="trail-blur" x="-20%" y="-50%" width="140%" height="200%">
+            <feGaussianBlur stdDeviation="5" />
+          </filter>
+        </defs>
+        <ellipse key={`glow-${active}`} className="flow-hub-glow" cx="320" cy="206" rx="150" ry="120" fill="url(#hub-light)" />
         <path className="flow-line" d="M150 200H238" />
-        <path className="flow-line flow-active" d="M402 200H440V92H490" />
-        <path className="flow-line flow-spare" d="M402 200H490" />
-        <path className="flow-line flow-spare" d="M402 200H440V308H490" />
-        <path className="flow-pulse" d="M150 200H402H440V92H490" />
+        {ROUTES.map((item, index) => (
+          <path key={item.name} className={index === active ? "flow-line is-live" : index === down ? "flow-line is-down" : "flow-line is-spare"} d={`M402 200${item.tail}`} />
+        ))}
+        <path key={`trail-${active}`} className="flow-pulse flow-trail" d={`M150 200H402${route.tail}`} filter="url(#trail-blur)" />
+        <path key={`pulse-${active}`} className="flow-pulse" d={`M150 200H402${route.tail}`} />
 
         <text className="flow-label" x="24" y="150">{v.clients}</text>
-        <rect className="flow-node" x="24" y="170" width="126" height="60" rx="14" />
-        <text className="flow-mono" x="87" y="206" textAnchor="middle">API key</text>
+        <rect className="flow-node" x="24" y="170" width="126" height="60" rx="16" />
+        <text className="flow-mono flow-key-label" x="87" y="206" textAnchor="middle">API key</text>
 
-        <rect className="flow-hub" x="238" y="136" width="164" height="128" rx="26" />
-        <g transform="translate(290 152) scale(.6)">
-          <path d="M30 42 V70 H56" fill="none" stroke="currentColor" strokeWidth="12" />
-          <circle cx="30" cy="27" r="15" fill="none" stroke="currentColor" strokeWidth="12" />
-          <circle cx="72" cy="70" r="17" fill="#FF5B1F" />
+        <rect key={`hub-${active}`} className={down === null ? "flow-hub" : "flow-hub is-switching"} x="238" y="128" width="164" height="144" rx="30" />
+        <path className="flow-hub-spec" d="M266 129.5H374" />
+        <g transform="translate(286 146) scale(0.3)">
+          <g fill="var(--mark)">
+            <path d="M21.86 159.14 A98 98 0 0 1 100 2 C114 2 127 4 141 8 L113 54.83 A47 47 0 0 0 58.65 122.35 Z" />
+            <path transform="matrix(0 -1 -1 0 200 200)" d="M21.86 159.14 A98 98 0 0 1 100 2 C114 2 127 4 141 8 L113 54.83 A47 47 0 0 0 58.65 122.35 Z" />
+          </g>
+          <circle fill="#00D6B0" cx="166" cy="34" r="28" />
         </g>
-        <text className="flow-hub-text" x="320" y="240" textAnchor="middle">Oh My Omop</text>
+        <text className="flow-hub-text" x="320" y="250" textAnchor="middle">Oh My Router</text>
 
-        <text className="flow-label" x="490" y="34">{v.providers}</text>
-        <rect className="flow-node is-primary" x="490" y="62" width="126" height="60" rx="14" />
-        <text className="flow-mono" x="553" y="98" textAnchor="middle">A</text>
-        <rect className="flow-node" x="490" y="170" width="126" height="60" rx="14" />
-        <text className="flow-mono" x="553" y="206" textAnchor="middle">B</text>
-        <rect className="flow-node" x="490" y="278" width="126" height="60" rx="14" />
-        <text className="flow-mono" x="553" y="314" textAnchor="middle">C</text>
+        <text className="flow-label" x="490" y="40">{v.providers}</text>
+        {ROUTES.map((item, index) => (
+          <g key={item.name} className={index === active ? "flow-provider is-live" : index === down ? "flow-provider is-down" : "flow-provider"}>
+            <rect className="flow-node" x="490" y={item.y - 30} width="126" height="60" rx="16" />
+            <circle className="flow-dot" cx="514" cy={item.y} r="6" />
+            <text className="flow-mono" x="562" y={item.y + 6} textAnchor="middle">{item.name}</text>
+          </g>
+        ))}
       </svg>
       <figcaption>
+        <span className={down === null ? "flow-status" : "flow-status is-down"}>
+          <i aria-hidden="true" />
+          {down === null ? `${v.routing}: Provider ${route.name}` : v.failover}
+        </span>
         <span className="flow-key"><i className="key-primary" />{v.primary}</span>
         <span className="flow-key"><i className="key-spare" />{v.fallback}</span>
         <span className="flow-note">{v.caption}</span>
@@ -165,56 +244,12 @@ function HeroVisual({ t }: { readonly t: LandingCopy }) {
   );
 }
 
-/**
- * Drives the page's motion through CSS variables on one frame loop: pointer position for the
- * glass sheen, and scroll position and velocity for parallax and motion blur.
- */
-function useGlassMotion(): void {
-  useEffect(() => {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const root = document.documentElement;
-    // backdrop-filter: url() only renders in Chromium; other browsers keep the plain frosted blur.
-    if ("userAgentData" in navigator) root.dataset.glassDistort = "on";
-    let frame = 0;
-    let lastY = window.scrollY;
-    let blur = 0;
-    const tick = (): void => {
-      const y = window.scrollY;
-      const target = Math.min(7, Math.abs(y - lastY) * 0.09);
-      lastY = y;
-      blur += (target - blur) * 0.22;
-      if (blur < 0.05) blur = 0;
-      root.style.setProperty("--scroll-y", String(Math.round(y)));
-      root.style.setProperty("--scroll-blur", `${blur.toFixed(2)}px`);
-      frame = blur > 0 || target > 0 ? requestAnimationFrame(tick) : 0;
-    };
-    const wake = (): void => {
-      if (frame === 0) frame = requestAnimationFrame(tick);
-    };
-    const onPointer = (event: PointerEvent): void => {
-      root.style.setProperty("--px", `${event.clientX}px`);
-      root.style.setProperty("--py", `${event.clientY}px`);
-    };
-    window.addEventListener("scroll", wake, { passive: true });
-    window.addEventListener("pointermove", onPointer, { passive: true });
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", wake);
-      window.removeEventListener("pointermove", onPointer);
-      delete root.dataset.glassDistort;
-    };
-  }, []);
-}
-
 function Marquee({ label }: { readonly label: string }) {
   return (
     <section className="marquee" aria-label={label}>
-      <ul className="sr-only">{MARQUEE.map((item) => <li key={item}>{item}</li>)}</ul>
-      <div className="marquee-track" aria-hidden="true">
-        {[...MARQUEE, ...MARQUEE].map((item, index) => (
-          <span key={`${item}-${index}`}><Plus size={14} />{item}</span>
-        ))}
-      </div>
+      <ul className="marquee-track">
+        {MARQUEE.map((item) => <li key={item}><Plus size={14} aria-hidden="true" />{item}</li>)}
+      </ul>
     </section>
   );
 }
@@ -267,7 +302,7 @@ function CatalogBoard({ t }: { readonly t: LandingCopy }) {
       {state.status === "error" && (
         <div className="board-state" role="alert">
           <p>{t.catalog.error}</p>
-          <button type="button" className="btn btn-quiet btn-small" onClick={() => setAttempt((value) => value + 1)}>{t.catalog.retry}</button>
+          <button type="button" className="btn btn-glass btn-small" onClick={() => setAttempt((value) => value + 1)}>{t.catalog.retry}</button>
         </div>
       )}
       {state.status === "ready" && entries.length === 0 && <p className="board-state">{t.catalog.empty}</p>}
@@ -413,7 +448,7 @@ export function LandingPage() {
   const t = COPY[lang];
   const store = useStore();
   const cheapest = store.packages[0];
-  useGlassMotion();
+  const perToken = store.packages.some((plan) => plan.kind === "token");
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -422,7 +457,7 @@ export function LandingPage() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0c0d0f" : "#f5f4ef");
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", theme === "dark" ? "#05060a" : "#e4eaf4");
   }, [theme]);
 
   const navItems = [
@@ -435,22 +470,15 @@ export function LandingPage() {
 
   return (
     <div className="landing">
-      <div className="ambient" aria-hidden="true"><i /><i /><i /></div>
-      <svg className="glass-defs" aria-hidden="true" focusable="false">
-        <filter id="glass-distort" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise" />
-          <feDisplacementMap in="SourceGraphic" in2="noise" scale="34" xChannelSelector="R" yChannelSelector="G" />
-          <feGaussianBlur stdDeviation="14" />
-        </filter>
-      </svg>
+      <div className="ambient" aria-hidden="true" />
       <a className="skip-link" href="#konten">{t.a11y.skip}</a>
       <header className="site-header">
         <div className="site-header-inner">
-          <a href="#konten" className="brand" aria-label="Oh My Omop">
-            <BrandMark size={34} />
+          <a href="#konten" className="brand" aria-label="Oh My Router">
+            <RouterMark size={32} />
             <span className="brand-text">
-              <strong>Oh My Omop</strong>
-              <small>ROUTER GATEWAY</small>
+              <strong>Oh My Router</strong>
+              <small>AI GATEWAY</small>
             </span>
           </a>
           <nav className={menuOpen ? "site-nav is-open" : "site-nav"}>
@@ -465,7 +493,7 @@ export function LandingPage() {
             <button type="button" className="icon-button" aria-label={theme === "dark" ? t.a11y.toLight : t.a11y.toDark} onClick={() => { const next = theme === "dark" ? "light" : "dark"; writeStored("omop.theme", next); setTheme(next); }}>
               {theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
             </button>
-            <a className="btn btn-invert header-cta" href="#harga">{t.nav.pricing}<ArrowUpRight size={15} aria-hidden="true" /></a>
+            <BuyButton t={t} botUrl={store.botUrl} label="Telegram" quiet extraClass="header-cta" />
             <button type="button" className="icon-button menu-toggle" aria-label={t.a11y.menu} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
               {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
             </button>
@@ -480,9 +508,9 @@ export function LandingPage() {
             <p className="hero-body">{t.heroBody}</p>
             <div className="hero-actions">
               <BuyButton t={t} botUrl={store.botUrl} />
-              <a className="btn btn-quiet" href="#panduan">{t.heroGuide}<ArrowRight size={15} aria-hidden="true" /></a>
+              <a className="btn btn-glass" href="#panduan">{t.heroGuide}<ArrowRight size={15} aria-hidden="true" /></a>
             </div>
-            {cheapest !== undefined && <p className="hero-price">{t.heroPrice(formatIdr(cheapest.priceIdr))}</p>}
+            {cheapest !== undefined && <p className="hero-price">{t.heroPrice(formatIdr(cheapest.priceIdr), perToken)}</p>}
           </div>
           <HeroVisual t={t} />
         </section>
@@ -492,7 +520,7 @@ export function LandingPage() {
         <section className="section section-catalog"><CatalogBoard t={t} /></section>
 
         <section className="section" id="harga">
-          <div className="section-head"><h2>{t.pricing.title}</h2><p className="lede">{t.pricing.body}</p></div>
+          <div className="section-head"><h2>{perToken ? t.pricing.title : t.pricing.titleUnlimited}</h2><p className="lede">{t.pricing.body}</p></div>
           <div className="plans">
             {store.packages.map((plan) => (
               <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"}>
@@ -510,7 +538,7 @@ export function LandingPage() {
               </article>
             ))}
           </div>
-          <p className="fineprint">{t.pricing.note}{store.botUrl === null ? ` ${t.pricing.unset}` : ""}</p>
+          <p className="fineprint">{perToken ? t.pricing.note : t.pricing.noteUnlimited}{store.botUrl === null ? ` ${t.pricing.unset}` : ""}</p>
         </section>
 
         <section className="section" id="beli">
@@ -552,17 +580,20 @@ export function LandingPage() {
         </section>
 
         <section className="closing">
-          <h2>{t.closing.title}</h2>
-          <p>{t.closing.body}</p>
-          <BuyButton t={t} botUrl={store.botUrl} />
+          <div className="closing-card">
+            <RouterMark size={320} />
+            <h2>{t.closing.title}</h2>
+            <p>{t.closing.body}</p>
+            <BuyButton t={t} botUrl={store.botUrl} />
+          </div>
         </section>
       </main>
 
       <footer className="site-footer">
         <div className="site-footer-inner">
           <div className="brand">
-            <BrandMark size={28} />
-            <span className="brand-text"><strong>Oh My Omop</strong><small>ROUTER GATEWAY</small></span>
+            <RouterMark size={28} />
+            <span className="brand-text"><strong>Oh My Router</strong><small>AI GATEWAY</small></span>
           </div>
           <p>{t.footer.tagline}</p>
           <p className="footer-rights">© {new Date().getFullYear()} {t.footer.rights}</p>

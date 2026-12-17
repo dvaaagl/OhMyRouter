@@ -1,9 +1,9 @@
 import { COPY } from "./copy";
 
 /** Public origin the landing page is indexed under. */
-export const SITE_ORIGIN = "https://omop.ai.id";
+export const SITE_ORIGIN = "https://router.ohmyomop.biz.id";
 /** Telegram bot that sells API keys. */
-export const BOT_URL = "https://t.me/router_omop_bot";
+export const BOT_URL = "https://t.me/ohmyrouter_ai";
 
 function esc(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -23,11 +23,10 @@ export function landingStaticHtml(): string {
   const faq = t.faq.items.map((item) => `<dt>${esc(item.q)}</dt><dd>${esc(item.a)}</dd>`).join("");
   const errors = t.faq.errors.map((row) => `<li><code>${esc(row.code)}</code> ${esc(row.text)}</li>`).join("");
   return `<main class="seo-static" id="konten">
-<h1>Oh My Omop Router Gateway: ${esc(t.heroTitle[0])} ${esc(t.heroTitle[1])}</h1>
+<h1>${esc(t.heroTitle[0])} ${esc(t.heroTitle[1])}</h1>
 <p>${esc(t.heroBody)}</p>
-<p>API key AI dengan paket unlimited atau per token, dibayar per paket lewat QRIS dan dikirim lewat Telegram. Satu key untuk banyak model AI dari banyak provider, dengan jalur cadangan otomatis saat satu provider gagal.</p>
 <p><a href="${BOT_URL}">${esc(t.buyTelegram)}</a> · <a href="#panduan">${esc(t.heroGuide)}</a> · <a href="/llms.txt">llms.txt</a></p>
-<section id="harga"><h2>${esc(t.pricing.title)}</h2><p>${esc(t.pricing.body)} ${esc(t.pricing.note)}</p></section>
+<section id="harga"><h2>${esc(t.pricing.titleUnlimited)}</h2><p>${esc(t.pricing.body)}</p></section>
 <section id="cara-beli"><h2>${esc(t.buy.title)}</h2><p>${esc(t.buy.body)}</p><ol>${steps}</ol></section>
 <section id="panduan"><h2>${esc(t.guide.title)}</h2><p>${esc(t.guide.body)}</p>
 <dl><dt>${esc(t.guide.baseUrl)}</dt><dd><code>${SITE_ORIGIN}/v1</code></dd><dt>${esc(t.guide.openai)}</dt><dd><code>POST /v1/chat/completions</code>, <code>POST /v1/responses</code></dd><dt>${esc(t.guide.anthropic)}</dt><dd><code>POST /v1/messages</code></dd><dt>${esc(t.guide.streaming)}</dt><dd>${esc(t.guide.streamingValue)}</dd><dt>Daftar model</dt><dd><code>GET /v1/models</code></dd></dl>
@@ -36,7 +35,7 @@ export function landingStaticHtml(): string {
 export ANTHROPIC_AUTH_TOKEN="YOUR_API_KEY"
 claude</code></pre></section>
 <section id="faq"><h2>${esc(t.faq.title)}</h2><dl>${faq}</dl><h3>${esc(t.faq.errorsTitle)}</h3><ul>${errors}</ul></section>
-<section lang="en"><h2>${esc(en.heroTitle[0])} ${esc(en.heroTitle[1])}</h2><p>${esc(en.heroBody)}</p><p>${esc(en.pricing.note)} ${esc(en.buy.body)}</p></section>
+<section lang="en"><h2>${esc(en.heroTitle[0])} ${esc(en.heroTitle[1])}</h2><p>${esc(en.heroBody)}</p><p>${esc(en.pricing.body)} ${esc(en.buy.body)}</p></section>
 <footer><p>${esc(t.footer.tagline)} © ${esc(t.footer.rights)}</p></footer>
 </main>`;
 }
@@ -50,18 +49,28 @@ claude</code></pre></section>
 export function landingJsonLd(): string {
   const t = COPY.id;
   const graph = [
-    { "@type": "Organization", "@id": `${SITE_ORIGIN}/#org`, name: "Oh My Omop", url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/favicon.webp`, sameAs: [BOT_URL] },
-    { "@type": "WebSite", "@id": `${SITE_ORIGIN}/#site`, name: "Oh My Omop Router Gateway", url: `${SITE_ORIGIN}/`, inLanguage: ["id-ID", "en"], publisher: { "@id": `${SITE_ORIGIN}/#org` } },
+    { "@type": "Organization", "@id": `${SITE_ORIGIN}/#org`, name: "Oh My Router", alternateName: "OhMyRouter", url: `${SITE_ORIGIN}/`, logo: { "@type": "ImageObject", url: `${SITE_ORIGIN}/logo-512.png`, width: 512, height: 512 }, sameAs: [BOT_URL], areaServed: "ID", contactPoint: { "@type": "ContactPoint", contactType: "sales", url: BOT_URL, availableLanguage: ["id", "en"] } },
+    { "@type": "WebSite", "@id": `${SITE_ORIGIN}/#site`, name: "Oh My Router", alternateName: ["OhMyRouter", "Oh My Router AI Gateway"], url: `${SITE_ORIGIN}/`, inLanguage: ["id-ID", "en"], publisher: { "@id": `${SITE_ORIGIN}/#org` } },
+    {
+      "@type": "WebPage",
+      "@id": `${SITE_ORIGIN}/#page`,
+      url: `${SITE_ORIGIN}/`,
+      name: "API Key AI Murah Unlimited untuk Claude Code, Cline & OpenCode | Oh My Router",
+      description: t.heroBody,
+      inLanguage: "id-ID",
+      isPartOf: { "@id": `${SITE_ORIGIN}/#site` },
+      about: { "@id": `${SITE_ORIGIN}/#api` },
+      primaryImageOfPage: `${SITE_ORIGIN}/og-image.png`,
+    },
     {
       "@type": "WebAPI",
       "@id": `${SITE_ORIGIN}/#api`,
-      name: "Oh My Omop Router Gateway API",
+      name: "Oh My Router AI Gateway API",
       description: t.heroBody,
       url: `${SITE_ORIGIN}/`,
       documentation: `${SITE_ORIGIN}/llms.txt`,
       provider: { "@id": `${SITE_ORIGIN}/#org` },
-      termsOfService: `${SITE_ORIGIN}/`,
-      keywords: "AI API gateway, OpenAI compatible API, Anthropic compatible API, API key AI, token unlimited, API per token, Claude Code, LLM router",
+      keywords: "API key AI murah, API key AI unlimited, AI API gateway Indonesia, OpenAI compatible API, Anthropic compatible API, API key Claude Code, API key Cline, API key OpenCode, token unlimited, bayar QRIS, LLM router",
     },
     {
       "@type": "FAQPage",

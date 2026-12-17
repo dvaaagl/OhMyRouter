@@ -1,4 +1,4 @@
-# Oh My Omop Router Gateway
+# Oh My Router
 # The public landing page, llms.txt and sitemap are open to every search engine and AI assistant.
 # The console, share pages and the API itself are private.
 
@@ -36,4 +36,4 @@ Allow: /v1/catalog
 Allow: /v1/store
 Disallow: /v1/
 
-Sitemap: https://omop.ai.id/sitemap.xml
+Sitemap: https://router.ohmyomop.biz.id/sitemap.xml

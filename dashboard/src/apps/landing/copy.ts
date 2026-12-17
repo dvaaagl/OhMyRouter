@@ -8,9 +8,9 @@ export interface LandingCopy {
   readonly buyUnset: string;
   readonly heroTitle: readonly [string, string];
   readonly heroBody: string;
-  readonly heroPrice: (price: string) => string;
+  readonly heroPrice: (price: string, perToken: boolean) => string;
   readonly heroGuide: string;
-  readonly visual: { readonly title: string; readonly caption: string; readonly clients: string; readonly providers: string; readonly primary: string; readonly fallback: string; readonly marquee: string };
+  readonly visual: { readonly title: string; readonly caption: string; readonly clients: string; readonly providers: string; readonly primary: string; readonly fallback: string; readonly marquee: string; readonly routing: string; readonly failover: string };
   readonly catalog: {
     readonly title: string;
     readonly body: string;
@@ -28,6 +28,7 @@ export interface LandingCopy {
   };
   readonly pricing: {
     readonly title: string;
+    readonly titleUnlimited: string;
     readonly body: string;
     readonly recommended: string;
     readonly quota: string;
@@ -38,6 +39,7 @@ export interface LandingCopy {
     readonly days: string;
     readonly parallel: string;
     readonly note: string;
+    readonly noteUnlimited: string;
     readonly unset: string;
   };
   readonly buy: { readonly title: string; readonly body: string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
@@ -67,10 +69,10 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buyTelegram: "Beli via Telegram",
     buyUnset: "Kontak Telegram belum diatur",
     heroTitle: ["Satu key.", "Banyak jalur AI."],
-    heroBody: "Oh My Omop menyatukan model dari banyak provider di satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan.",
-    heroPrice: (price) => `Mulai ${price}, unlimited atau per token`,
+    heroBody: "API key AI untuk Claude Code, Cline dan OpenCode. Oh My Router menyatukan model dari banyak provider di satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan. Kalau satu provider gagal, request pindah jalur sendiri.",
+    heroPrice: (price, perToken) => (perToken ? `Mulai ${price}, unlimited atau per token` : `Mulai ${price}, token unlimited`),
     heroGuide: "Lihat cara pakai",
-    visual: { title: "Alur request", caption: "Ilustrasi cara kerja, bukan data live", clients: "Aplikasimu", providers: "Provider", primary: "Jalur utama", fallback: "Jalur cadangan", marquee: "Tool dan format yang didukung" },
+    visual: { title: "Alur request", caption: "Ilustrasi cara kerja, bukan data live", clients: "Aplikasimu", providers: "Provider", primary: "Jalur utama", fallback: "Jalur cadangan", marquee: "Tool dan format yang didukung", routing: "Rute aktif", failover: "Provider gagal, pindah jalur" },
     catalog: {
       title: "Model yang aktif sekarang",
       body: "Daftar ini dibaca langsung dari gateway. Hanya model dari provider yang sedang aktif yang tampil.",
@@ -88,6 +90,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     },
     pricing: {
       title: "Unlimited atau per token, pilih sesukamu",
+      titleUnlimited: "Token unlimited, bayar per paket",
       body: "Bayar per paket tanpa perpanjangan otomatis. Semua paket memakai katalog model yang sama.",
       recommended: "Rekomendasi",
       quota: "Token",
@@ -98,6 +101,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       days: "hari",
       parallel: "Request paralel",
       note: "Paket unlimited bebas dipakai sampai masa aktif habis. Paket per token berhenti saat saldo habis dan bisa diisi ulang dari bot; sisa saldo tetap terbawa.",
+      noteUnlimited: "Paket unlimited bebas dipakai sampai masa aktif habis, lalu bisa diperpanjang dari bot Telegram.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
     },
     buy: {
@@ -142,7 +146,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "Satu key, siap dalam satu chat.", body: "Pilih paket, bayar, dan arahkan kodemu ke gateway." },
-    footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Omop Router Gateway" },
+    footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Router" },
     a11y: { skip: "Langsung ke konten", menu: "Menu", toLight: "Ganti ke tema terang", toDark: "Ganti ke tema gelap", lang: "Ganti bahasa ke English" },
   },
   en: {
@@ -150,10 +154,10 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buyTelegram: "Buy on Telegram",
     buyUnset: "Telegram contact not set yet",
     heroTitle: ["One key.", "Many AI routes."],
-    heroBody: "Oh My Omop brings models from many providers behind one endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running.",
-    heroPrice: (price) => `From ${price}, unlimited or pay per token`,
+    heroBody: "An AI API key for Claude Code, Cline and OpenCode. Oh My Router brings models from many providers behind one endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running. When one provider fails, the request takes another route on its own.",
+    heroPrice: (price, perToken) => (perToken ? `From ${price}, unlimited or pay per token` : `From ${price}, unlimited tokens`),
     heroGuide: "See how it works",
-    visual: { title: "Request flow", caption: "Illustration of how it works, not live data", clients: "Your app", providers: "Providers", primary: "Primary route", fallback: "Fallback route", marquee: "Supported tools and formats" },
+    visual: { title: "Request flow", caption: "Illustration of how it works, not live data", clients: "Your app", providers: "Providers", primary: "Primary route", fallback: "Fallback route", marquee: "Supported tools and formats", routing: "Active route", failover: "Provider down, rerouting" },
     catalog: {
       title: "Models live right now",
       body: "This list is read directly from the gateway. Only models from currently active providers appear.",
@@ -171,6 +175,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     },
     pricing: {
       title: "Unlimited or per token, your call",
+      titleUnlimited: "Unlimited tokens, pay per package",
       body: "Pay per package with no automatic renewal. Every package uses the same model catalog.",
       recommended: "Recommended",
       quota: "Tokens",
@@ -181,6 +186,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       days: "days",
       parallel: "Parallel requests",
       note: "Unlimited packages can be used freely until they expire. Token packages stop when the balance runs out and can be topped up from the bot; leftover tokens carry over.",
+      noteUnlimited: "Unlimited packages can be used freely until they expire, then renewed from the Telegram bot.",
       unset: "Buy buttons turn on once the Telegram contact is set.",
     },
     buy: {
@@ -225,7 +231,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "One key, ready in one chat.", body: "Pick a package, pay, and point your code at the gateway." },
-    footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Omop Router Gateway" },
+    footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Router" },
     a11y: { skip: "Skip to content", menu: "Menu", toLight: "Switch to light theme", toDark: "Switch to dark theme", lang: "Ganti bahasa ke Indonesia" },
   },
 };
