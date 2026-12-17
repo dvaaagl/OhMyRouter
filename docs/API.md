@@ -208,6 +208,9 @@ bun test src/proxy/transport/sse.test.ts src/proxy/transport/sse.test.ts src/pro
 | `GET /v1/catalog` | None | Sellable models: providers with an active account, minus disabled models. |
 | `GET /v1/store` | None | Active packages and the Telegram bot URL; the website and bot share this data. |
 | `POST /v1/payments/webhook` | `x-saweria-webhook-signature` HMAC | Payment events from `deploy/saweria-gateway`. Returns 404 until `PAYMENT_WEBHOOK_SECRET` is set. |
+| `POST /v1/payments/saweria` | `Saweria-Callback-Signature` HMAC-SHA256 with the stream key | Donations from Saweria's official webhook. Returns 404 until `SAWERIA_USERNAME` and `SAWERIA_STREAM_KEY` are set. |
+
+A Saweria donation pays the order whose code (`OM…`) is in its message, or, without a code, the only open order from the last 24 h with exactly that amount. A smaller amount moves the order to admin review. A donation for a closed order, or one that matches nothing, is reported to admins. The same donation never pays twice.
 
 A `payment.paid` event fulfils an order only when the order id, transaction id, and exact amount all match. Repeated deliveries do not create a second key. Other mismatches are escalated to admins.
 

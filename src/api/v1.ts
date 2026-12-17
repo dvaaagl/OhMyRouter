@@ -111,6 +111,8 @@ export interface PublicDependencies {
   readonly publicStore?: () => Promise<unknown>;
   /** Signed payment notifications; absent until PAYMENT_WEBHOOK_SECRET is set. */
   readonly paymentWebhook?: ((rawBody: string, signature: string | null) => Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>) | null;
+  /** Saweria's official donation webhook (Saweria → Integrasi → Webhook). */
+  readonly saweriaWebhook?: ((rawBody: string, signature: string | null) => Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>) | null;
   readonly proxy: ProxyRequestPort;
   readonly readiness: () => Promise<{ ok: boolean; reason?: string }> | { ok: boolean; reason?: string };
   readonly health?: () => unknown | Promise<unknown>;
@@ -404,6 +406,22 @@ export function createPublicRouter(deps: PublicDependencies): Elysia {
       return jsonResponse(result.body, { status: result.status, request: req });
     } catch {
       // A 5xx makes the gateway retry; nothing has been fulfilled at this point unless already recorded.
+      return errorResponse(500, "internal_error", "Unable to process the webhook.");
+    }
+  });
+  app.post("/v1/payments/saweria", async ({ request }) => {
+    if (deps.saweriaWebhook === undefined || deps.saweriaWebhook === null) return errorResponse(404, "model_not_found", "Route not found");
+    const req = request as Request;
+    const declared = Number(req.headers.get("content-length") ?? 0);
+    if (declared > 16_384) return errorResponse(413, "request_too_large", "Webhook body is too large.");
+    try {
+      const rawBody = await req.text();
+      if (rawBody.length > 16_384) return errorResponse(413, "request_too_large", "Webhook body is too large.");
+      const result = await deps.saweriaWebhook(rawBody, req.headers.get("saweria-callback-signature"));
+      return jsonResponse(result.body, { status: result.status, request: req });
+    } catch (error) {
+      console.error(`[saweria] webhook failed: ${String(error)}`);
+      // A 5xx lets Saweria retry; nothing has been fulfilled unless already recorded.
       return errorResponse(500, "internal_error", "Unable to process the webhook.");
     }
   });

@@ -11,6 +11,7 @@ import { handlePaymentWebhook } from "../src/telegram/orders.js";
 import { signBody, type PaymentGateway } from "../src/telegram/payments.js";
 import { createShopRepository } from "../src/telegram/shop-repo.js";
 import { createStoreRepository, modelsOrNull } from "../src/telegram/store.js";
+import { handleSaweriaWebhook, orderCodeIn, saweriaSignature } from "../src/telegram/saweria.js";
 
 const url = Bun.env.TEST_DATABASE_URL;
 const ADMIN = 1000;
@@ -264,6 +265,60 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     await handlePaymentWebhook(auto, SECRET, raw, signBody(raw, SECRET));
     expect((await store.getOrder(order?.id ?? ""))?.status).toBe("expired");
     expect(await store.keysOf(BUYER)).toHaveLength(0);
+  });
+
+  test("saweria webhook: signed donations match by code or unique amount, short payments go to review, nothing pays twice", async () => {
+    await reset();
+    const saweria = { username: "omop", streamKey: "stream-key-test" };
+    const sw: BotDeps = { ...makeDeps(false), saweria };
+    let donation = 0;
+    const call = (fields: Record<string, unknown>, key = saweria.streamKey) => {
+      const payload = { version: "2022.01", created_at: new Date().toISOString(), id: `don-${++donation}`, type: "donation", amount_raw: 5000, cut: 250, donator_name: "Budi", donator_email: "budi@example.test", message: "", ...fields };
+      return handleSaweriaWebhook(sw, saweria, JSON.stringify(payload), saweriaSignature(payload, key));
+    };
+
+    await press(BUYER, "b:pay:starter:-:-", sw);
+    const order = await store.openOrderOf(BUYER);
+    expect(order?.amountIdr).toBe(5000);
+    expect(lastText(BUYER)).toContain("Bayar lewat Saweria");
+    expect(lastText(BUYER)).toContain(order?.id ?? "?");
+    expect(orderCodeIn(`makasih ${order?.id.toLowerCase()} ya`)).toBe(order?.id ?? null);
+
+    expect((await call({ message: order?.id }, "wrong-key")).status).toBe(401);
+    expect((await handleSaweriaWebhook(sw, saweria, "{}", null)).status).toBe(401);
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+
+    // Short payment: review, buyer told, no key.
+    await call({ message: `kode ${order?.id}`, amount_raw: 4000 });
+    expect((await store.getOrder(order?.id ?? ""))?.status).toBe("awaiting_review");
+    expect(lastText(ADMIN)).toContain("nominalnya kurang");
+    expect(await store.keysOf(BUYER)).toHaveLength(0);
+
+    // Full payment with the code delivers the key; the same delivery again does nothing.
+    const payload = { version: "2022.01", id: "don-full", type: "donation", amount_raw: 5000, donator_name: "Budi", donator_email: "budi@example.test", message: `bayar ${order?.id}` };
+    const raw = JSON.stringify(payload);
+    expect((await handleSaweriaWebhook(sw, saweria, raw, saweriaSignature(payload, saweria.streamKey))).status).toBe(200);
+    expect(await store.keysOf(BUYER)).toHaveLength(1);
+    expect((await store.getOrder(order?.id ?? ""))?.status).toBe("paid");
+    await handleSaweriaWebhook(sw, saweria, raw, saweriaSignature(payload, saweria.streamKey));
+    expect(await store.keysOf(BUYER)).toHaveLength(1);
+
+    // A second donation for a paid order is reported, not fulfilled.
+    await call({ message: order?.id });
+    expect(lastText(ADMIN)).toContain("sudah ditutup");
+    expect(await store.keysOf(BUYER)).toHaveLength(1);
+
+    // No code: a unique exact amount still matches.
+    await press(BUYER, "b:pay:starter:-:-", sw);
+    const second = await store.openOrderOf(BUYER);
+    await call({ message: "lupa kode" });
+    expect((await store.getOrder(second?.id ?? ""))?.status).toBe("paid");
+    expect(await store.keysOf(BUYER)).toHaveLength(2);
+
+    // No code and no unique amount: admins are told, nothing is delivered.
+    await call({ message: "halo", amount_raw: 7777 });
+    expect(lastText(ADMIN)).toContain("tanpa pesanan cocok");
+    expect(await store.keysOf(BUYER)).toHaveLength(2);
   });
 
   test("delivered keys are hidden behind a spoiler and offer copy and delete buttons", async () => {

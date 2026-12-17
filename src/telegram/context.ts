@@ -5,6 +5,7 @@ import type { PaymentGateway } from "./payments.js";
 import type { ShopRepository } from "./shop-repo.js";
 import type { StoreRepository } from "./store.js";
 import type { AbuseService } from "../console/services/abuse.js";
+import type { SaweriaConfig } from "./saweria.js";
 
 /** The API key operations the bot needs; implemented by the console API key service. */
 export interface BotKeyPort {
@@ -34,6 +35,8 @@ export interface BotDeps {
   readonly catalog: PublicCatalogPort;
   readonly telemetry: Pick<TelemetryPipeline, "getUsageSummary" | "getBreakdown" | "getApiKeyTotals" | "getRequestSamples">;
   readonly gateway: PaymentGateway | null;
+  /** Payment on the owner's Saweria page, confirmed by Saweria's webhook; absent when not configured. */
+  readonly saweria?: SaweriaConfig | null;
   readonly config: BotConfig;
   /** Fair use and key suspension, shared with the web console; null when not wired (tests). */
   readonly abuse: AbuseService | null;

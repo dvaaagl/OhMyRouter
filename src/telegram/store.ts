@@ -447,6 +447,26 @@ export function createStoreRepository(pool: PostgresPool) {
       const row = (await q`UPDATE store_orders SET status = 'fulfilling', updated_at = now() WHERE id = ${orderId} AND status = 'awaiting_payment' RETURNING *`)[0];
       return row === undefined ? null : toOrder(row);
     },
+    /**
+     * Claims an order paid through Saweria and records the donation id; an order under review
+     * (proof sent, or flagged by an earlier Saweria call) can be claimed too, exactly once.
+     */
+    async claimPaidBySaweria(orderId: string, donationId: string): Promise<StoreOrder | null> {
+      const row = (await q`UPDATE store_orders SET status = 'fulfilling', gateway_tx_id = ${`saweria:${donationId}`}, updated_at = now()
+        WHERE id = ${orderId} AND status IN ('awaiting_payment','awaiting_review') RETURNING *`)[0];
+      return row === undefined ? null : toOrder(row);
+    },
+    /** Moves an open order to admin review because its Saweria payment needs a human look. */
+    async flagSaweriaForReview(orderId: string, donationId: string): Promise<StoreOrder | null> {
+      const row = (await q`UPDATE store_orders SET status = 'awaiting_review', gateway_tx_id = ${`saweria:${donationId}`}, updated_at = now()
+        WHERE id = ${orderId} AND status IN ('awaiting_payment','awaiting_review') AND gateway_tx_id IS DISTINCT FROM ${`saweria:${donationId}`} RETURNING *`)[0];
+      return row === undefined ? null : toOrder(row);
+    },
+    /** Open orders created within the window whose total is exactly this amount. */
+    async openOrdersWithAmount(amountIdr: number, withinHours: number): Promise<StoreOrder[]> {
+      return (await q`SELECT * FROM store_orders WHERE status = 'awaiting_payment' AND amount_idr = ${amountIdr}
+        AND created_at > now() - make_interval(hours => ${withinHours}) ORDER BY created_at LIMIT 5`).map(toOrder);
+    },
     async submitProof(orderId: string, telegramId: number, fileId: string): Promise<StoreOrder | null> {
       const row = (await q`UPDATE store_orders SET proof_file_id = ${fileId}, status = 'awaiting_review', updated_at = now()
         WHERE id = ${orderId} AND telegram_id = ${telegramId} AND status = 'awaiting_payment' RETURNING *`)[0];

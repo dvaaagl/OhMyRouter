@@ -142,6 +142,8 @@ All configuration lives in `.env`. **Secrets belong only in `.env` on the server
 | `TELEGRAM_ADMIN_IDS` | for the store | Comma-separated Telegram user ids with admin rights. More can be added in the bot. |
 | `PAYMENT_GATEWAY_URL` | no | Payment gateway endpoint; manual QRIS review is used without it. |
 | `PAYMENT_WEBHOOK_SECRET` | no | Shared secret that verifies payment webhooks. |
+| `SAWERIA_USERNAME` | no | Your Saweria username. With `SAWERIA_STREAM_KEY`, buyers pay on saweria.co/<username> and keys are sent automatically. |
+| `SAWERIA_STREAM_KEY` | no | Saweria stream key; verifies the official Saweria webhook at `POST /v1/payments/saweria`. |
 | `BACKUP_PASSPHRASE` | for backups | Encrypts the nightly Telegram backup. |
 | `CARTETHYIA_CONNECT_TIMEOUT_MS` | no | How long one upstream attempt may stall before failover (2–60 s, default 10 s). |
 | `CARTETHYIA_FIRST_BYTE_TIMEOUT_MS` | no | Wait for the first byte of an answer (5–300 s, default 30 s). |

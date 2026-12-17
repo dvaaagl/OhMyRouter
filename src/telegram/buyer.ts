@@ -10,6 +10,7 @@ import { showBuyerUsage } from "./usage-live.js";
 import { handleGrowthBuyerCallback, submitTicket } from "./buyer-growth.js";
 import { trialOffer } from "./growth.js";
 import { timeLeft } from "./reports.js";
+import { saweriaPageUrl } from "./saweria.js";
 
 const HOME: InlineButton = { text: "🏠 Menu utama", callback_data: "m:home" };
 const KEYS: InlineButton = { text: "🔑 Key saya", callback_data: "k:list" };
@@ -183,6 +184,8 @@ function timeline(order: StoreOrder): string {
 async function showOrder(deps: BotDeps, target: Target, order: StoreOrder): Promise<void> {
   const rows: InlineButton[][] = [];
   if (order.status === "awaiting_payment" || order.status === "awaiting_review") rows.push([{ text: "🔄 Perbarui status", callback_data: `o:show:${order.id}` }]);
+  const saweria = deps.gateway === null ? (deps.saweria ?? null) : null;
+  if (order.status === "awaiting_payment" && saweria !== null) rows.push([{ text: "💳 Buka Saweria", url: saweriaPageUrl(saweria), style: "success" }, { text: "📋 Salin kode", copy_text: { text: order.id } }]);
   if (order.status === "awaiting_payment") rows.push([{ text: "📋 Salin nominal", copy_text: { text: String(order.amountIdr) } }, { text: "🚫 Batalkan", callback_data: `o:cancel:${order.id}`, style: "danger" }]);
   if (order.status === "paid" && order.apiKeyId !== null) rows.push([{ text: "🔑 Buka key", callback_data: `k:show:${order.apiKeyId}`, style: "primary" }]);
   if (order.status === "rejected" || order.status === "expired" || order.status === "cancelled") rows.push([{ text: "🛒 Pesan lagi", callback_data: `b:pkg:${order.packageId}`, style: "success" }]);
@@ -206,7 +209,8 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
     return showOrder(deps, target, open);
   }
   const qrisFileId = await deps.store.getSetting("qris_file_id");
-  if (deps.gateway === null && qrisFileId === null) {
+  const saweria = deps.gateway === null ? (deps.saweria ?? null) : null;
+  if (deps.gateway === null && saweria === null && qrisFileId === null) {
     return show(deps, target, "💳 Pembayaran belum tersedia saat ini. Silakan coba lagi nanti atau hubungi bantuan.", [[{ text: "🆘 Bantuan", callback_data: "h:help" }], [HOME]]);
   }
   const pkg = await deps.store.getPackage(pkgId);
@@ -218,7 +222,7 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
   const order = await deps.store.createOrder({ telegramId: user.telegramId, pkg, promoCode, renewApiKeyId: renewKeyId });
   if (typeof order === "string") return show(deps, target, `${E.reject} ${PROMO_ERRORS[order]}`, [[{ text: "⬅️ Kembali", callback_data: `b:pkg:${pkg.id}` }]]);
   const cancelRow: InlineButton = { text: "🚫 Batalkan", callback_data: `o:cancel:${order.id}`, style: "danger" };
-  if (order.amountIdr < 1000 && deps.gateway !== null) {
+  if (order.amountIdr < 1000 && (deps.gateway !== null || saweria !== null)) {
     // QRIS cannot charge below its minimum, so these orders go to an admin.
     await deps.store.submitProof(order.id, user.telegramId, "free-promo");
     await notifyAdmins(deps, `${E.promo} <b>Pesanan perlu disetujui</b>\n<code>${esc(order.id)}</code> di bawah minimum QRIS.`, [[{ text: "✅ Setujui", callback_data: `a:ok:${order.id}`, style: "success" }, { text: "❌ Tolak", callback_data: `a:no:${order.id}`, style: "danger" }]]);
@@ -246,6 +250,21 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
       }
       // A static QRIS is configured, so fall through to manual review.
     }
+  }
+  if (saweria !== null) {
+    // Proof stays possible: a buyer who forgets the code can still send a screenshot for review.
+    await deps.store.setState(user.telegramId, "await_proof", { orderId: order.id });
+    await show(
+      deps,
+      target,
+      `${E.card} <b>Bayar lewat Saweria</b>\n\n${E.order} Pesanan <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(order.amountIdr)}</b>\n\n<b>Cara bayar</b>\n1️⃣ Buka halaman Saweria lewat tombol di bawah\n2️⃣ Isi nominal <b>${idr(order.amountIdr)}</b> (boleh lebih, jangan kurang)\n3️⃣ Di kolom <b>Pesan</b>, tulis kode <code>${esc(order.id)}</code>\n4️⃣ Bayar dengan QRIS / e-wallet di halaman itu\n${E.rocket} Key dikirim <b>otomatis</b> ke chat ini begitu Saweria mengonfirmasi pembayaran\n\n<blockquote>${E.info} Lupa menulis kode? Kirim foto bukti bayar ke chat ini, admin akan mengecek.</blockquote>`,
+      [
+        [{ text: "💳 Buka Saweria", url: saweriaPageUrl(saweria), style: "success" }],
+        [{ text: "📋 Salin kode", copy_text: { text: order.id } }, { text: "📋 Salin nominal", copy_text: { text: String(order.amountIdr) } }],
+        [{ text: "🔄 Cek status", callback_data: `o:show:${order.id}` }, cancelRow],
+      ],
+    );
+    return;
   }
   const note = (await deps.store.getSetting("payment_note")) ?? "Scan QRIS, bayar sesuai total, lalu kirim foto bukti pembayaran ke chat ini.";
   await deps.store.setState(user.telegramId, "await_proof", { orderId: order.id });

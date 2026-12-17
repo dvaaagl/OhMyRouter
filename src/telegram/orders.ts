@@ -51,6 +51,7 @@ export interface PurchaseNotice {
  */
 export function paymentMethod(order: StoreOrder): string {
   if (order.amountIdr === 0) return order.promoCode === null ? "Gratis (diberi admin)" : "Gratis (promo 100%)";
+  if (order.gatewayTxId?.startsWith("saweria:") === true) return "Saweria (otomatis lewat webhook)";
   if (order.gatewayTxId !== null) return "QRIS otomatis";
   if (order.proofFileId !== null) return "Transfer manual (bukti dicek admin)";
   return "Disetujui manual oleh admin";

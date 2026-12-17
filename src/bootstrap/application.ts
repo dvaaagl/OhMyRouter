@@ -105,6 +105,7 @@ export function createApplication(options: CreateApplicationOptions): Applicatio
       ? undefined
       : async () => ({ ...(await persistence.telegram!.publicStore()), consoleLink: consoleGate === null }),
     paymentWebhook: persistence.telegram?.paymentWebhook,
+    saweriaWebhook: persistence.telegram?.saweriaWebhook,
     proxy: application.proxy,
     readiness: persistence.readiness,
     health: application.proxy.health,

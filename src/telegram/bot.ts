@@ -7,6 +7,7 @@ import { adminIds, isAdmin, isPublicUrl, notifyAdmins, send, toast, type BotDeps
 import { dateTime, esc } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
+import { handleSaweriaWebhook, saweriaConfigFrom } from "./saweria.js";
 import { createShopRepository } from "./shop-repo.js";
 import { createStoreRepository } from "./store.js";
 import { trialEndedText } from "./growth.js";
@@ -408,6 +409,8 @@ export interface TelegramRuntime {
   publicStore(): Promise<PublicStore>;
   /** Null until a webhook secret is configured. */
   readonly paymentWebhook: ((rawBody: string, signature: string | null) => Promise<WebhookResult>) | null;
+  /** Saweria's official donation webhook; null until SAWERIA_USERNAME and SAWERIA_STREAM_KEY are set. */
+  readonly saweriaWebhook: ((rawBody: string, signature: string | null) => Promise<WebhookResult>) | null;
   /** Sends an HTML alert to every admin; does nothing without a bot token. */
   notifyAdmins(text: string): Promise<void>;
   /** Tells the buyer and admins about a suspension, warning or unban. */
@@ -456,6 +459,7 @@ export function createTelegramRuntime(input: {
   if (webhookSecret !== null && webhookSecret.length < 32) throw new Error("PAYMENT_WEBHOOK_SECRET must be at least 32 characters");
   const store = createStoreRepository(input.pool);
   const client = withButtonIcons(input.client ?? createTelegramClient(token ?? ""));
+  const saweria = saweriaConfigFrom(env);
   const gateway = input.gateway !== undefined ? input.gateway : gatewayUrl !== null && webhookSecret !== null ? createHttpPaymentGateway(gatewayUrl, webhookSecret) : null;
   const deps: BotDeps = {
     client,
@@ -465,6 +469,7 @@ export function createTelegramRuntime(input: {
     catalog: input.catalog,
     telemetry: input.telemetry,
     gateway,
+    saweria,
     config: { adminIds: parseAdminIds(env.TELEGRAM_ADMIN_IDS), botUsername, publicOrigin: env.PUBLIC_ORIGIN?.trim() || "http://127.0.0.1:12800" },
     abuse: input.abuse ?? null,
   };
@@ -532,6 +537,7 @@ export function createTelegramRuntime(input: {
       };
     },
     paymentWebhook: webhookSecret === null ? null : (rawBody, signature) => handlePaymentWebhook(deps, webhookSecret, rawBody, signature),
+    saweriaWebhook: saweria === null ? null : (rawBody, signature) => handleSaweriaWebhook(deps, saweria, rawBody, signature),
     async onAbuse(event) {
       if (token === null) return;
       await notifyAbuseEvent(deps, event);
@@ -552,7 +558,7 @@ export function createTelegramRuntime(input: {
       tick();
       worker = setInterval(tick, WORKER_INTERVAL_MS);
       worker.unref();
-      console.log(`[telegram] bot started${botUsername === null ? "" : ` @${botUsername}`} payments=${gateway === null ? "manual" : "gateway"}`);
+      console.log(`[telegram] bot started${botUsername === null ? "" : ` @${botUsername}`} payments=${gateway !== null ? "gateway" : saweria !== null ? "saweria" : "manual"}`);
     },
     async stop() {
       controller.abort();
