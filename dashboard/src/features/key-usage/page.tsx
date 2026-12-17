@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
 
 import { Badge } from "../../components/ui/badge";
@@ -11,6 +11,7 @@ import { apiGet } from "../../lib/api";
 import { downloadBlob } from "../../lib/files";
 import { getErrorMessage } from "../../lib/helpers.js";
 import { toCsv } from "../overview/bulk-keys-dialog";
+import { TrafficMap, type KeyOwner } from "./traffic-map";
 
 interface Period { readonly requests: number; readonly tokens: number }
 interface KeyUsage {
@@ -40,6 +41,11 @@ export function KeyUsagePage() {
   const query = useQuery({ queryKey: ["key-usage"], queryFn: () => apiGet<{ today: string; items: KeyUsage[] }>("/key-usage"), refetchInterval: 30_000 });
   const [period, setPeriod] = useState<PeriodKey>("today");
   const [search, setSearch] = useState("");
+  const owners = useMemo(() => {
+    const map = new Map<string, KeyOwner>();
+    for (const row of query.data?.items ?? []) map.set(row.id, { label: row.customer ?? row.name });
+    return map;
+  }, [query.data]);
 
   if (query.isError) return <StatePanel kind="error" title="Key usage could not be loaded" description={getErrorMessage(query.error)} action={<Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button>} />;
   if (query.data === undefined) return <StatePanel kind="loading" title="Loading key usage" />;
@@ -57,6 +63,7 @@ export function KeyUsagePage() {
 
   return (
     <div className="space-y-4">
+      <TrafficMap owners={owners} />
       <Card>
         <CardHeader title="Key Usage" sub="Requests and tokens for every API key. Days start at 00:00 WIB." icon={ChartNoAxesColumn}>
           <Button variant="secondary" size="sm" disabled={rows.length === 0} onClick={exportCsv}>Export CSV</Button>
