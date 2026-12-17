@@ -90,7 +90,7 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   const body = account.length === 0
     ? `${head}\n\n<blockquote>${pitch}</blockquote>${from === "" ? "" : `\n\n${from}`}\n${E.buy} ${canTry ? "Klaim free trial atau tekan <b>Beli paket</b>" : "Tekan <b>Beli paket</b> untuk mulai"}`
     : `${head}\n\n<blockquote>${account.join("\n")}</blockquote>\n\n${offer}`;
-  await show(deps, target, body, [
+  const keyboard: InlineButton[][] = [
     ...(open === null ? [] : [[{ text: "➡️ Lanjutkan pesanan", callback_data: `o:show:${open.id}`, style: "primary" as const }]]),
     ...(canTry ? [[{ text: `🆓 Coba gratis ${trial.hours} jam`, callback_data: "f:home", style: "success" as const }]] : []),
     [{ text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }, { text: "🔑 Key saya", callback_data: "k:list", style: "primary" }],
@@ -99,7 +99,31 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
     [{ text: "🧾 Pesanan", callback_data: "o:list" }, { text: "📖 Panduan", callback_data: "g:guide" }, { text: "🆘 Bantuan", callback_data: "h:help" }],
     ...(isPublicUrl(deps.config.publicOrigin) ? [[{ text: "🌐 Website", url: deps.config.publicOrigin }]] : []),
     ...(admin ? [[{ text: "🛠 Panel penjual", callback_data: "a:home", style: "primary" as const }]] : []),
-  ]);
+  ];
+  // A fresh /start or /menu opens with the admin's banner, the intro as its caption and the
+  // menu buttons under it, in one message. Taps inside the menu keep editing text as before.
+  const banner = target.messageId === null ? parseBanner(await deps.store.getSetting("welcome_banner")) : null;
+  if (banner !== null && visibleLength(body) <= 1024) {
+    const method = banner.kind === "photo" ? "sendPhoto" : banner.kind === "animation" ? "sendAnimation" : "sendVideo";
+    try {
+      await deps.client.call(method, { chat_id: target.chatId, [banner.kind]: banner.fileId, caption: body, parse_mode: "HTML", reply_markup: { inline_keyboard: keyboard } });
+      return;
+    } catch {
+      // A deleted file id must not break the menu; fall back to text.
+    }
+  }
+  await show(deps, target, body, keyboard);
+}
+
+/** Reads the stored banner setting, `kind:fileId`. */
+export function parseBanner(value: string | null): { kind: "photo" | "animation" | "video"; fileId: string } | null {
+  const match = /^(photo|animation|video):(.+)$/.exec(value ?? "");
+  return match === null ? null : { kind: match[1] as "photo" | "animation" | "video", fileId: match[2] ?? "" };
+}
+
+/** Characters Telegram counts toward a caption: the text without HTML tags or entities. */
+function visibleLength(html: string): number {
+  return html.replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, "_").length;
 }
 
 /** What kinds of package are on sale, in one line. */
@@ -732,4 +756,6 @@ export interface TelegramMessage {
   readonly from?: { readonly id: number; readonly username?: string; readonly first_name?: string; readonly is_bot?: boolean };
   readonly text?: string;
   readonly photo?: ReadonlyArray<{ readonly file_id: string }>;
+  readonly animation?: { readonly file_id: string };
+  readonly video?: { readonly file_id: string };
 }

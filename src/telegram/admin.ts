@@ -275,11 +275,12 @@ async function showUser(deps: BotDeps, target: Target, user: BotUser): Promise<v
 }
 
 async function showSettings(deps: BotDeps, target: Target): Promise<void> {
-  const [qris, maintenance, note, support, welcome, report] = await Promise.all(["qris_file_id", "maintenance", "payment_note", "support_contact", "welcome_text", "daily_report"].map((key) => deps.store.getSetting(key)));
+  const [qris, maintenance, note, support, welcome, report, banner] = await Promise.all(["qris_file_id", "maintenance", "payment_note", "support_contact", "welcome_text", "daily_report", "welcome_banner"].map((key) => deps.store.getSetting(key)));
   const check = (ok: boolean): string => (ok ? "✅" : "▫️");
-  await show(deps, target, `${E.gear} <b>Pengaturan</b>\n\n${E.card} Pembayaran: <b>${deps.gateway !== null ? "QRIS gateway otomatis" : deps.saweria != null ? `Saweria otomatis (saweria.co/${esc(deps.saweria.username)})` : "QRIS statis + cek admin"}</b>\n${check(qris !== null)} Gambar QRIS\n${check(note !== null)} Instruksi bayar custom\n${check(welcome !== null)} Teks sambutan custom\n${check(support !== null)} Kontak bantuan${support === null ? "" : `: ${esc(support)}`}\n${DIV}\n${maintenance === "on" ? `🔴 <b>Mode perawatan aktif</b>` : `🟢 <b>Bot melayani pembeli</b>`}\n${check(report !== "off")} Laporan harian jam 07.00 WIB`, [
+  await show(deps, target, `${E.gear} <b>Pengaturan</b>\n\n${E.card} Pembayaran: <b>${deps.gateway !== null ? "QRIS gateway otomatis" : deps.saweria != null ? `Saweria otomatis (saweria.co/${esc(deps.saweria.username)})` : "QRIS statis + cek admin"}</b>\n${check(qris !== null)} Gambar QRIS\n${check(note !== null)} Instruksi bayar custom\n${check(welcome !== null)} Teks sambutan custom\n${check(banner !== null)} Banner /start\n${check(support !== null)} Kontak bantuan${support === null ? "" : `: ${esc(support)}`}\n${DIV}\n${maintenance === "on" ? `🔴 <b>Mode perawatan aktif</b>` : `🟢 <b>Bot melayani pembeli</b>`}\n${check(report !== "off")} Laporan harian jam 07.00 WIB`, [
     [{ text: "🖼 Gambar QRIS", callback_data: "a:sqris" }, { text: "📝 Instruksi bayar", callback_data: "a:spay" }],
     [{ text: "👋 Teks sambutan", callback_data: "a:swel" }, { text: "☎️ Kontak", callback_data: "a:ssup" }],
+    [{ text: "🎞 Banner /start", callback_data: "a:sban" }, ...(banner !== null ? [{ text: "🗑 Hapus banner", callback_data: "a:sbandel" }] : [])],
     [maintenance === "on" ? { text: "🟢 Matikan perawatan", callback_data: "a:smt", style: "success" } : { text: "🔴 Mode perawatan", callback_data: "a:smt", style: "danger" }],
     [{ text: report === "off" ? "📊 Nyalakan laporan harian" : "📊 Matikan laporan harian", callback_data: "a:sdr" }],
     [{ text: "👮 Kelola admin", callback_data: "a:admins" }],
@@ -493,6 +494,12 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
     }
     case "set":
       return showSettings(deps, target);
+    case "sban":
+      return prompt("set_banner", "🎞 Kirim banner untuk /start: foto, GIF, atau video pendek. Tampil ke semua pembeli dan admin setiap menekan /start.\n\n<i>Banner di BotFather hanya muncul sebelum orang pertama kali menekan Start, jadi kirim ulang file yang sama di sini.</i>", {}, "a:set");
+    case "sbandel":
+      await deps.store.setSetting("welcome_banner", null);
+      await toast(deps, target, "Banner dihapus");
+      return showSettings(deps, target);
     case "sqris":
       return prompt("set_qris", "🖼 Kirim foto QRIS statis. Dipakai saat gateway Saweria mati atau belum dipasang.", {}, "a:set");
     case "spay":
@@ -700,6 +707,24 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
       const key = await deps.store.getKey(keyId);
       if (key !== null) await send(deps, key.telegramId, `🎁 Key <code>${esc(key.keyPrefix)}…</code> diperpanjang ${days} hari oleh admin.`).catch(() => undefined);
       await send(deps, chatId, "✅ Key diperbarui.", [[ADMIN_HOME]]);
+      return true;
+    }
+    case "set_banner": {
+      const banner = message.photo?.at(-1)?.file_id !== undefined
+        ? `photo:${message.photo.at(-1)?.file_id}`
+        : message.animation !== undefined
+          ? `animation:${message.animation.file_id}`
+          : message.video !== undefined
+            ? `video:${message.video.file_id}`
+            : null;
+      if (banner === null) {
+        await invalid("Kirim foto, GIF, atau video.");
+        return true;
+      }
+      await deps.store.setState(admin.telegramId, null);
+      await deps.store.setSetting("welcome_banner", banner);
+      await send(deps, chatId, "✅ Banner tersimpan. Coba tekan /start untuk melihatnya.");
+      await showSettings(deps, target);
       return true;
     }
     case "set_qris": {
