@@ -5,6 +5,7 @@
  * Batch reads via persistence/config.ts getRouteSnapshot (no N+1).
  */
 
+import { isCreditFailure } from "../../runtime/rate-limit.js";
 import type { ApplicationErrorKind } from "../types/error-types.js";
 import type { CooldownKind, CredentialKind, ProviderFailureCode, RouteStatus } from "../types/surface.js";
 import type { RouteTarget } from "../types/routing.js";
@@ -702,12 +703,13 @@ export function createAccountManager(ports: AccountEligibilityPorts | null = nul
 export async function recordRouteCooldown(
   manager: AccountManager,
   candidate: { readonly modelId: string },
-  error: { readonly kind: ApplicationErrorKind; readonly routeScope: string | null; readonly statusCode?: number | null },
+  error: { readonly kind: ApplicationErrorKind; readonly routeScope: string | null; readonly statusCode?: number | null; readonly upstream?: { readonly statusCode?: number | null; readonly providerCode?: string | null; readonly providerType?: string | null } | null },
   accountId: string | null | undefined,
 ): Promise<void> {
   if (accountId === null || accountId === undefined || error.routeScope !== "account") return;
   if (error.kind !== "provider_rate_limited" && error.kind !== "quota_exceeded") return;
-  if (error.kind === "quota_exceeded" && error.statusCode === 402) {
+  // An empty balance blocks every model on the key, so the whole key rests, not one model.
+  if (error.kind === "quota_exceeded" && (error.statusCode === 402 || isCreditFailure(error))) {
     await manager.recordFailure(accountId, error.kind);
     return;
   }

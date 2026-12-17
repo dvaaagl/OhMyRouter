@@ -1,4 +1,6 @@
 import { PROVIDER_EGRESS } from "../proxy/policy/profiles.js";
+import { alertAdmins, alertedRecently } from "../runtime/admin-alerts.js";
+import { isCreditFailure } from "../runtime/rate-limit.js";
 import { resolveProviderProxy } from "../proxy/routing/account-proxy.js";
 import { decryptProxyPassword, proxyUrl } from "../proxy/transport/proxy-entry.js";
 import { rebrandingFor, withFallbackRoutes } from "../proxy/routing/rebranding.js";
@@ -267,8 +269,15 @@ export async function createProxyPort(
         : `circuit closed | ${providerId} | recovered`;
       console.warn(`[router] ${msg}`);
       void telemetry?.writeLogs([{ level: open ? "warn" : "info", scope: "routing", msg, context: { event: open ? "circuit_open" : "circuit_closed", providerId, ...detail } }]).catch(() => {});
+      const name = escapeAlertHtml(providerName(providerId));
+      if (open) {
+        alertAdmins(`circuit:${providerId}`, `⚠️ <b>Provider bermasalah: ${name}</b>\n${detail.failures} dari ${detail.attempts} request gagal dalam 1 menit terakhir. Router mendahulukan rute lain selama 60 detik.`, 15 * 60_000);
+      } else if (alertedRecently(`circuit:${providerId}`, 6 * 60 * 60_000)) {
+        alertAdmins(`circuit-ok:${providerId}`, `✅ <b>Provider pulih: ${name}</b>\nRequest ke provider ini kembali berhasil.`, 15 * 60_000);
+      }
     },
   });
+  const providerName = (providerId: string): string => registry.get(providerId)?.metadata.displayName ?? providerId;
   const admission = new ApiKeyAdmission({
     consumeOneTimeTokens: (id, tokens) => {
       const montanaRuntime = getMontanaConfigRuntime();
@@ -403,6 +412,10 @@ export async function createProxyPort(
     telemetry: telemetryWriter,
     onRouteFailure: async (candidate: import("../proxy/types/routing.js").RouteCandidate, error: import("../proxy/types/error-types.js").InternalFailure, selected: import("../proxy/request/prepare.js").RouteAttemptSelection | null) => {
       await recordRouteCooldown(accountManager, candidate, error, selected?.accountId);
+      if (isCreditFailure(error)) {
+        const name = escapeAlertHtml(providerName(candidate.providerId));
+        alertAdmins(`credit:${candidate.providerId}`, `💳 <b>Saldo provider habis: ${name}</b>\nUpstream menolak dengan kode <code>${escapeAlertHtml(error.upstream?.providerCode ?? "insufficient_credits")}</code>. Akun yang kena diistirahatkan dulu, dan model dari provider ini akan gagal sampai saldonya diisi.\nIsi saldo di dashboard provider, atau sembunyikan modelnya lewat Rebranding.`, 30 * 60_000);
+      }
       if (countsAgainstProvider(error)) providerCircuit.record(candidate.providerId, true);
       if (error.routeScope === "proxy" && selected?.proxyId !== null && selected?.proxyId !== undefined && relayIds.has(selected.proxyId)) {
         relayCircuit.recordFailure(selected.proxyId);
@@ -732,4 +745,9 @@ export async function createProxyPort(
       throw lastFailure ?? createInternalFailure({ kind: "provider_unavailable", safeMessage: "No passthrough-capable route found", retryable: false, routeScope: "provider" });
     },
   };
+}
+
+/** Escapes text for Telegram HTML alerts. */
+function escapeAlertHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

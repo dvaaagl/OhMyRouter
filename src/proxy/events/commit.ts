@@ -194,23 +194,59 @@ export async function recoverCall(options: RecoverCallOptions): Promise<Provider
 }
 
 /** Formats a normalized provider error as a public proxy response. */
-export function writeErrorResponse(error: InternalFailure, requestId: string): PresentedProxyResponse {
-  const status = typeof error.statusCode === "number" && Number.isFinite(error.statusCode)
-    ? error.statusCode
-    : 502;
+export function writeErrorResponse(error: InternalFailure, requestId: string, nowMs = Date.now()): PresentedProxyResponse {
+  const presented = presentFailure(error);
   const body: PublicErrorBody = {
     error: {
-      type: error.kind ?? "provider_error",
+      type: presented.type,
       code: error.upstream?.providerCode ?? error.failureCode ?? null,
-      message: error.safeMessage ?? "Upstream provider request failed.",
+      message: presented.message,
     },
     request_id: requestId,
   };
-  return {
-    status,
-    headers: new Headers({ "content-type": "application/json", "x-request-id": requestId }),
-    body: { mode: "json", value: body },
-  };
+  const headers = new Headers({ "content-type": "application/json", "x-request-id": requestId });
+  const retryAfter = retryAfterSeconds(error, presented.status, nowMs);
+  if (retryAfter !== null) headers.set("retry-after", String(retryAfter));
+  return { status: presented.status, headers, body: { mode: "json", value: body } };
+}
+
+/** Failures where the model or its route is briefly unavailable: the client should wait and try again. */
+const BUSY_KINDS = new Set(["internal_error", "network_unavailable", "provider_unavailable", "credential_unavailable", "stream_timeout", "upstream_timeout"]);
+
+/**
+ * Chooses the public status, type and message. A route that is merely busy or cooling down answers
+ * 503 "model busy" instead of a bare 502, and an upstream account that ran out of credit is the
+ * seller's problem, so the buyer is not told their own quota is gone.
+ */
+function presentFailure(error: InternalFailure): { status: number; type: string; message: string } {
+  const kind = error.kind ?? "provider_error";
+  const numeric = typeof error.statusCode === "number" && Number.isFinite(error.statusCode) ? error.statusCode : null;
+  if (kind === "quota_exceeded" && error.routeScope === "account") {
+    return { status: 503, type: "provider_unavailable", message: "This model is temporarily unavailable upstream. Retry later or switch to another model." };
+  }
+  if (kind === "provider_rate_limited") {
+    return { status: 429, type: kind, message: "This model is busy upstream. Please retry shortly." };
+  }
+  if (BUSY_KINDS.has(kind) && (numeric === null || numeric >= 500)) {
+    return { status: 503, type: kind === "internal_error" ? "provider_unavailable" : kind, message: "The model is busy right now. Please retry in a few seconds." };
+  }
+  return { status: numeric ?? 502, type: kind, message: error.safeMessage ?? "Upstream provider request failed." };
+}
+
+/**
+ * How long the client should wait, from the failure's own hint when it has one.
+ *
+ * @returns Seconds, or null when retrying will not help.
+ */
+function retryAfterSeconds(error: InternalFailure, status: number, nowMs: number): number | null {
+  if (status !== 429 && status !== 503) return null;
+  const at = error.retryAt === null || error.retryAt === undefined ? Number.NaN : Date.parse(error.retryAt);
+  const hinted = Number.isFinite(at) ? Math.ceil((at - nowMs) / 1000) : Number.NaN;
+  const upstreamMs = error.upstream?.retryAfterMs ?? null;
+  const fromUpstream = typeof upstreamMs === "number" && upstreamMs > 0 ? Math.ceil(upstreamMs / 1000) : Number.NaN;
+  const fallback = error.kind === "quota_exceeded" ? 60 : error.kind === "provider_rate_limited" ? 15 : 10;
+  const chosen = Number.isFinite(hinted) && hinted > 0 ? hinted : Number.isFinite(fromUpstream) ? fromUpstream : fallback;
+  return Math.max(1, Math.min(3600, chosen));
 }
 
 /** Formats a successful provider output as a public proxy response. */

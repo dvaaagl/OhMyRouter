@@ -86,3 +86,32 @@ export function matchesUsageLimitText(errorMessage: string): boolean {
   );
 }
 
+
+const CREDIT_EXHAUSTED_PATTERN =
+  /insufficient[\s_.-]*(?:credits?|balance|funds?|quota)|credits?[\s_.-]*(?:exhausted|depleted|used[\s_.-]*up)|(?:no|zero)[\s_.-]*credits?\b|out[\s_.-]*of[\s_.-]*(?:credits?|balance|funds?)|not[\s_.-]*enough[\s_.-]*(?:credits?|balance)|balance[\s_.-]*(?:exhausted|insufficient|too[\s_.-]*low)|payment[\s_.-]*required|insufficient_user_quota/i;
+
+/**
+ * Whether an upstream failure says the account has run out of paid credit. Unlike a rate limit,
+ * waiting a minute does not help, so the account is rested for longer and the admins are told.
+ *
+ * @param status Upstream HTTP status.
+ * @param parts Provider error code, type and message, any of which may be null.
+ * @returns True for an empty balance.
+ */
+export function isCreditExhausted(status: number | null | undefined, ...parts: ReadonlyArray<string | null | undefined>): boolean {
+  if (status === 402) return true;
+  if (status !== 400 && status !== 403 && status !== 429) return false;
+  return parts.some((part) => typeof part === "string" && CREDIT_EXHAUSTED_PATTERN.test(part));
+}
+
+/**
+ * Whether a normalized route failure is an upstream account with no credit left.
+ *
+ * @param error Normalized failure.
+ * @returns True for an empty balance.
+ */
+export function isCreditFailure(error: { readonly kind: string; readonly statusCode?: number | null; readonly upstream?: { readonly statusCode?: number | null; readonly providerCode?: string | null; readonly providerType?: string | null } | null }): boolean {
+  if (error.kind !== "quota_exceeded") return false;
+  const upstream = error.upstream ?? null;
+  return isCreditExhausted(upstream?.statusCode ?? error.statusCode ?? null, upstream?.providerCode, upstream?.providerType);
+}

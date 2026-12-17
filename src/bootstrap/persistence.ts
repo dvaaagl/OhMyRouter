@@ -1,4 +1,5 @@
 import { createPostgresPool, ping, closePool } from "../persistence/pool.js";
+import { setAdminNotifier } from "../runtime/admin-alerts.js";
 import { runMigrations, getMigrationStatus } from "../persistence/migrate.js";
 import { createCoordination } from "../persistence/coordination.js";
 import { createTelemetryPipeline } from "../persistence/telemetry/pipeline.js";
@@ -109,6 +110,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     abuse,
   });
   await telegram.loadMaintenance();
+  setAdminNotifier(telegram.enabled ? (text) => telegram.notifyAdmins(text) : null);
   abuseListener = (event) => void telegram.onAbuse(event).catch((error: unknown) => console.warn(`[abuse] notify failed: ${String(error)}`));
 
   const consoleServices = createConsoleServices({

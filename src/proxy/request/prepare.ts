@@ -255,10 +255,12 @@ function normalizeProviderError(error: unknown): InternalFailure {
   if (isProtocolError(error)) return internalFailureFromUnknown(error);
   if (error instanceof ProtocolCodecError) return normalizeInternalFailure(internalFailureFromUnknown(error));
   const sanitized = sanitizeMessage(error instanceof Error ? error.message : String(error));
+  reportUnexpectedFailure(error, sanitized);
+  // An unexpected throw is tied to the route it happened on, so the next route still gets its turn.
   return normalizeInternalFailure({
     statusCode: null,
     kind: "internal_error",
-    retryable: false,
+    retryable: true,
     routeScope: null,
     source: deriveErrorSource("internal_error", null),
     safeMessage: sanitized,
@@ -379,3 +381,23 @@ export { admissionInputTokens, cacheReadOf, selectWireSurface, telemetryStart, n
 
 // Re-export types so other slices can `import type` from this module.
 export type { TelemetryStartHandle, TelemetryEvent };
+
+let unexpectedLogged = 0;
+let unexpectedWindowStart = 0;
+
+/**
+ * Logs an error that did not come from a provider, at most 20 times a minute, so a bug shows its cause
+ * instead of only a bare "internal_error".
+ */
+function reportUnexpectedFailure(error: unknown, sanitized: string): void {
+  const now = Date.now();
+  if (now - unexpectedWindowStart > 60_000) {
+    unexpectedWindowStart = now;
+    unexpectedLogged = 0;
+  }
+  if (unexpectedLogged >= 20) return;
+  unexpectedLogged += 1;
+  const name = error instanceof Error ? error.name : typeof error;
+  const where = error instanceof Error ? (error.stack ?? "").split("\n").slice(1, 4).map((line) => line.trim()).join(" < ") : "";
+  console.warn(`[router] unexpected route failure | ${name}: ${sanitized.slice(0, 300)}${where ? ` | ${where.slice(0, 400)}` : ""}`);
+}

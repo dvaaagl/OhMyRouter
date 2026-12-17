@@ -5,7 +5,7 @@ import { boundedRetryAt, deriveErrorSource, parseRateLimitReason, sanitizeMessag
 import type { ApplicationErrorKind, InternalFailure } from "../types/error-types.js";
 import type { UpstreamFailureTrace, UpstreamTransport } from "../types/error-types.js";
 import { createInternalFailure, internalFailureFromTrace } from "../errors.js";
-import { isUsageLimitOutcome } from "../../runtime/rate-limit.js";
+import { isCreditExhausted, isUsageLimitOutcome } from "../../runtime/rate-limit.js";
 
 export function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -236,13 +236,18 @@ export async function parseUpstreamFailure(response: Response, providerId: strin
   }
 
   const effectiveMessage = message ?? `Upstream provider returned HTTP ${statusCode}`;
-  const mapped = mapStatusToKind(statusCode, effectiveMessage, providerCode);
+  // An empty balance is about the account, whatever status the provider dresses it in.
+  const creditExhausted = isCreditExhausted(statusCode, providerCode, providerType, message);
+  const mapped = creditExhausted
+    ? { kind: "quota_exceeded" as const, retryable: true, routeScope: "account" as const }
+    : mapStatusToKind(statusCode, effectiveMessage, providerCode);
   // For 429, preserve retryAfterMs via trace; classification uses message first
   const trace: UpstreamFailureTrace = {
     providerId,
     transport,
     statusCode,
-    providerCode,
+    // A balance found only in the message still gets a code, so later steps can tell it from a rate limit.
+    providerCode: providerCode ?? (creditExhausted ? "insufficient_credits" : null),
     providerType,
     requestId,
     retryAfterMs,

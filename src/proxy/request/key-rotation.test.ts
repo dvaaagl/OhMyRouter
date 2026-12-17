@@ -68,9 +68,10 @@ describe("failover through keys", () => {
     expect(result.used).toEqual(["key1", "key2"]);
   });
 
-  test("when every key is empty the client gets the real quota error, once per key", async () => {
+  test("when every key is empty the client gets a retryable 503, once per key", async () => {
     const result = await send(["key1", "key2", "key3"], () => failure(402, "quota_exceeded", true));
-    expect(result.status).toBe(402);
+    // Upstream credit is the seller's problem: the buyer is told to retry, not that their own quota is gone.
+    expect(result.status).toBe(503);
     expect(new Set(result.used)).toEqual(new Set(["key1", "key2", "key3"]));
   });
 

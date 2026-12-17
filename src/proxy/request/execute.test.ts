@@ -183,7 +183,7 @@ describe("executeProxyRequest retry boundaries via recoverCall", () => {
       } as never,
     );
 
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(503);
     expect(logs).toHaveLength(1);
     expect(logs[0]?.inputTokens).toBeGreaterThan(0);
     expect(logs[0]?.outputTokens).toBe(0);
