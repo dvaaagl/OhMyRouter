@@ -165,6 +165,8 @@ export async function executeProxyRequest(
     translationDiagnostics = prepared.translationDiagnostics as unknown as readonly TranslationDiagnostic[];
     admissionEstimate = prepared.admissionEstimate;
     const apiKey = input.authorization.apiKey;
+    const inputCap = inputTokenCapRejection(apiKey?.maxInputTokens ?? null, admissionEstimate);
+    if (inputCap !== null) throw inputCap;
     if (dependencies.admission !== undefined && apiKey !== undefined && apiKey !== null) {
       try {
         admissionLease = await dependencies.admission.acquireQueued(apiKey, admissionEstimate, input.request.clientIp ?? null, input.request.signal);
@@ -633,3 +635,23 @@ export type { RoutingSnapshot } from "../types/routing.js";
  * Single live proxy path — delegates to runProxyRequest for full opencodeft/muse handling
  * Handles both AuthorizedProxyRequestInput (from api/v1) and legacy proxy-port input shape
  */
+
+/**
+ * Refuses a request whose estimated input is above the key's per-request cap, before it holds a slot
+ * or reaches a provider. Huge agent prompts from one key otherwise use up a shared upstream account.
+ *
+ * @param cap Key's cap, or null for none.
+ * @param estimate Estimated input tokens.
+ * @returns The failure to answer with, or null when the request fits.
+ */
+export function inputTokenCapRejection(cap: number | null, estimate: number): InternalFailure | null {
+  if (cap === null || !Number.isFinite(cap) || cap <= 0 || estimate <= cap) return null;
+  const format = (value: number): string => Math.round(value).toLocaleString("en-US");
+  return createInternalFailure({
+    kind: "invalid_request",
+    statusCode: 413,
+    retryable: false,
+    routeScope: null,
+    safeMessage: `This key allows up to ${format(cap)} input tokens per request; this request has about ${format(estimate)}. Shorten the conversation, compact it, or start a new session.`,
+  });
+}

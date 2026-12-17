@@ -10,7 +10,7 @@ import type { BotDeps } from "../src/telegram/context.js";
 import { handlePaymentWebhook } from "../src/telegram/orders.js";
 import { signBody, type PaymentGateway } from "../src/telegram/payments.js";
 import { createShopRepository } from "../src/telegram/shop-repo.js";
-import { createStoreRepository } from "../src/telegram/store.js";
+import { createStoreRepository, modelsOrNull } from "../src/telegram/store.js";
 
 const url = Bun.env.TEST_DATABASE_URL;
 const ADMIN = 1000;
@@ -109,6 +109,33 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     await press(ADMIN, `a:ok:${keyId.slice(3)}`);
     expect(lastText(ADMIN)).toContain("sudah diproses");
     expect((await store.keysOf(BUYER)).length).toBe(1);
+  });
+
+  test("package request limits reach the key on purchase and on renewal, and the bot editor validates models", async () => {
+    await reset();
+    await store.updatePackage("starter", "maxin", 64_000);
+    await store.updatePackage("starter", "models", ["demo/model-a"]);
+    const keyId = await buyAndApprove();
+    const row = (await pool`SELECT max_input_tokens, model_allowlist FROM api_keys WHERE id = ${keyId}`)[0];
+    expect(row?.max_input_tokens).toBe(64_000);
+    // Stored the way the API-key service stores lists; every reader parses both shapes.
+    expect(modelsOrNull(row?.model_allowlist)).toEqual(["demo/model-a"]);
+    // The admin types an unknown model: refused, package unchanged. "semua" clears the list.
+    await press(ADMIN, "a:pe:starter:models");
+    await text(ADMIN, "demo/model-a, ghost/model");
+    expect(lastText(ADMIN)).toContain("ghost/model");
+    expect((await store.getPackage("starter"))?.models).toEqual(["demo/model-a"]);
+    await text(ADMIN, "semua");
+    expect((await store.getPackage("starter"))?.models).toBeNull();
+    await store.updatePackage("starter", "maxin", null);
+    // Renewing on the cleared package lifts both limits from the key.
+    await press(BUYER, `b:pay:starter:-:${keyId}`);
+    const renewal = await store.openOrderOf(BUYER);
+    await photo(BUYER, "proof-renew");
+    await press(ADMIN, `a:ok:${renewal?.id}`);
+    const renewed = (await pool`SELECT max_input_tokens, model_allowlist FROM api_keys WHERE id = ${keyId}`)[0];
+    expect(renewed?.max_input_tokens).toBeNull();
+    expect(modelsOrNull(renewed?.model_allowlist)).toBeNull();
   });
 
   test("a buyer can own two keys of the same package", async () => {

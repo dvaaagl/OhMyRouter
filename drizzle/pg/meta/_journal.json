@@ -232,6 +232,13 @@
       "when": 1794096000000,
       "tag": "033_relay_open",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1794182400000,
+      "tag": "034_key_request_limits",
+      "breakpoints": true
     }
   ]
 }

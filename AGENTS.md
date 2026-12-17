@@ -33,7 +33,7 @@
 - Passthrough requires explicit same-ecosystem declaration and still passes auth, SSRF, header, lifecycle, and kill-switch checks.
 - Capability preflight and total-deadline ordering are mandatory.
 - Provider quirks/execution policy are registered exactly once as `Record<string, ...>` data in `src/proxy/policy/profiles.ts`; `applyProviderQuirkPolicy`/`applyRequiredProviderHeaders` have exactly one implementation, in `src/proxy/policy/projection.ts` — never re-implement or re-export a second copy elsewhere.
-- Client-facing proxy errors have exactly one serializer: `writeErrorResponse` (`src/proxy/events/commit.ts`), which preserves `failure.statusCode` and `failure.upstream?.providerCode`. Do not add a second error-to-Response mapping.
+- Client-facing proxy errors have exactly one serializer: `writeErrorResponse` (`src/proxy/events/commit.ts`), which preserves `failure.statusCode` and `failure.upstream?.providerCode`. Owner-approved exceptions: a busy/route failure with no status answers 503 (not a bare 502), and an upstream account's `quota_exceeded` answers 503 `provider_unavailable`, so buyers are not told their own quota is gone; 429/503 carry `Retry-After`. Do not add a second error-to-Response mapping.
 - Every `parseUpstreamFailure(response, ...)` call site must pass the real `providerId` from the in-scope `ProviderRequest.target.providerId` — never call it with the default `"unknown"`.
 - Coordination (`src/persistence/coordination.ts`) and telemetry cache (`src/persistence/telemetry/cache/redis.ts`) fall back to in-memory automatically when `REDIS_URL` is unset or unreachable; `persistence.coordination.degraded()` must stay wired into the startup log and console health endpoint whenever either is touched.
 

@@ -23,6 +23,7 @@ export interface ApiKeyListItem extends ApiKeyQuote {
   readonly oneTimeTokenLimit: number | null;
   readonly oneTimeTokensUsed: number;
   readonly maxConcurrentRequests: number | null;
+  readonly maxInputTokens: number | null;
   readonly providerAllowlist: string[] | null;
   readonly modelAllowlist: string[] | null;
   readonly modelDenylist: string[] | null;
@@ -41,6 +42,7 @@ export interface ApiKeyPatch {
   readonly monthlyTokenLimit?: number | null;
   readonly oneTimeTokenLimit?: number | null;
   readonly maxConcurrentRequests?: number | null;
+  readonly maxInputTokens?: number | null;
   readonly providerAllowlist?: string[] | null;
   readonly modelAllowlist?: string[] | null;
   readonly modelDenylist?: string[] | null;
@@ -116,6 +118,7 @@ interface ApiKeyListRow {
   readonly one_time_token_limit: number | null;
   readonly one_time_tokens_used: number | null;
   readonly max_concurrent_requests: number | null;
+  readonly max_input_tokens?: number | null;
   readonly provider_allowlist: unknown;
   readonly model_allowlist: unknown;
   readonly model_denylist: unknown;
@@ -216,7 +219,7 @@ export function createApiKeysServices(pool: PostgresPool, options: { readonly ca
 
   const consoleApiKeys = {
     async list() {
-      const rows = (await pool`SELECT id, name, key_prefix, active, rate_limit_rpm, daily_token_limit, monthly_token_limit, one_time_token_limit, one_time_tokens_used, max_concurrent_requests, provider_allowlist, model_allowlist, model_denylist, notes_title, notes_subtitle, notes_body, last_used_at, created_at, revoked_at FROM api_keys ORDER BY created_at`) as unknown as ApiKeyListRow[];
+      const rows = (await pool`SELECT id, name, key_prefix, active, rate_limit_rpm, daily_token_limit, monthly_token_limit, one_time_token_limit, one_time_tokens_used, max_concurrent_requests, max_input_tokens, provider_allowlist, model_allowlist, model_denylist, notes_title, notes_subtitle, notes_body, last_used_at, created_at, revoked_at FROM api_keys ORDER BY created_at`) as unknown as ApiKeyListRow[];
       // Batched totals — single query when port supports it, eliminates N+1 per-row lookups
       let usageMap: Record<string, { readonly totalTokens: number; readonly totalRequests: number }> = {};
       if (rows.length > 0 && options.usage) {
@@ -239,6 +242,7 @@ export function createApiKeysServices(pool: PostgresPool, options: { readonly ca
           oneTimeTokenLimit: row.one_time_token_limit ?? null,
           oneTimeTokensUsed: row.one_time_tokens_used ?? 0,
           maxConcurrentRequests: row.max_concurrent_requests ?? null,
+          maxInputTokens: row.max_input_tokens ?? null,
           providerAllowlist: parseStringArray(row.provider_allowlist),
           modelAllowlist: parseStringArray(row.model_allowlist),
           modelDenylist: parseStringArray(row.model_denylist),
@@ -343,6 +347,10 @@ export function createApiKeysServices(pool: PostgresPool, options: { readonly ca
       if (v.oneTimeTokenLimit !== undefined) await pool`UPDATE api_keys SET one_time_token_limit = ${v.oneTimeTokenLimit === null ? null : Number(v.oneTimeTokenLimit)} WHERE id = ${id}`;
       if (v.maxConcurrentRequests !== undefined) await pool`UPDATE api_keys SET max_concurrent_requests = ${v.maxConcurrentRequests === null ? null : Number(v.maxConcurrentRequests)} WHERE id = ${id}`;
       if (v.maxIps !== undefined) await pool`UPDATE api_keys SET max_ips = ${v.maxIps === null ? null : Number(v.maxIps)} WHERE id = ${id}`;
+      if (v.maxInputTokens !== undefined) {
+        const cap = v.maxInputTokens === null ? null : Number(v.maxInputTokens);
+        await pool`UPDATE api_keys SET max_input_tokens = ${cap !== null && Number.isSafeInteger(cap) && cap > 0 ? cap : null} WHERE id = ${id}`;
+      }
       if (typeof v.noticeExempt === "boolean") await pool`UPDATE api_keys SET notice_exempt = ${v.noticeExempt} WHERE id = ${id}`;
       if (v.providerAllowlist !== undefined) {
         const val = serializeStringArray(parseStringArray(v.providerAllowlist));

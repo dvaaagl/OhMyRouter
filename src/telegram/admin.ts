@@ -1,7 +1,7 @@
 import type { InlineButton, Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
 import { adminIds, send, show, toast, type BotDeps, type Target } from "./context.js";
-import { bar, dateTime, DIV, E, esc, idr, parseIdr, tokens } from "./format.js";
+import { bar, dateTime, DIV, E, esc, idr, parseIdr, requestLimitsLine, tokens } from "./format.js";
 import type { TelegramMessage } from "./buyer.js";
 import { handleGrowthAdminCallback, handleGrowthAdminState } from "./admin-growth.js";
 import { approveOrder, rejectOrder } from "./growth.js";
@@ -24,6 +24,8 @@ const PACKAGE_FIELDS: Readonly<Record<string, { readonly label: string; readonly
   ips: { label: "🌐 Batas IP", prompt: "Kirim jumlah IP aktif per key. Kirim 0 untuk tanpa batas." },
   tokens: { label: "🎟 Jenis / token", prompt: "Kirim jumlah token untuk paket <b>per token</b>, misalnya 10000000 (10 juta). Pembeli bisa pakai sampai saldo habis atau masa aktif lewat.\nKirim <b>0</b> untuk paket <b>unlimited</b> (bebas pakai sampai masa aktif habis)." },
   fairuse: { label: "📏 Batas wajar", prompt: "Khusus paket unlimited. Kirim batas wajar harian dalam token berbobot, misalnya 5000000 (5 juta). Lewat batas = auto-ban. Kirim 0 untuk benar-benar bebas (tanpa batas harian)." },
+  maxin: { label: "📥 Maks token/request", prompt: "Kirim batas token input per request, misalnya 64000. Request yang lebih besar ditolak dengan pesan jelas, supaya satu pembeli tidak menghabiskan jatah upstream. Kirim 0 untuk tanpa batas." },
+  models: { label: "🧠 Model", prompt: "Kirim nama model yang boleh dipakai, pisahkan dengan koma, misalnya:\n<code>subq-savant-latest, subq-savant-1.4</code>\nKirim <b>semua</b> untuk mengizinkan semua model yang dijual." },
 };
 
 /** One-line billing summary of a package. */
@@ -205,7 +207,7 @@ async function showPackages(deps: BotDeps, target: Target): Promise<void> {
 }
 
 async function showPackage(deps: BotDeps, target: Target, pkg: StorePackage): Promise<void> {
-  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${packageKindLine(pkg)}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
+  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${packageKindLine(pkg)}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n${requestLimitsLine(pkg.maxInputTokens, pkg.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
     ...Object.entries(PACKAGE_FIELDS).reduce<InlineButton[][]>((rows, [field, meta], index) => {
       const button: InlineButton = { text: meta.label, callback_data: `a:pe:${pkg.id}:${field}` };
       if (index % 2 === 0) rows.push([button]);
@@ -562,11 +564,26 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
     }
     case "pkg_field": {
       const pkgId = String(data.pkgId ?? "");
-      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens";
+      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "maxin" | "models";
+      if (field === "models") {
+        const parsed = await parseModelList(deps, text);
+        if (typeof parsed === "string") {
+          await invalid(`${parsed}\n\n${PACKAGE_FIELDS.models?.prompt ?? ""}`);
+          return true;
+        }
+        await deps.store.setState(admin.telegramId, null);
+        await deps.store.updatePackage(pkgId, "models", parsed);
+        const pkg = await deps.store.getPackage(pkgId);
+        if (pkg !== null) await showPackage(deps, target, pkg);
+        return true;
+      }
       let value: string | number | null;
       if (field === "name") value = text.length >= 1 && text.length <= 40 ? text : null;
       else if (field === "price") value = parseIdr(text);
-      else if (field === "fairuse" || field === "tokens") {
+      else if (field === "maxin") {
+        const parsed = /^\d+$/.test(text.replace(/[._\s]/g, "")) ? Number(text.replace(/[._\s]/g, "")) : null;
+        value = parsed !== null && (parsed === 0 || (parsed >= 1_000 && parsed <= 10_000_000)) ? parsed : null;
+      } else if (field === "fairuse" || field === "tokens") {
         const parsed = /^\d+$/.test(text.replace(/[._\s]/g, "")) ? Number(text.replace(/[._\s]/g, "")) : null;
         value = parsed !== null && parsed <= 100_000_000_000 ? parsed : null;
       } else {
@@ -578,7 +595,7 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
         return true;
       }
       await deps.store.setState(admin.telegramId, null);
-      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse" || field === "tokens") && value === 0 ? null : value);
+      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse" || field === "tokens" || field === "maxin") && value === 0 ? null : value);
       const pkg = await deps.store.getPackage(pkgId);
       if (pkg !== null) await showPackage(deps, target, pkg);
       return true;
@@ -720,4 +737,23 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
     default:
       return false;
   }
+}
+
+/**
+ * Reads a comma-separated model list typed by an admin and checks each name against the models for sale.
+ *
+ * @param deps Bot dependencies.
+ * @param text Admin's message.
+ * @returns The list (null = every model), or a reason it was refused.
+ */
+export async function parseModelList(deps: BotDeps, text: string): Promise<readonly string[] | null | string> {
+  const trimmed = text.trim();
+  if (/^(semua|all|0|-)$/i.test(trimmed)) return null;
+  const names = [...new Set(trimmed.split(/[,\n]/).map((name) => name.trim()).filter((name) => name !== ""))];
+  if (names.length === 0) return "Daftar model kosong.";
+  if (names.length > 100) return "Maksimal 100 model.";
+  const forSale = new Set((await deps.catalog.list()).map((entry) => entry.id));
+  const unknown = names.filter((name) => !forSale.has(name));
+  if (unknown.length > 0) return `Model tidak dikenal: ${unknown.map((name) => `<code>${esc(name)}</code>`).join(", ")}. Pakai nama persis seperti di daftar model yang dijual.`;
+  return names;
 }

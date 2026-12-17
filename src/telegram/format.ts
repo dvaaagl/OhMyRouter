@@ -207,3 +207,17 @@ export const E = {
   eyes: ce("5210956306952758910", "👀"),
   reveal: ce("5210956306952758910", "👀"),
 } as const;
+
+/**
+ * One line describing a key's per-request cap and model list, or null when neither is set.
+ *
+ * @param maxInputTokens Cap, or null/0 for none.
+ * @param models Allowed model names, or null/empty for all.
+ * @returns HTML text, or null.
+ */
+export function requestLimitsLine(maxInputTokens: number | null, models: readonly string[] | null): string | null {
+  const parts: string[] = [];
+  if (maxInputTokens !== null && maxInputTokens > 0) parts.push(`📥 Maks <b>${tokens(maxInputTokens)}</b> token input per request`);
+  if (models !== null && models.length > 0) parts.push(`🧠 Model: ${models.map((model) => `<code>${esc(model)}</code>`).join(", ")}`);
+  return parts.length === 0 ? null : parts.join("\n");
+}

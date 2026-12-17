@@ -227,7 +227,7 @@ function presentFailure(error: InternalFailure): { status: number; type: string;
   if (kind === "provider_rate_limited") {
     return { status: 429, type: kind, message: "This model is busy upstream. Please retry shortly." };
   }
-  if (BUSY_KINDS.has(kind) && (numeric === null || numeric >= 500)) {
+  if (BUSY_KINDS.has(kind) && numeric === null) {
     return { status: 503, type: kind === "internal_error" ? "provider_unavailable" : kind, message: "The model is busy right now. Please retry in a few seconds." };
   }
   return { status: numeric ?? 502, type: kind, message: error.safeMessage ?? "Upstream provider request failed." };

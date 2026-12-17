@@ -1,6 +1,6 @@
 import type { InlineButton, Keyboard } from "./client.js";
 import { adminIds, isPublicUrl, notifyAdmins, send, show, toast, type BotDeps, type Target } from "./context.js";
-import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, tokens } from "./format.js";
+import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, requestLimitsLine, tokens } from "./format.js";
 import { keyDeliveryButtons, keyDeliveryText } from "./orders.js";
 import { renderOnce, startAutoRefresh, stopLive, type Frame } from "./live.js";
 import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from "./store.js";
@@ -114,7 +114,8 @@ function packageCard(pkg: StorePackage, detailed = false): string {
   const rate = pkg.kind === "token" ? "" : perDay(pkg.priceIdr, pkg.activeDays);
   const title = `${pkg.recommended ? E.crown : E.gem} <b>${esc(pkg.name)}</b> · <b>${idr(pkg.priceIdr)}</b>${pkg.recommended ? `  ${E.fire} <i>paling laris</i>` : ""}`;
   const limits = [`${pkg.maxConcurrent} paralel`, ...(pkg.rateLimitRpm === null ? [] : [`${pkg.rateLimitRpm} request/menit`]), ...(pkg.maxIps === null ? [] : [`maks ${pkg.maxIps} IP`])].join(" · ");
-  const spec = `${packageTerms(pkg)}\n${E.calendar} ${pkg.kind === "token" ? "Berlaku" : "Aktif"} <b>${pkg.activeDays} hari</b>${rate === "" ? "" : ` · ${rate}`}\n${E.bolt} ${limits}`;
+  const extra = requestLimitsLine(pkg.maxInputTokens, pkg.models);
+  const spec = `${packageTerms(pkg)}\n${E.calendar} ${pkg.kind === "token" ? "Berlaku" : "Aktif"} <b>${pkg.activeDays} hari</b>${rate === "" ? "" : ` · ${rate}`}\n${E.bolt} ${limits}${extra === null ? "" : `\n${extra}`}`;
   return `${title}\n${detailed ? `<i>${packageTagline(pkg)}</i>\n` : ""}<blockquote>${spec}</blockquote>`;
 }
 

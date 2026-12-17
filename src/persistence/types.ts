@@ -58,6 +58,8 @@ export interface ApiKeyPublic {
   readonly oneTimeTokensUsed: number;
   readonly maxConcurrentRequests: number | null;
   readonly maxIps?: number | null;
+  /** Largest estimated input a single request may carry; null = no cap. */
+  readonly maxInputTokens?: number | null;
   readonly noticeExempt?: boolean;
   readonly providerAllowlist: string | null;
   readonly modelAllowlist: string | null;

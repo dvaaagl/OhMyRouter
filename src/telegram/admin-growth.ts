@@ -1,7 +1,7 @@
 // Admin screens for menu sections, trials, referrals, compensation, tickets, funnel and profit.
 import type { InlineButton, Keyboard } from "./client.js";
 import { send, show, toast, type BotDeps, type Target } from "./context.js";
-import { bar, dateTime, DIV, E, esc, idr, tokens } from "./format.js";
+import { bar, dateTime, DIV, E, esc, idr, requestLimitsLine, tokens } from "./format.js";
 import { closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, profitReport, replyTicket, trialSettings, type ProfitRow } from "./growth.js";
 import { referralSettings } from "./referral.js";
 import type { BotUser } from "./store.js";
@@ -123,7 +123,7 @@ async function showProfit(deps: BotDeps, target: Target, days: number): Promise<
 
 async function showTrial(deps: BotDeps, target: Target): Promise<void> {
   const [settings, stats] = await Promise.all([trialSettings(deps), deps.shop.trialStats()]);
-  await show(deps, target, `${E.free} <b>Free trial</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>${E.infinity} Token unlimited selama <b>${settings.hours} jam</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} RPM · maks ${settings.maxIps} IP\n${E.lock} 1 ID Telegram hanya 1x klaim</blockquote>\n\nSudah klaim: <b>${stats.claimed}</b>\nSedang berjalan: <b>${stats.running}</b>\n\n<i>${E.info} Durasi dan batas diubah di web console, menu Growth.</i>`, [
+  await show(deps, target, `${E.free} <b>Free trial</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>${E.infinity} Token unlimited selama <b>${settings.hours} jam</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} RPM · maks ${settings.maxIps} IP\n${requestLimitsLine(settings.maxInputTokens, settings.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n${E.lock} 1 ID Telegram hanya 1x klaim</blockquote>\n\nSudah klaim: <b>${stats.claimed}</b>\nSedang berjalan: <b>${stats.running}</b>\n\n<i>${E.info} Durasi dan batas diubah di web console, menu Growth.</i>`, [
     [settings.enabled ? { text: "⏸ Matikan free trial", callback_data: "a:trt", style: "danger" } : { text: "▶️ Nyalakan free trial", callback_data: "a:trt", style: "success" }],
     [{ text: "⬅️ Toko", callback_data: "a:m:shop" }, ADMIN_HOME],
   ]);

@@ -16,9 +16,16 @@ export interface StorePackage {
   readonly kind: PackageKind;
   /** Tokens included in a token package; null for unlimited. */
   readonly tokenQuota: number | null;
+  /** Largest estimated input per request; null = no cap. */
+  readonly maxInputTokens: number | null;
+  /** Model names the key may use; null = every model for sale. */
+  readonly models: readonly string[] | null;
   readonly active: boolean;
   readonly recommended: boolean;
 }
+
+/** Package settings an admin can change one at a time. */
+export type PackageField = "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "kind" | "maxin" | "models";
 
 /** How a package is billed. */
 export type PackageKind = "unlimited" | "token";
@@ -50,6 +57,8 @@ export interface StoreOrder {
   readonly fairUseDailyTokens: number | null;
   readonly kind: PackageKind;
   readonly tokenQuota: number | null;
+  readonly maxInputTokens: number | null;
+  readonly models: readonly string[] | null;
   readonly amountIdr: number;
   readonly discountIdr: number;
   readonly promoCode: string | null;
@@ -121,6 +130,20 @@ const iso = (value: unknown): string => (value instanceof Date ? value.toISOStri
 const isoOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : iso(value));
 const numOrNull = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
 
+/** Reads a stored model list; anything empty or malformed means every model. */
+export function modelsOrNull(value: unknown): readonly string[] | null {
+  let list: unknown = value;
+  if (typeof value === "string") {
+    try { list = JSON.parse(value); } catch { return null; }
+  }
+  if (!Array.isArray(list)) return null;
+  const names = list.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim());
+  return names.length === 0 ? null : names;
+}
+
+/** Serializes a model list for a jsonb column; an empty list is stored as NULL (every model). */
+const modelsJson = (models: readonly string[] | null | undefined): string | null => (models === null || models === undefined || models.length === 0 ? null : JSON.stringify([...models]));
+
 function toPackage(row: Row): StorePackage {
   return {
     id: String(row.id),
@@ -133,6 +156,8 @@ function toPackage(row: Row): StorePackage {
     fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
     kind: row.kind === "token" ? "token" : "unlimited",
     tokenQuota: numOrNull(row.token_quota),
+    maxInputTokens: numOrNull(row.max_input_tokens),
+    models: modelsOrNull(row.model_allowlist),
     active: row.active === true,
     recommended: row.recommended === true,
   };
@@ -163,6 +188,8 @@ function toOrder(row: Row): StoreOrder {
     fairUseDailyTokens: numOrNull(row.fair_use_daily_tokens),
     kind: row.kind === "token" ? "token" : "unlimited",
     tokenQuota: numOrNull(row.token_quota),
+    maxInputTokens: numOrNull(row.max_input_tokens),
+    models: modelsOrNull(row.model_allowlist),
     amountIdr: Number(row.amount_idr),
     discountIdr: Number(row.discount_idr),
     promoCode: row.promo_code ?? null,
@@ -323,7 +350,10 @@ export function createStoreRepository(pool: PostgresPool) {
         ON CONFLICT (id) DO NOTHING RETURNING id`;
       return rows.length > 0;
     },
-    async updatePackage(id: string, field: "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "kind", value: string | number | null): Promise<void> {
+    async updatePackage(id: string, field: PackageField, value: string | number | readonly string[] | null): Promise<void> {
+      if (field === "maxin") await q`UPDATE store_packages SET max_input_tokens = ${typeof value === "number" && value > 0 ? value : null}, updated_at = now() WHERE id = ${id}`;
+      if (field === "models") await q`UPDATE store_packages SET model_allowlist = ${modelsJson(Array.isArray(value) ? value : null)}::jsonb, updated_at = now() WHERE id = ${id}`;
+      if (Array.isArray(value)) return;
       if (field === "fairuse") await q`UPDATE store_packages SET fair_use_daily_tokens = ${value}, updated_at = now() WHERE id = ${id}`;
       // A token package needs a token amount; switching to unlimited clears it.
       if (field === "tokens") await q`UPDATE store_packages SET token_quota = ${value}, kind = CASE WHEN ${value}::bigint IS NULL THEN 'unlimited' ELSE 'token' END, updated_at = now() WHERE id = ${id}`;
@@ -403,8 +433,8 @@ export function createStoreRepository(pool: PostgresPool) {
       const defaultRpm = Number((await q`SELECT value FROM store_settings WHERE key = 'default_rpm'`)[0]?.value ?? 0);
       const rpm = input.pkg.rateLimitRpm ?? (Number.isSafeInteger(defaultRpm) && defaultRpm > 0 ? defaultRpm : null);
       const isToken = input.pkg.kind === "token" && input.pkg.tokenQuota !== null;
-      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, amount_idr, discount_idr, promo_code, renew_api_key_id, status)
-        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${status})
+      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, max_input_tokens, model_allowlist, amount_idr, discount_idr, promo_code, renew_api_key_id, status)
+        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${input.pkg.maxInputTokens ?? null}, ${modelsJson(input.pkg.models)}::jsonb, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${status})
         RETURNING *`;
       return toOrder(rows[0] as Row);
     },
@@ -446,6 +476,7 @@ export function createStoreRepository(pool: PostgresPool) {
           ON CONFLICT (api_key_id) DO NOTHING`;
         const paid = await t`UPDATE store_orders SET status = 'paid', api_key_id = ${apiKeyId}, paid_at = now(), updated_at = now() WHERE id = ${order.id} AND status = 'fulfilling' RETURNING id`;
         if (paid.length === 0) return;
+        await t`UPDATE api_keys SET max_input_tokens = ${order.maxInputTokens}, model_allowlist = ${modelsJson(order.models)}::jsonb WHERE id = ${apiKeyId}`;
         if (order.kind === "token" && order.tokenQuota !== null) {
           await t`UPDATE api_keys SET fair_use_daily_tokens = NULL, token_quota = ${order.tokenQuota}, token_used = 0, token_notice = 0 WHERE id = ${apiKeyId}`;
           await t`INSERT INTO key_token_events (api_key_id, delta, quota_after, reason, actor, order_id) VALUES (${apiKeyId}, ${order.tokenQuota}, ${order.tokenQuota}, 'purchase', 'order', ${order.id})`;
@@ -461,7 +492,7 @@ export function createStoreRepository(pool: PostgresPool) {
         const claimed = await t`UPDATE store_orders SET status = 'paid', api_key_id = ${apiKeyId}, paid_at = now(), updated_at = now() WHERE id = ${order.id} AND status = 'fulfilling' RETURNING id`;
         if (claimed.length === 0) return false;
         // A renewal is a fresh period: new limits, and the buyer's self-unbans start over.
-        await t`UPDATE api_keys SET max_concurrent_requests = ${order.maxConcurrent}, rate_limit_rpm = ${order.rateLimitRpm}, max_ips = ${order.maxIps}, self_unban_count = 0, active = true, revoked_at = NULL WHERE id = ${apiKeyId}`;
+        await t`UPDATE api_keys SET max_concurrent_requests = ${order.maxConcurrent}, rate_limit_rpm = ${order.rateLimitRpm}, max_ips = ${order.maxIps}, max_input_tokens = ${order.maxInputTokens}, model_allowlist = ${modelsJson(order.models)}::jsonb, self_unban_count = 0, active = true, revoked_at = NULL WHERE id = ${apiKeyId}`;
         if (order.kind === "token" && order.tokenQuota !== null) {
           // Top-up: leftover tokens carry over. A key coming from unlimited starts at zero use.
           const row = (await t`UPDATE api_keys SET fair_use_daily_tokens = NULL, token_notice = 0,

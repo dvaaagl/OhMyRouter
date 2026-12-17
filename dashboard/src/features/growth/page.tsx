@@ -13,7 +13,7 @@ import { formatTokens } from "../../lib/format";
 import { getErrorMessage } from "../../lib/helpers.js";
 import { toast } from "../../lib/toast";
 
-interface Trial { readonly enabled: boolean; readonly hours: number; readonly parallel: number; readonly rpm: number; readonly maxIps: number }
+interface Trial { readonly enabled: boolean; readonly hours: number; readonly parallel: number; readonly rpm: number; readonly maxIps: number; readonly maxInputTokens: number; readonly models: readonly string[] }
 interface Referral { readonly enabled: boolean; readonly days: number; readonly tokens: number }
 interface Funnel { readonly users: number; readonly joined: number; readonly viewed: number; readonly trial: number; readonly ordered: number; readonly paid: number; readonly trialPaid: number }
 interface Growth {
@@ -67,6 +67,27 @@ function SettingsForm<T extends { readonly enabled: boolean }>({ name, saved, fi
       <div className="flex items-center justify-between gap-3 text-sm"><span>{switchLabel}</span><Switch label={switchLabel} checked={saved.enabled} disabled={save.isPending} onChange={(enabled) => save.mutate({ enabled })} /></div>
       <div className="grid grid-cols-2 gap-3">{fields.map(({ key, label, min }) => <NumberField key={key} id={`${name}-${key}`} label={label} min={min} value={draft[key] ?? ""} onChange={(value) => setDraft({ ...draft, [key]: value })} />)}</div>
       <div className="flex justify-end"><Button type="submit" size="sm" disabled={save.isPending || fields.every(({ key }) => draft[key] === String(saved[key]))}>Save</Button></div>
+    </form>
+  );
+}
+
+/** Which models a trial key may use; empty means every model for sale. */
+function TrialModelsForm({ saved }: { readonly saved: readonly string[] }) {
+  const queryClient = useQueryClient();
+  const savedText = saved.join(", ");
+  const [draft, setDraft] = useState(savedText);
+  const save = useMutation({
+    mutationFn: (models: string[]) => apiPut("/shop/growth/settings", { trial: { models } }),
+    onSuccess: () => { toast.success("Saved. New trial keys use it"); void queryClient.invalidateQueries({ queryKey: KEY }); },
+    onError: (error) => { toast.error(getErrorMessage(error)); },
+  });
+  const models = [...new Set(draft.split(/[,\n]/).map((name) => name.trim()).filter((name) => name !== ""))];
+  return (
+    <form className="mt-3 space-y-2 border-t border-[var(--inner-border)] pt-3" onSubmit={(event) => { event.preventDefault(); save.mutate(models); }}>
+      <Label htmlFor="trial-models">Allowed models</Label>
+      <Input id="trial-models" placeholder="Empty = every model for sale" value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <p className="text-[11px] text-[var(--text-3)]">Comma separated, as buyers see them in /v1/models. Applies to trials started after saving.</p>
+      <div className="flex justify-end"><Button type="submit" size="sm" disabled={save.isPending || models.join(", ") === savedText}>Save models</Button></div>
     </form>
   );
 }
@@ -127,7 +148,8 @@ export function GrowthPage() {
         <Card>
           <CardHeader title="Free trial" sub="Unlimited tokens until time runs out. One claim per Telegram ID, ever." icon={Gift} />
           <p className="mb-3 text-sm text-[var(--text-2)]"><b className="text-[var(--text-1)]">{data.trialStats.claimed}</b> claimed · <b className="text-[var(--text-1)]">{data.trialStats.running}</b> running now</p>
-          <SettingsForm name="trial" saved={data.trial} switchLabel="Offer the free trial" fields={[{ key: "hours", label: "Hours", min: 1 }, { key: "parallel", label: "Parallel requests", min: 1 }, { key: "rpm", label: "Requests per minute", min: 1 }, { key: "maxIps", label: "Max IPs", min: 1 }]} />
+          <SettingsForm name="trial" saved={data.trial} switchLabel="Offer the free trial" fields={[{ key: "hours", label: "Hours", min: 1 }, { key: "parallel", label: "Parallel requests", min: 1 }, { key: "rpm", label: "Requests per minute", min: 1 }, { key: "maxIps", label: "Max IPs", min: 1 }, { key: "maxInputTokens", label: "Max input tokens / request (0 = no cap)", min: 0 }]} />
+          <TrialModelsForm saved={data.trial.models} />
         </Card>
         <Card>
           <CardHeader title="Referrals" sub="The inviter earns this when a new friend pays for the first time." icon={UserPlus} />

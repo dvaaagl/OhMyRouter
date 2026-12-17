@@ -25,6 +25,8 @@ interface StorePackage {
   readonly fairUseDailyTokens: number | null;
   readonly kind: Kind;
   readonly tokenQuota: number | null;
+  readonly maxInputTokens: number | null;
+  readonly models: readonly string[] | null;
   readonly active: boolean;
   readonly recommended: boolean;
 }
@@ -39,10 +41,12 @@ interface Draft {
   kind: Kind;
   tokenQuota: string;
   fairUseDailyTokens: string;
+  maxInputTokens: string;
+  models: string;
 }
 
 const QUERY_KEY = ["packages"];
-const EMPTY: Draft = { name: "", priceIdr: "", activeDays: "30", maxConcurrent: "3", rateLimitRpm: "", maxIps: "", kind: "unlimited", tokenQuota: "", fairUseDailyTokens: "" };
+const EMPTY: Draft = { name: "", priceIdr: "", activeDays: "30", maxConcurrent: "3", rateLimitRpm: "", maxIps: "", kind: "unlimited", tokenQuota: "", fairUseDailyTokens: "", maxInputTokens: "", models: "" };
 
 const idr = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
 const digits = (value: string): string => value.replace(/[._\s,]/g, "");
@@ -58,7 +62,15 @@ const toDraft = (pkg: StorePackage): Draft => ({
   kind: pkg.kind,
   tokenQuota: pkg.tokenQuota?.toString() ?? "",
   fairUseDailyTokens: pkg.fairUseDailyTokens?.toString() ?? "",
+  maxInputTokens: pkg.maxInputTokens?.toString() ?? "",
+  models: (pkg.models ?? []).join(", "),
 });
+
+/** Splits a comma or newline separated model list; empty means every model. */
+const modelList = (value: string): string[] | null => {
+  const names = [...new Set(value.split(/[,\n]/).map((name) => name.trim()).filter((name) => name !== ""))];
+  return names.length === 0 ? null : names;
+};
 
 const termsOf = (pkg: StorePackage): string => {
   if (pkg.kind === "token" && pkg.tokenQuota !== null) return `${formatTokens(pkg.tokenQuota)} tokens`;
@@ -87,9 +99,14 @@ export function PackagesPage() {
         maxIps: numberOrNull(draft.maxIps),
         fairUseDailyTokens: draft.kind === "unlimited" ? numberOrNull(draft.fairUseDailyTokens) : null,
       };
-      if (editing === "new") return apiPost("/packages", body);
+      // Request limits are set after creation through the same edit path, so both screens share one validation.
+      const limits = { maxInputTokens: numberOrNull(draft.maxInputTokens), models: modelList(draft.models) };
+      if (editing === "new") {
+        const created = await apiPost<StorePackage>("/packages", body);
+        return apiPatch(`/packages/${encodeURIComponent(created.id)}`, limits);
+      }
       if (editing === null) throw new Error("Nothing to save");
-      return apiPatch(`/packages/${encodeURIComponent(editing.id)}`, body);
+      return apiPatch(`/packages/${encodeURIComponent(editing.id)}`, { ...body, ...limits });
     },
     onSuccess: () => { toast.success("Package saved — the bot and website show it now"); setEditing(null); refresh(); },
     onError,
@@ -131,7 +148,7 @@ export function PackagesPage() {
                     {pkg.recommended && <Badge tone="warn">Recommended</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-[var(--text-2)]">{idr(pkg.priceIdr)} · {termsOf(pkg)} · {pkg.activeDays} days</p>
-                  <p className="mt-1 text-xs text-[var(--text-3)]">Parallel {pkg.maxConcurrent} · RPM {pkg.rateLimitRpm ?? "default"} · IPs {pkg.maxIps ?? "no limit"}</p>
+                  <p className="mt-1 text-xs text-[var(--text-3)]">Parallel {pkg.maxConcurrent} · RPM {pkg.rateLimitRpm ?? "default"} · IPs {pkg.maxIps ?? "no limit"} · Input/request {pkg.maxInputTokens === null ? "no cap" : formatTokens(pkg.maxInputTokens)} · Models {pkg.models === null ? "all" : pkg.models.join(", ")}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate({ pkg, field: "active" })}>{pkg.active ? "Hide" : "Sell"}</Button>
@@ -184,6 +201,18 @@ export function PackagesPage() {
                 <Label htmlFor="pkg-ips">Max IPs</Label>
                 <Input id="pkg-ips" type="number" min={1} max={100000} placeholder="Empty = no limit" value={draft.maxIps} onChange={(event) => setDraft({ ...draft, maxIps: event.target.value })} />
                 <p className="mt-1 text-[11px] text-[var(--text-3)]">Active IPs per key in the last hour.</p>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="pkg-maxin">Max input tokens per request</Label>
+                <Input id="pkg-maxin" inputMode="numeric" placeholder="Empty = no cap" value={draft.maxInputTokens} onChange={(event) => setDraft({ ...draft, maxInputTokens: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">Bigger requests are refused with a clear message (1,000 to 10,000,000), so one buyer cannot drain a shared upstream account.</p>
+              </div>
+              <div>
+                <Label htmlFor="pkg-models">Allowed models</Label>
+                <Input id="pkg-models" placeholder="Empty = every model for sale" value={draft.models} onChange={(event) => setDraft({ ...draft, models: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">Comma separated, exactly as buyers see them in /v1/models (for example subq-savant-latest).</p>
               </div>
             </div>
             <p className="text-xs text-[var(--text-3)]">Changes apply to the next order. Keys already sold keep their terms until renewed (edit a single key's RPM in Customers).</p>

@@ -4,7 +4,7 @@ import { generateApiKeySecret } from "../console/services/api-keys.js";
 import { DEFAULT_ABUSE_POLICY, weightedTokens } from "../runtime/abuse/policy.js";
 import { TelegramApiError, type Keyboard } from "./client.js";
 import { adminIds, send, type BotDeps } from "./context.js";
-import { dateTime, E, esc, tokens } from "./format.js";
+import { dateTime, E, esc, requestLimitsLine, tokens } from "./format.js";
 import { fulfilOrder } from "./orders.js";
 import { readSettings, type ReferralSettings } from "./referral.js";
 import type { FunnelCounts } from "./shop-repo.js";
@@ -16,9 +16,13 @@ export interface TrialSettings {
   readonly parallel: number;
   readonly rpm: number;
   readonly maxIps: number;
+  /** Largest estimated input per request; 0 = no cap. */
+  readonly maxInputTokens: number;
+  /** Model names a trial key may use; empty = every model for sale. */
+  readonly models: readonly string[];
 }
 
-export const DEFAULT_TRIAL: TrialSettings = { enabled: true, hours: 5, parallel: 5, rpm: 20, maxIps: 2 };
+export const DEFAULT_TRIAL: TrialSettings = { enabled: true, hours: 5, parallel: 5, rpm: 20, maxIps: 2, maxInputTokens: 0, models: [] };
 
 const whole = (value: unknown, min: number, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
 
@@ -34,6 +38,8 @@ export function trialError(value: TrialSettings): string | null {
   if (!whole(value.parallel, 1, 1_000)) return "parallel must be 1 to 1000";
   if (!whole(value.rpm, 1, 100_000)) return "rpm must be 1 to 100000";
   if (!whole(value.maxIps, 1, 1_000)) return "maxIps must be 1 to 1000";
+  if (!whole(value.maxInputTokens, 0, 10_000_000)) return "maxInputTokens must be 0 (no cap) to 10000000";
+  if (!Array.isArray(value.models) || value.models.length > 200 || value.models.some((model) => typeof model !== "string" || model.trim() === "" || model.length > 200)) return "models must be a list of model names";
   return null;
 }
 
@@ -52,7 +58,10 @@ export function referralError(value: ReferralSettings): string | null {
 
 /** @param deps Bot dependencies. @returns Current trial terms. */
 export async function trialSettings(deps: BotDeps): Promise<TrialSettings> {
-  return readSettings(await deps.store.getSetting("trial"), DEFAULT_TRIAL);
+  const settings = readSettings(await deps.store.getSetting("trial"), DEFAULT_TRIAL);
+  // A stored null or junk list must not reach the key as "no models allowed".
+  const models = Array.isArray(settings.models) ? settings.models.filter((model): model is string => typeof model === "string" && model.trim() !== "") : [];
+  return { ...settings, models };
 }
 
 /** Sends a message and remembers buyers who blocked the bot. Returns whether it arrived. */
@@ -108,7 +117,7 @@ export async function startTrial(deps: BotDeps, telegramId: number): Promise<{ r
     const created = await deps.apiKeys.create({ id: keyId, name: `Telegram ${telegramId} Free trial`, key: secret, maxConcurrentRequests: offer.parallel, rateLimitRpm: offer.rpm });
     if (!created.ok) throw new Error(`trial key creation failed: ${created.message ?? "unknown"}`);
   }
-  await deps.apiKeys.update(keyId, { maxIps: offer.maxIps });
+  await deps.apiKeys.update(keyId, { maxIps: offer.maxIps, maxInputTokens: offer.maxInputTokens > 0 ? offer.maxInputTokens : null, modelAllowlist: offer.models.length > 0 ? [...offer.models] : null });
   if (!(await deps.shop.activateTrial(telegramId, keyId, offer.hours, "Free Trial"))) return "used";
   deps.abuse?.invalidate(keyId);
   return { keyId, secret, settings: offer };
@@ -122,7 +131,8 @@ export async function startTrial(deps: BotDeps, telegramId: number): Promise<{ r
  * @returns HTML text.
  */
 export function trialStartedText(settings: TrialSettings, expiresAt: string | null): string {
-  return `${E.party} <b>Free trial aktif!</b>\n\n${E.infinity} <b>Token unlimited</b> selama <b>${settings.hours} jam</b>\n${E.clock} Sampai <b>${dateTime(expiresAt)}</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} request/menit · maks ${settings.maxIps} IP`;
+  const extra = requestLimitsLine(settings.maxInputTokens, settings.models);
+  return `${E.party} <b>Free trial aktif!</b>\n\n${E.infinity} <b>Token unlimited</b> selama <b>${settings.hours} jam</b>\n${E.clock} Sampai <b>${dateTime(expiresAt)}</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} request/menit · maks ${settings.maxIps} IP${extra === null ? "" : `\n${extra}`}`;
 }
 
 /**

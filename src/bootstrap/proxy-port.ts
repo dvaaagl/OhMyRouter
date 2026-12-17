@@ -128,7 +128,7 @@ export async function loadKeyAuthorization(pool: PostgresPool, apiKeyId: string 
       SELECT id, name, key_prefix, active, rate_limit_rpm, daily_token_limit,
              monthly_token_limit, one_time_token_limit, one_time_tokens_used,
              max_concurrent_requests, max_ips, notice_exempt, provider_allowlist, model_allowlist,
-             model_denylist, revoked_at
+             model_denylist, revoked_at, max_input_tokens
       FROM api_keys WHERE id = ${apiKeyId} LIMIT 1
     `) as unknown as Array<Record<string, unknown>>;
   } catch {
@@ -149,6 +149,7 @@ export async function loadKeyAuthorization(pool: PostgresPool, apiKeyId: string 
       oneTimeTokensUsed: typeof row.one_time_tokens_used === "number" ? row.one_time_tokens_used : 0,
       maxConcurrentRequests: toNullableNumber(row.max_concurrent_requests),
       maxIps: toNullableNumber(row.max_ips),
+      maxInputTokens: toNullableNumber(row.max_input_tokens),
       noticeExempt: row.notice_exempt === true,
       providerAllowlist: null,
       modelAllowlist: null,

@@ -237,6 +237,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
         ["rpm", v.rateLimitRpm, 1, 100_000, true],
         ["ips", v.maxIps, 1, 100_000, true],
         ["fairuse", v.fairUseDailyTokens, 1, 100_000_000_000, true],
+        ["maxin", v.maxInputTokens, 1_000, 10_000_000, true],
       ];
       for (const [field, raw, min, max, nullable] of plan) {
         if (raw === undefined) continue;
@@ -248,6 +249,11 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
         const name = v.name.trim();
         if (name.length < 1 || name.length > 40) return { ok: false, status: 400, message: "name must be 1 to 40 characters" };
         await store.updatePackage(id, "name", name);
+      }
+      if (v.models !== undefined) {
+        const models = v.models === null ? null : Array.isArray(v.models) ? [...new Set(v.models.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter((item) => item !== ""))] : undefined;
+        if (models === undefined || (models !== null && models.length > 100)) return { ok: false, status: 400, message: "models must be a list of model names, or null for every model" };
+        await store.updatePackage(id, "models", models !== null && models.length > 0 ? models : null);
       }
       if (v.kind === "unlimited") await store.updatePackage(id, "kind", "unlimited");
       if (v.kind === "token" || v.tokenQuota !== undefined) {
