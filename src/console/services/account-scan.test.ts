@@ -41,3 +41,18 @@ test("scans accounts and never reports the credential", async () => {
     server.stop(true);
   }
 });
+
+test("a scan can target one provider, and the provider list carries account counts", async () => {
+  const seen: unknown[][] = [];
+  const pool = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const sql = strings.join("?");
+    seen.push(values);
+    if (sql.includes("GROUP BY provider")) return [{ provider: "subq", accounts: "1000", active: "998" }, { provider: "mordiem", accounts: 4, active: 0 }];
+    return [];
+  }) as never;
+  const scans = createAccountScanService(pool, { get: () => undefined } as never, async () => null);
+  expect(await scans.providers()).toEqual([{ provider: "subq", accounts: 1000, active: 998 }, { provider: "mordiem", accounts: 4, active: 0 }]);
+  const started = await scans.start({ provider: " mordiem " });
+  expect(started.ok).toBe(true);
+  expect(seen.at(-1)).toContain("mordiem");
+});

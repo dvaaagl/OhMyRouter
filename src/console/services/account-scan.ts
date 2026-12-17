@@ -87,6 +87,16 @@ export function createAccountScanService(pool: PostgresPool, registry: ProviderR
 
   return {
     /**
+     * Lists providers that have API-key accounts, so a scan can target one of them.
+     *
+     * @returns Provider ids with their account counts, largest first.
+     */
+    async providers(): Promise<Array<{ provider: string; accounts: number; active: number }>> {
+      const rows = (await pool`SELECT provider, count(*)::int AS accounts, count(*) FILTER (WHERE active)::int AS active
+        FROM provider_accounts WHERE credential_kind = 'api_key' GROUP BY provider ORDER BY count(*) DESC, provider`) as unknown as Array<{ provider: string; accounts: number; active: number }>;
+      return rows.map((row) => ({ provider: String(row.provider), accounts: Number(row.accounts), active: Number(row.active) }));
+    },
+    /**
      * Starts a scan in the background.
      *
      * @param body Optional `provider` to scan only that provider's accounts.

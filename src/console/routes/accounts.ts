@@ -47,6 +47,7 @@ export function registerAccountRoutes(app: Elysia, deps: ConsoleDependencies): v
   const scan = deps.services.accountScan;
   const noScan = (): Response => errorResponse(501, "capability_unsupported", "account scan not configured");
   const scanResult = (job: unknown): Response => (job === null ? errorResponse(404, "model_not_found", "scan not found") : jsonResponse(job));
+  router.get("/console/api/account-scans/providers", async () => (scan === undefined ? noScan() : jsonResponse({ items: await scan.providers() })));
   router.post("/console/api/account-scans", async ({ body }) => (scan === undefined ? noScan() : toResponse(await scan.start(body))));
   router.get("/console/api/account-scans/:id", ({ params }) => (scan === undefined ? noScan() : scanResult(scan.status(params.id))));
   router.post("/console/api/account-scans/:id/stop", ({ params }) => (scan === undefined ? noScan() : scanResult(scan.stop(params.id))));
