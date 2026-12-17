@@ -58,7 +58,7 @@ export function recentOf(samples: readonly RequestSample[], now = Date.now()): R
 }
 
 const clock = (iso: string): string => new Date(iso).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const latency = (totals: UsageTotals): string => (totals.p50Ms === null ? "—" : `p50 <b>${seconds(totals.p50Ms)}</b>${totals.ttftMs === null ? "" : ` · token pertama <b>${seconds(totals.ttftMs)}</b>`}`);
+const latency = (totals: UsageTotals): string => (totals.p50Ms === null ? "-" : `p50 <b>${seconds(totals.p50Ms)}</b>${totals.ttftMs === null ? "" : ` · token pertama <b>${seconds(totals.ttftMs)}</b>`}`);
 
 async function buyerFrame(deps: BotDeps, telegramId: number, frame: number, live: boolean): Promise<Frame> {
   // Only this buyer's own keys are ever queried.

@@ -165,7 +165,7 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
   const scope = detail ? "a" : "s";
   const time = new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const text = [
-    `${E.gem} <b>Oh My Omop</b>  ·  <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `${E.gem} <b>Oh My Router</b>  ·  <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
     DIV,
     live ? "<i>Pantauan layanan realtime · update otomatis tiap 1 menit</i>" : "<i>Update otomatis berhenti. Tekan “Pantau live” untuk lanjut.</i>",
     "",

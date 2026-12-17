@@ -67,7 +67,7 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   const tagline = (welcome ?? "").trim();
   const showTagline = tagline !== "" && !/^welcome bro/i.test(tagline);
   const canTry = typeof trial !== "string";
-  const head = `${E.crown} <b>Oh My Omop</b> · Router Gateway\n${E.wave} Halo, <b>${esc(user.firstName || "kak")}</b>${showTagline ? `\n<i>${esc(tagline)}</i>` : ""}`;
+  const head = `${E.crown} <b>Oh My Router</b> · AI Gateway\n${E.wave} Halo, <b>${esc(user.firstName || "kak")}</b>${showTagline ? `\n<i>${esc(tagline)}</i>` : ""}`;
   const account = [
     ...(live.length === 0 ? [] : [`${E.key} <b>${live.length}</b> key aktif${nearest === undefined ? "" : ` · habis <b>${timeLeft(nearest.expiresAt)}</b> lagi`}`]),
     ...(open === null ? [] : [`${E.order} Pesanan <code>${esc(open.id)}</code>\n${ORDER_STATUS[open.status]}`]),
@@ -81,7 +81,7 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
     `${E.spark} <b>Satu API key, puluhan model AI.</b>`,
     `Satu endpoint yang langsung jalan di SDK <b>OpenAI</b> &amp; <b>Anthropic</b>.`,
     "",
-    `${E.infinity} <b>Unlimited</b> — pakai sepuasnya sampai masa aktif habis`,
+    `${E.infinity} <b>Unlimited</b> - pakai sepuasnya sampai masa aktif habis`,
     `${E.rocket} Cukup ganti base URL + key, kodemu langsung jalan`,
     `${E.brain} <b>${models.length}</b> model dari <b>${providerCount}</b> provider di satu tempat`,
     `${E.card} Bayar QRIS, key dikirim ke chat ini`,
@@ -130,9 +130,9 @@ function visibleLength(html: string): number {
 function offerLine(packages: readonly StorePackage[]): string {
   const hasToken = packages.some((pkg) => pkg.kind === "token");
   const hasUnlimited = packages.some((pkg) => pkg.kind !== "token");
-  if (hasToken && hasUnlimited) return `${E.infinity} Paket <b>unlimited</b> atau 🎟 <b>per token</b> — pilih sesuai kebutuhan`;
-  if (hasToken) return "🎟 Paket <b>per token</b> — bayar sesuai saldo, isi ulang kapan saja";
-  return `${E.infinity} Paket <b>unlimited</b> — bebas pakai sampai masa aktif habis`;
+  if (hasToken && hasUnlimited) return `${E.infinity} Paket <b>unlimited</b> atau 🎟 <b>per token</b> - pilih sesuai kebutuhan`;
+  if (hasToken) return "🎟 Paket <b>per token</b> - bayar sesuai saldo, isi ulang kapan saja";
+  return `${E.infinity} Paket <b>unlimited</b> - bebas pakai sampai masa aktif habis`;
 }
 
 /** The billing line of a package card. */
@@ -143,7 +143,7 @@ function packageTerms(pkg: StorePackage): string {
 
 /** A short "best for" hint derived from a package's terms. */
 function packageTagline(pkg: StorePackage): string {
-  if (pkg.kind === "token") return "Cocok kalau pemakaianmu tidak tentu — bayar sesuai yang dipakai";
+  if (pkg.kind === "token") return "Cocok kalau pemakaianmu tidak tentu - bayar sesuai yang dipakai";
   if (pkg.maxConcurrent >= 20) return "Cocok untuk burst & banyak request sekaligus";
   if (pkg.activeDays >= 14) return "Cocok untuk pemakaian harian jangka panjang";
   return "Cocok untuk coba-coba & proyek singkat";
@@ -190,13 +190,13 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
   const perks =
     `<b>${E.spark} Yang kamu dapat</b>\n` +
     `${E.ok} Akses ${modelCount > 0 ? `<b>${modelCount}</b> model premium` : "<b>semua</b> model aktif"} dengan <b>satu</b> API key\n` +
-    `${E.ok} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `Saldo <b>${tokens(pkg.tokenQuota)} token</b> (token cache dihitung jauh lebih murah)` : "<b>Unlimited</b> — bebas pakai sampai masa aktif habis"}\n` +
+    `${E.ok} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `Saldo <b>${tokens(pkg.tokenQuota)} token</b> (token cache dihitung jauh lebih murah)` : "<b>Unlimited</b> - bebas pakai sampai masa aktif habis"}\n` +
     `${E.ok} Kompatibel <b>OpenAI</b> &amp; <b>Anthropic</b> (Chat Completions, Responses, Messages)\n` +
     `${E.ok} Key dikirim ${deps.gateway === null ? "ke chat ini setelah admin mengecek pembayaran" : "<b>otomatis &amp; instan</b> ke chat begitu pembayaran masuk"}\n` +
     `${E.ok} Jalan di Cursor, Cline, OpenCode, SDK resmi, dan tool lain\n` +
     `${E.shield} Key bisa di-pause, diganti, atau diperpanjang kapan saja`;
   const desc = note === "" ? "" : `\n\n<blockquote>${E.info} ${esc(note)}</blockquote>`;
-  const trust = `\n<i>${E.card} Bayar sekali lewat QRIS — tanpa langganan otomatis.</i>`;
+  const trust = `\n<i>${E.card} Bayar sekali lewat QRIS - tanpa langganan otomatis.</i>`;
   await show(deps, target, `${E.order} <b>Ringkasan pesanan</b>\n\n${packageCard(pkg, true)}${desc}\n\n${perks}\n\n${DIV}\n${priceLine}${trust}`, [
     [{ text: "💳 Bayar dengan QRIS", callback_data: `b:pay:${pkg.id}:${promoCode ?? "-"}:${renewKeyId ?? "-"}`, style: "success" }],
     ...(promoCode === null ? [[{ text: "🎟 Punya kode promo?", callback_data: `b:promo:${pkg.id}:${renewKeyId ?? "-"}` }]] : []),
@@ -274,7 +274,7 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
       await deps.client.call("sendPhoto", {
         chat_id: target.chatId,
         photoBase64: invoice.qrPngBase64,
-        caption: `${E.card} <b>Scan QRIS untuk bayar</b>\n\n${E.order} Pesanan <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(invoice.amount)}</b>\n${E.clock} Berlaku sampai <b>${dateTime(invoice.expiresAt)}</b>\n\n<b>Cara bayar</b>\n${E.ok} Scan QR di atas dari m-banking / e-wallet (QRIS)\n${E.ok} Bayar <b>persis</b> sesuai nominal (termasuk 3 digit terakhir)\n${E.rocket} Key dikirim <b>otomatis</b> ke chat ini begitu pembayaran terdeteksi\n\n<blockquote>${E.shield} Aman &amp; otomatis — kamu tidak perlu kirim bukti apa pun.</blockquote>`,
+        caption: `${E.card} <b>Scan QRIS untuk bayar</b>\n\n${E.order} Pesanan <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(invoice.amount)}</b>\n${E.clock} Berlaku sampai <b>${dateTime(invoice.expiresAt)}</b>\n\n<b>Cara bayar</b>\n${E.ok} Scan QR di atas dari m-banking / e-wallet (QRIS)\n${E.ok} Bayar <b>persis</b> sesuai nominal (termasuk 3 digit terakhir)\n${E.rocket} Key dikirim <b>otomatis</b> ke chat ini begitu pembayaran terdeteksi\n\n<blockquote>${E.shield} Aman &amp; otomatis - kamu tidak perlu kirim bukti apa pun.</blockquote>`,
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [[{ text: "📋 Salin nominal", copy_text: { text: String(invoice.amount) } }], [{ text: "🔄 Cek status", callback_data: `o:show:${order.id}` }, cancelRow]] },
       });
@@ -439,7 +439,7 @@ async function showTopModels(deps: BotDeps, target: Target): Promise<void> {
   const body = rows.length === 0
     ? "<i>Belum ada data pemakaian.</i>"
     : rows.map((row, index) => `${["🥇", "🥈", "🥉"][index] ?? `${index + 1}.`} <code>${esc(row.name)}</code>\n   ${E.bolt} ${row.requests.toLocaleString("id-ID")} req · ${tokens(row.total)} token`).join("\n");
-  await show(deps, target, `${E.trophy} <b>Model populer</b> <i>(30 hari)</i>\n<i>Model paling sering dipakai semua pengguna — semuanya bisa kamu akses dengan satu key.</i>\n\n${body}`, [
+  await show(deps, target, `${E.trophy} <b>Model populer</b> <i>(30 hari)</i>\n<i>Model paling sering dipakai semua pengguna - semuanya bisa kamu akses dengan satu key.</i>\n\n${body}`, [
     [{ text: "🧠 Semua model", callback_data: "s:models" }, { text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }],
     [{ text: "🔄 Muat ulang", callback_data: "s:top" }, HOME],
   ]);
@@ -534,7 +534,7 @@ async function showModels(deps: BotDeps, target: Target): Promise<void> {
   };
   const totalModels = providers.reduce((sum, provider) => sum + provider.ids.length, 0);
   const busy = [...activity.values()].filter((row) => row.requests > 0).length;
-  await show(deps, target, `${E.brain} <b>Status model</b>\n<i>${totalModels} model dari ${providers.length} provider — semua bisa dipakai dengan satu key.</i>\n\n🟢 Normal   🟠 Ada error   🔴 Bermasalah\n${E.bolt} <b>${busy}</b> provider aktif dipakai (10 menit terakhir)\n\n${E.info} Pilih provider untuk melihat &amp; menyalin ID model.`, [
+  await show(deps, target, `${E.brain} <b>Status model</b>\n<i>${totalModels} model dari ${providers.length} provider - semua bisa dipakai dengan satu key.</i>\n\n🟢 Normal   🟠 Ada error   🔴 Bermasalah\n${E.bolt} <b>${busy}</b> provider aktif dipakai (10 menit terakhir)\n\n${E.info} Pilih provider untuk melihat &amp; menyalin ID model.`, [
     ...providers.map(({ provider, ids }, index): InlineButton[] => [{ text: `${icon(provider)} ${provider} · ${ids.length} model${(activity.get(provider)?.requests ?? 0) > 0 ? ` · ${activity.get(provider)?.requests} req` : ""}`, callback_data: `s:prov:${index}:0` }]),
     [{ text: "📈 Status per model", callback_data: "s:status", style: "primary" }, { text: "🏆 Model populer", callback_data: "s:top" }],
     [{ text: "🔄 Muat ulang", callback_data: "s:models" }, HOME],
@@ -568,7 +568,7 @@ async function showTraffic(deps: BotDeps, target: Target): Promise<void> {
 async function showPromos(deps: BotDeps, target: Target): Promise<void> {
   const promos = await deps.store.listPromos(true);
   if (promos.length === 0) return show(deps, target, `${E.promo} <b>Promo</b>\n\nBelum ada promo yang berjalan.`, [[HOME]]);
-  await show(deps, target, `${E.promo} <b>Promo berjalan</b>\n<i>Pakai kodenya saat memilih paket untuk dapat potongan harga.</i>\n\n${promos.map((promo) => `${E.gem} <code>${esc(promo.code)}</code> — diskon <b>${promo.percent}%</b>${promo.expiresAt === null ? "" : `\n${E.clock} Berlaku sampai ${dateTime(promo.expiresAt)}`}`).join(`\n${DIV}\n`)}`, [
+  await show(deps, target, `${E.promo} <b>Promo berjalan</b>\n<i>Pakai kodenya saat memilih paket untuk dapat potongan harga.</i>\n\n${promos.map((promo) => `${E.gem} <code>${esc(promo.code)}</code> - diskon <b>${promo.percent}%</b>${promo.expiresAt === null ? "" : `\n${E.clock} Berlaku sampai ${dateTime(promo.expiresAt)}`}`).join(`\n${DIV}\n`)}`, [
     ...promos.slice(0, 6).map((promo): InlineButton[] => [{ text: `📋 Salin ${promo.code}`, copy_text: { text: promo.code } }]),
     [{ text: "🛒 Beli paket", callback_data: "m:buy", style: "success" }],
     [HOME],
@@ -595,7 +595,7 @@ function showGuide(deps: BotDeps, target: Target, tab: string): Promise<void> {
   const origin = deps.config.publicOrigin.replace(/\/$/, "");
   const selected = GUIDES[tab] ?? GUIDES.curl;
   const code = selected?.code(origin) ?? "";
-  return show(deps, target, `${E.guide} <b>Panduan pakai</b>\n<i>Cukup ganti base URL &amp; API key — kodemu yang lama tetap jalan.</i>\n\n${E.globe} <b>Base URL</b>\n<code>${esc(origin)}/v1</code>\n\n${E.idea} <b>Contoh ${esc(selected?.label)}</b>\n<pre>${esc(code)}</pre>\n\n<blockquote expandable>${E.ok} <b>Format yang didukung</b>\nPOST /v1/chat/completions\nPOST /v1/responses\nPOST /v1/messages\n\n${E.brain} Ambil ID model dari menu Model, lalu ganti <code>MODEL_ID</code> &amp; <code>YOUR_API_KEY</code>.</blockquote>`, [
+  return show(deps, target, `${E.guide} <b>Panduan pakai</b>\n<i>Cukup ganti base URL &amp; API key - kodemu yang lama tetap jalan.</i>\n\n${E.globe} <b>Base URL</b>\n<code>${esc(origin)}/v1</code>\n\n${E.idea} <b>Contoh ${esc(selected?.label)}</b>\n<pre>${esc(code)}</pre>\n\n<blockquote expandable>${E.ok} <b>Format yang didukung</b>\nPOST /v1/chat/completions\nPOST /v1/responses\nPOST /v1/messages\n\n${E.brain} Ambil ID model dari menu Model, lalu ganti <code>MODEL_ID</code> &amp; <code>YOUR_API_KEY</code>.</blockquote>`, [
     ...chunk(Object.entries(GUIDES).map(([id, guide]): InlineButton => ({ text: `${guide === selected ? "✅ " : ""}${guide.label}`, callback_data: `g:guide:${id}` })), 3),
     [{ text: "📋 Salin base URL", copy_text: { text: `${origin}/v1` } }, { text: "🧠 Lihat model", callback_data: "s:models" }],
     [HOME],
@@ -607,7 +607,7 @@ async function showHelp(deps: BotDeps, target: Target): Promise<void> {
   const faq: Array<[string, string, string]> = [
     [E.infinity, "Apa beda paket unlimited dan per token?", "Unlimited: bebas pakai sampai masa aktif habis (beberapa paket punya batas wajar harian untuk mencegah penyalahgunaan). Per token: kamu beli saldo token; key berhenti saat saldo habis dan bisa diisi ulang kapan saja dari menu Key saya, sisa saldo tetap terbawa. Token cache dihitung jauh lebih murah."],
     [E.rocket, "Kapan key saya dikirim?", "Lewat pembayaran otomatis (QRIS gateway) key langsung dikirim begitu pembayaran terdeteksi. Lewat verifikasi manual, key dikirim setelah admin mengecek bukti bayar."],
-    [E.brain, "Model apa saja yang bisa dipakai?", "Semua model yang aktif di menu Model — satu key untuk semuanya, kompatibel OpenAI & Anthropic."],
+    [E.brain, "Model apa saja yang bisa dipakai?", "Semua model yang aktif di menu Model - satu key untuk semuanya, kompatibel OpenAI & Anthropic."],
     [E.gear, "Apakah kodeku perlu diubah banyak?", "Tidak. Cukup ganti base URL dan API key. Format OpenAI Chat Completions, Responses, dan Anthropic Messages didukung."],
     [E.key, "Key bocor, harus bagaimana?", "Buka Key saya → pilih key → Ganti key. Key lama langsung mati dan kamu dapat key baru dengan masa aktif yang sama."],
     [E.calendar, "Kalau masa aktif habis?", "Key berhenti bekerja. Perpanjang lewat menu Key saya untuk mengaktifkannya lagi tanpa kehilangan pengaturan."],

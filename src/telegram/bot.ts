@@ -237,7 +237,7 @@ export async function handleUpdate(deps: BotDeps, update: Update, allow: (telegr
     await deps.store.setState(user.telegramId, null);
     switch (command) {
       case "/start":
-        await setKeyboard(deps, target.chatId, "Selamat datang di Oh My Omop 👋", buyerKeyboard(admin));
+        await setKeyboard(deps, target.chatId, "Selamat datang di Oh My Router 👋", buyerKeyboard(admin));
         // Deep links from the website: /start buy_<package>.
         if (argument?.startsWith("buy_")) return handleBuyerCallback(deps, target, user, `b:pkg:${argument.slice(4)}`, admin);
         if (argument === "key") return handleBuyerCallback(deps, target, user, "k:list", admin);
@@ -497,7 +497,7 @@ export function createTelegramRuntime(input: {
       await client.call("setMyCommands", { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: id } }).catch(() => undefined);
     }
     await client.call("setMyShortDescription", { short_description: "Satu API key untuk puluhan model AI. Unlimited mulai Rp5.000, kompatibel OpenAI & Anthropic, bayar QRIS." });
-    await client.call("setMyDescription", { description: "Oh My Omop — Router Gateway\n\nSatu API key, puluhan model AI. Satu endpoint yang langsung jalan di SDK OpenAI & Anthropic.\n\n♾️ Unlimited — pakai sepuasnya sampai masa aktif habis\n⚡️ Cukup ganti base URL + key, kodemu langsung jalan\n🧠 Semua model di satu tempat, tanpa ganti-ganti akun\n💳 Bayar QRIS, key dikirim ke chat ini\n🔑 Cek pemakaian, kelola & perpanjang key dari sini\n\nMulai Rp5.000/hari. Tekan Mulai untuk lihat paket." });
+    await client.call("setMyDescription", { description: "Oh My Router - AI Gateway\n\nSatu API key, puluhan model AI. Satu endpoint yang langsung jalan di SDK OpenAI & Anthropic.\n\n♾️ Unlimited - pakai sepuasnya sampai masa aktif habis\n⚡️ Cukup ganti base URL + key, kodemu langsung jalan\n🧠 Semua model di satu tempat, tanpa ganti-ganti akun\n💳 Bayar QRIS, key dikirim ke chat ini\n🔑 Cek pemakaian, kelola & perpanjang key dari sini\n\nMulai Rp5.000/hari. Tekan Mulai untuk lihat paket." });
     if (isPublicUrl(deps.config.publicOrigin)) {
       await client.call("setChatMenuButton", { menu_button: { type: "web_app", text: "Website", web_app: { url: deps.config.publicOrigin } } });
     }

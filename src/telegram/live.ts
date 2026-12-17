@@ -126,10 +126,10 @@ async function monitorFrame(deps: BotDeps, frame: number, live: boolean): Promis
     `<i>Trafik gateway &amp; model aktif, real-time.</i>`,
     "",
     `${E.bolt} Request 15 dtk: <b>${recent.requests}</b>  ·  ~<b>${perSec}</b>/dtk`,
-    `${E.ok} Sukses: ${ratio === null ? "—" : `${bar(ratio)} <b>${Math.round(ratio * 100)}%</b>`}`,
+    `${E.ok} Sukses: ${ratio === null ? "-" : `${bar(ratio)} <b>${Math.round(ratio * 100)}%</b>`}`,
     `${E.hourglass} Sedang diproses: <b>${getInFlightCount()}</b> request`,
-    `${E.clock} Respons rata-rata: ${recent.requests === 0 ? "—" : `<b>${Math.round(recent.avgDurationMs)}</b> ms`}`,
-    `${E.rocket} 5 menit: <b>${totals.requests}</b> req · p50 <b>${totals.p50Ms === null ? "—" : seconds(totals.p50Ms)}</b> · TTFT <b>${totals.ttftMs === null ? "—" : seconds(totals.ttftMs)}</b>`,
+    `${E.clock} Respons rata-rata: ${recent.requests === 0 ? "-" : `<b>${Math.round(recent.avgDurationMs)}</b> ms`}`,
+    `${E.rocket} 5 menit: <b>${totals.requests}</b> req · p50 <b>${totals.p50Ms === null ? "-" : seconds(totals.p50Ms)}</b> · TTFT <b>${totals.ttftMs === null ? "-" : seconds(totals.ttftMs)}</b>`,
     DIV,
     `<b>${E.fire} Model yang lagi dipakai</b> <i>(60 dtk)</i>`,
     active.length === 0
