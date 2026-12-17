@@ -60,6 +60,7 @@ export interface LandingCopy {
   };
   readonly faq: { readonly title: string; readonly items: ReadonlyArray<{ readonly q: string; readonly a: string }>; readonly errorsTitle: string; readonly errors: ReadonlyArray<{ readonly code: string; readonly text: string }> };
   readonly closing: { readonly title: string; readonly body: string };
+  readonly receipt: { readonly heading: string; readonly route: string; readonly failed: string; readonly ok: string; readonly status: string; readonly printing: string; readonly thanks: string; readonly tools: string; readonly perforation: string };
   readonly footer: { readonly tagline: string; readonly rights: string };
   readonly a11y: { readonly skip: string; readonly menu: string; readonly toLight: string; readonly toDark: string; readonly lang: string };
 }
@@ -157,6 +158,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "Satu key, siap dalam satu chat.", body: "Pilih paket, bayar, dan arahkan kodemu ke gateway." },
+    receipt: { heading: "STRUK REQUEST", route: "JALUR", failed: "GAGAL", ok: "OK", status: "STATUS", printing: "Mencetak struk request", thanks: "TERIMA KASIH", tools: "Dipakai di", perforation: "Sobek di sini" },
     footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Router" },
     a11y: { skip: "Langsung ke konten", menu: "Menu", toLight: "Ganti ke tema terang", toDark: "Ganti ke tema gelap", lang: "Ganti bahasa ke English" },
   },
@@ -252,6 +254,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "One key, ready in one chat.", body: "Pick a package, pay, and point your code at the gateway." },
+    receipt: { heading: "REQUEST RECEIPT", route: "ROUTE", failed: "FAILED", ok: "OK", status: "STATUS", printing: "Printing a request receipt", thanks: "THANK YOU", tools: "Works with", perforation: "Tear here" },
     footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Router" },
     a11y: { skip: "Skip to content", menu: "Menu", toLight: "Switch to light theme", toDark: "Switch to dark theme", lang: "Ganti bahasa ke Indonesia" },
   },

@@ -31,7 +31,7 @@ One key for many models, sold in Indonesian rupiah by chat: no credit card, no a
 
 ## Brand Commitments
 - Name: "Oh My Router" (with spaces) in text and headings, matching the Telegram bot.
-- Colors and liquid-glass material follow the admin console (dashboard/src/index.css, dashboard/src/lib/palette.ts).
+- The public landing is monochrome black and white, matching the admin console's Graphite theme (owner decision, 2026-12-17); liquid glass stays, as clear refracting glass rather than tinted frost.
 - Use a plain hyphen "-", not a long dash, in visible copy.
 
 ## Evidence on Hand

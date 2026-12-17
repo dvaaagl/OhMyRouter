@@ -2,7 +2,7 @@
  * Sharp liquid glass: every element marked `data-lg` gets its own SVG refraction filter, built
  * from a displacement map drawn at the element's real size and corner radius. The flat middle of
  * the pane shows the page untouched; a band along the rim bends it inward like the edge of a
- * lens, with the three colour channels bent by slightly different amounts.
+ * lens. Panes marked `data-lg-magnify` also enlarge what sits under their centre.
  *
  * `backdrop-filter: url()` only renders in Chromium, so other engines keep the CSS frosted
  * fallback from landing.css. Phones, reduced motion and reduced transparency skip it too.
@@ -22,7 +22,7 @@ export function canRefract(): boolean {
   return CSS.supports("backdrop-filter", "blur(1px)") || CSS.supports("-webkit-backdrop-filter", "blur(1px)");
 }
 
-function edgeMap(width: number, height: number, radius: number, band: number): string {
+function edgeMap(width: number, height: number, radius: number, band: number, magnify: number): string {
   const w = Math.max(8, Math.round(width * MAP_SCALE));
   const h = Math.max(8, Math.round(height * MAP_SCALE));
   const r = Math.min(radius * MAP_SCALE, w / 2, h / 2);
@@ -49,8 +49,9 @@ function edgeMap(width: number, height: number, radius: number, band: number): s
       // Signed distance to the rounded rectangle; negative inside.
       const distance = outside + Math.min(Math.max(qx, qy), 0) - r;
       const inset = -distance;
-      let dx = 0;
-      let dy = 0;
+      // A magnifier samples nearer its centre: the offset grows with distance from the middle.
+      let dx = inset > 0 ? (-px / cx) * magnify : 0;
+      let dy = inset > 0 ? (-py / cy) * magnify : 0;
       if (inset > 0 && inset < depth) {
         let nx: number;
         let ny: number;
@@ -67,8 +68,8 @@ function edgeMap(width: number, height: number, radius: number, band: number): s
         const t = 1 - inset / depth;
         // A lens profile: almost flat inside, steep at the rim.
         const strength = 1 - Math.sqrt(1 - t * t);
-        dx = -nx * strength;
-        dy = -ny * strength;
+        dx = Math.max(-1, Math.min(1, dx - nx * strength));
+        dy = Math.max(-1, Math.min(1, dy - ny * strength));
       }
       const index = (y * w + x) * 4;
       image.data[index] = Math.round(128 + dx * 127);
@@ -87,23 +88,12 @@ function element<K extends keyof SVGElementTagNameMap>(name: K, attributes: Reco
   return node;
 }
 
-function channel(source: string, result: string, keep: "r" | "g" | "b"): SVGFEColorMatrixElement {
-  const rows = { r: "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0", g: "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0", b: "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" };
-  return element("feColorMatrix", { in: source, type: "matrix", values: rows[keep], result });
-}
-
 function buildFilter(id: string, map: string, width: number, height: number, strength: number): SVGFilterElement {
+  // One displacement for all channels: the glass bends light without splitting it into colour.
   const filter = element("filter", { id, x: "0", y: "0", width: String(width), height: String(height), filterUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
   filter.append(
     element("feImage", { href: map, x: "0", y: "0", width: String(width), height: String(height), preserveAspectRatio: "none", result: "map" }),
-    element("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale: String(strength), xChannelSelector: "R", yChannelSelector: "G", result: "dr" }),
-    element("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale: String(strength * 0.94), xChannelSelector: "R", yChannelSelector: "G", result: "dg" }),
-    element("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale: String(strength * 0.88), xChannelSelector: "R", yChannelSelector: "G", result: "db" }),
-    channel("dr", "cr", "r"),
-    channel("dg", "cg", "g"),
-    channel("db", "cb", "b"),
-    element("feBlend", { in: "cr", in2: "cg", mode: "screen", result: "rg" }),
-    element("feBlend", { in: "rg", in2: "cb", mode: "screen" }),
+    element("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale: String(strength), xChannelSelector: "R", yChannelSelector: "G" }),
   );
   return filter;
 }
@@ -138,7 +128,8 @@ export function mountLiquidGlass(root: HTMLElement): () => void {
     const strength = Number(node.dataset.lgStrength ?? "") || band * 1.6;
     const id = `lg-${index}`;
     defs.querySelector(`#${id}`)?.remove();
-    defs.append(buildFilter(id, edgeMap(width, height, radius, band), width, height, strength));
+    const magnify = Number(node.dataset.lgMagnify ?? "") || 0;
+    defs.append(buildFilter(id, edgeMap(width, height, radius, band, magnify), width, height, strength));
     node.style.setProperty("--lg-filter", `url(#${id})`);
   };
   nodes.forEach(build);

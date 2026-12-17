@@ -1,336 +1,342 @@
 ---
 name: Oh My Router
-description: One API key, one endpoint, many AI providers - the public landing page in the console's Indigo Glass.
+description: One API key, one endpoint, many AI providers, printed as a Graphite monochrome thermal receipt.
 colors:
-  page-dark: "#05060a"
-  page-light: "#e4eaf4"
-  glass-fill-dark: "rgba(18, 20, 28, 0.44)"
-  glass-fill-strong-dark: "rgba(24, 26, 36, 0.62)"
-  glass-fill-light: "rgba(255, 255, 255, 0.4)"
-  glass-fill-strong-light: "rgba(255, 255, 255, 0.6)"
-  rim-dark: "rgba(255, 255, 255, 0.1)"
-  rim-light: "rgba(255, 255, 255, 0.82)"
-  line-dark: "rgba(255, 255, 255, 0.08)"
-  line-strong-dark: "rgba(255, 255, 255, 0.16)"
-  line-light: "rgba(15, 23, 42, 0.09)"
-  line-strong-light: "rgba(15, 23, 42, 0.16)"
-  ink-dark: "#f5f5f7"
-  ink-2-dark: "#a8a8b3"
-  ink-3-dark: "#8c8c98"
-  ink-light: "#0f172a"
-  ink-2-light: "#475569"
-  ink-3-light: "#56627a"
-  accent-dark: "#8f8aff"
-  accent-fill-dark: "#625bea"
-  accent-hover-dark: "#6f68f5"
-  accent-soft-dark: "rgba(143, 138, 255, 0.16)"
-  accent-light: "#4f46e5"
-  accent-hover-light: "#4338ca"
-  accent-soft-light: "rgba(79, 70, 229, 0.1)"
-  mark-dark: "#8294ff"
-  mark-light: "#334bff"
-  teal: "#00d6b0"
-  teal-ink-dark: "#2ee6c4"
-  teal-ink-light: "#047a66"
-  down-dark: "#ff6b6b"
-  down-light: "#dc2626"
-  code-well: "rgba(8, 10, 18, 0.86)"
-  code-ink: "#e8e9f1"
-  on-accent: "#ffffff"
+  counter: "#050505"
+  ink: "#fafafa"
+  ink-2: "#a1a1aa"
+  ink-3: "#8a8a93"
+  line: "rgba(255, 255, 255, 0.11)"
+  line-strong: "rgba(255, 255, 255, 0.26)"
+  thermal-paper: "#f4f4f5"
+  paper-ink: "#0a0a0a"
+  paper-ink-2: "#52525b"
+  paper-line: "rgba(10, 10, 10, 0.28)"
+  device: "#1a1a1d"
+  device-edge: "rgba(255, 255, 255, 0.16)"
+  glass: "rgba(18, 18, 20, 0.46)"
+  glass-hi: "rgba(255, 255, 255, 0.5)"
+  glass-lo: "rgba(255, 255, 255, 0.06)"
+  drop: "rgba(0, 0, 0, 0.7)"
+  counter-light: "#e7e7ea"
+  ink-light: "#0a0a0a"
+  ink-2-light: "#4b4b53"
+  ink-3-light: "#5f5f67"
+  line-light: "rgba(10, 10, 10, 0.12)"
+  line-strong-light: "rgba(10, 10, 10, 0.3)"
+  thermal-paper-light: "#ffffff"
+  paper-line-light: "rgba(10, 10, 10, 0.26)"
+  device-light: "#0f0f11"
+  device-edge-light: "rgba(255, 255, 255, 0.1)"
+  glass-light: "rgba(255, 255, 255, 0.4)"
+  glass-hi-light: "rgba(255, 255, 255, 1)"
+  glass-lo-light: "rgba(255, 255, 255, 0.3)"
+  drop-light: "rgba(24, 24, 27, 0.28)"
 typography:
   display:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "clamp(2.6rem, 4.4vw, 4.75rem)"
-    fontWeight: 650
-    lineHeight: 0.98
-    letterSpacing: "-0.04em"
+    fontFamily: "Archivo, Arial Narrow, system-ui, sans-serif"
+    fontSize: "clamp(3.1rem, 7vw, 6rem)"
+    fontWeight: 850
+    lineHeight: 0.88
+    letterSpacing: "-0.01em"
+    fontVariation: "\"wdth\" 66"
   headline:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "clamp(2.2rem, 4.6vw, 4rem)"
-    fontWeight: 650
-    lineHeight: 1.02
-    letterSpacing: "-0.04em"
+    fontFamily: "Archivo, Arial Narrow, system-ui, sans-serif"
+    fontSize: "clamp(2.5rem, 5.4vw, 4.75rem)"
+    fontWeight: 850
+    lineHeight: 0.9
+    letterSpacing: "-0.005em"
+    fontVariation: "\"wdth\" 66"
   title:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "26px"
-    fontWeight: 650
-    lineHeight: 1.2
-    letterSpacing: "-0.025em"
+    fontFamily: "Archivo, Arial Narrow, system-ui, sans-serif"
+    fontSize: "clamp(1.45rem, 2.3vw, 2rem)"
+    fontWeight: 800
+    lineHeight: 1
+    fontVariation: "\"wdth\" 72"
   price:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "clamp(2.1rem, 3.4vw, 2.75rem)"
-    fontWeight: 700
-    lineHeight: 1.1
-    letterSpacing: "-0.035em"
+    fontFamily: "Archivo, Arial Narrow, system-ui, sans-serif"
+    fontSize: "clamp(2.6rem, 3.5vw, 3.3rem)"
+    fontWeight: 900
+    lineHeight: 1
+    letterSpacing: "-0.005em"
     fontFeature: "\"tnum\""
-  lede:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "17.5px"
-    fontWeight: 400
-    lineHeight: 1.55
+    fontVariation: "\"wdth\" 64"
   body:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "16px"
+    fontFamily: "Archivo, Arial Narrow, system-ui, sans-serif"
+    fontSize: "17px"
     fontWeight: 400
     lineHeight: 1.6
-    fontFeature: "\"cv02\", \"cv03\", \"cv04\", \"cv11\""
-  label:
-    fontFamily: "Geist, Segoe UI, system-ui, sans-serif"
-    fontSize: "14.5px"
-    fontWeight: 500
-    lineHeight: 1.4
-  mono:
-    fontFamily: "Geist Mono, ui-monospace, Cascadia Mono, Consolas, monospace"
-    fontSize: "13.5px"
+    fontVariation: "\"wdth\" 100"
+  data:
+    fontFamily: "Martian Mono, ui-monospace, Cascadia Mono, Consolas, monospace"
+    fontSize: "12.5px"
     fontWeight: 400
-    lineHeight: 1.65
+    lineHeight: 1.75
+    fontVariation: "\"wdth\" 78"
+  dots:
+    fontFamily: "Doto, Martian Mono, ui-monospace, monospace"
+    fontSize: "14px"
+    fontWeight: 900
+    lineHeight: 1.4
+    letterSpacing: "0.08em"
+  label:
+    fontFamily: "Martian Mono, ui-monospace, Cascadia Mono, Consolas, monospace"
+    fontSize: "11px"
+    fontWeight: 600
+    letterSpacing: "0.16em"
+    fontVariation: "\"wdth\" 80"
 rounded:
-  control-sm: "10px"
-  nav-item: "12px"
-  control: "14px"
-  node: "16px"
-  panel: "20px"
-  header: "22px"
-  card: "24px"
-  map: "28px"
-  closing: "32px"
-  pill: "999px"
+  sheet: "0px"
+  stamp: "4px"
+  tab: "6px"
+  nav: "8px"
+  tool: "9px"
+  button: "10px"
+  terminal: "12px"
+  bar: "14px"
+  lens: "999px"
 spacing:
-  gutter-mobile: "16px"
-  grid-gap: "16px"
-  gutter: "24px"
-  card-pad: "26px"
-  block-gap: "44px"
-  column-gap: "56px"
-  section-mobile: "76px"
-  section: "112px"
-  container: "1368px"
+  gutter: "28px"
+  gutter-mobile: "18px"
+  block: "22px"
+  head-gap: "56px"
+  section: "150px"
+  section-mobile: "104px"
+  max: "1320px"
 components:
-  button-primary:
-    backgroundColor: "{colors.accent-fill-dark}"
-    textColor: "{colors.on-accent}"
-    typography: "{typography.label}"
-    rounded: "{rounded.control}"
-    padding: "0 22px"
-    height: "48px"
-  button-primary-hover:
-    backgroundColor: "{colors.accent-hover-dark}"
-    textColor: "{colors.on-accent}"
-  button-glass:
-    backgroundColor: "{colors.glass-fill-dark}"
-    textColor: "{colors.ink-dark}"
-    rounded: "{rounded.control}"
-    padding: "0 22px"
-    height: "48px"
-  button-glass-hover:
-    backgroundColor: "{colors.glass-fill-strong-dark}"
+  button-ink:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.paper-ink}"
+    rounded: "{rounded.button}"
+    padding: "0 26px"
+    height: "54px"
+  button-ink-light:
+    backgroundColor: "{colors.paper-ink}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.button}"
+    padding: "0 26px"
+    height: "54px"
+  button-line:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.button}"
+    padding: "0 26px"
+    height: "54px"
+  button-line-hover:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.counter}"
   button-small:
-    rounded: "{rounded.control}"
-    padding: "0 14px"
-    height: "36px"
-  icon-button:
-    textColor: "{colors.ink-dark}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.button}"
+    padding: "0 16px"
+    height: "40px"
+  tool:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.tool}"
     padding: "0 10px"
-    height: "42px"
-    width: "42px"
-  link-button:
-    textColor: "{colors.accent-dark}"
-    padding: "4px 2px"
-  search-field:
-    backgroundColor: "rgba(10, 12, 20, 0.7)"
-    textColor: "{colors.ink-dark}"
-    rounded: "{rounded.control}"
-    padding: "0 14px"
-    height: "44px"
-  glass-card:
-    backgroundColor: "{colors.glass-fill-dark}"
-    textColor: "{colors.ink-dark}"
-    rounded: "{rounded.card}"
-    padding: "26px"
-  glass-card-recommended:
-    backgroundColor: "{colors.glass-fill-strong-dark}"
-  header-bar:
-    backgroundColor: "{colors.glass-fill-strong-dark}"
-    rounded: "{rounded.header}"
-    padding: "8px 8px 8px 14px"
+    height: "40px"
+  tool-hover:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.counter}"
   nav-link:
-    textColor: "{colors.ink-2-dark}"
-    rounded: "{rounded.nav-item}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.nav}"
     padding: "8px 12px"
-  chip-accent:
-    backgroundColor: "{colors.accent-soft-dark}"
-    textColor: "{colors.accent-dark}"
-    rounded: "{rounded.pill}"
-    padding: "3px 10px"
-  status-pill:
-    textColor: "{colors.teal-ink-dark}"
-    rounded: "{rounded.pill}"
+  nav-link-hover:
+    backgroundColor: "{colors.line}"
+    textColor: "{colors.ink}"
+  receipt-slip:
+    backgroundColor: "{colors.thermal-paper}"
+    textColor: "{colors.paper-ink}"
+    typography: "{typography.data}"
+    rounded: "{rounded.sheet}"
+    padding: "30px 22px 24px"
+  receipt-row-hover:
+    backgroundColor: "{colors.paper-ink}"
+    textColor: "{colors.thermal-paper}"
+  search-field:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    height: "54px"
+  terminal:
+    backgroundColor: "{colors.paper-ink}"
+    textColor: "{colors.ink}"
+    typography: "{typography.data}"
+    rounded: "{rounded.terminal}"
+    padding: "22px"
+  terminal-tab-active:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.paper-ink}"
+    rounded: "{rounded.tab}"
     padding: "0 12px"
-    height: "30px"
-  code-panel:
-    backgroundColor: "{colors.code-well}"
-    textColor: "{colors.code-ink}"
-    rounded: "{rounded.panel}"
-    padding: "18px"
+    height: "34px"
 ---
 
 # Design System: Oh My Router
 
 ## Overview
 
-**Creative North Star: "The Lit Glass Hub"**
+**Creative North Star: "The Till Receipt"**
 
-The landing page is the router drawn as a place: one lit glass hub carrying the Oh My Router mark, requests entering from a single key and branching to providers, with the active route glowing teal and a fallback standing by. Everything else on the page is made of the same material as that hub: frosted panes floating over a slowly drifting field of indigo, violet, cyan and teal light. The source world is the admin console's Indigo Glass theme (`dashboard/src/index.css`, "Liquid glass - visual layer only"); the landing ships its own mapped copy of those tokens in `dashboard/src/apps/landing/landing.css`, renamed to short roles (`--page`, `--fill`, `--rim`, `--ink`, `--accent`, `--mark`, `--teal`). Dark is the default theme; light is a cool sky mesh, never cream or warm.
+The page is a cashier's counter at night: a black counter (the ground), a till printer, and lit thermal paper that prints in ink. Every proof surface (the hero request log, the live model catalog, the plan slips, the checkout coupons, the endpoints and the error codes) is a sheet of paper laid on the counter, with torn zigzag ends, dashed rules, dotted leaders, double-rule totals and a barcode stub. Everything around the paper is ink on the counter: condensed uppercase price-sign headlines, plain body copy, hairline and dashed rules.
 
-Density is generous and developer-direct. Big tight-tracked Geist headlines, short ledes, live data in monospace (model IDs, endpoints, snippets), and real prices in tabular figures. Proof is the live catalog and live plans; the page carries no decorative imagery, no screenshots, no illustrations beyond the router map and the mark.
+The palette is pinned to the admin console's Graphite theme: no hue anywhere. Hierarchy is carried by scale, condensed width and inversion, never by color. The light theme is the same till under daylight: the counter goes pale grey, the paper goes pure white, and ink stays near-black. Density is receipt-like inside the paper (11 to 13px mono rows, tight 9px row padding) and generous outside it (150px between sections).
 
-The landing has one authored motion: the router map's failover cycle (pulse travels, provider drops, hub flashes, legend updates). The ambient light drifts too slowly to read as motion. Everything else is short state transitions.
+Glass is real but rare: a sharp, clear acrylic header bar and one lens over the hero receipt, both refracting only at the rim through an SVG displacement filter. Motion has one grammar: things print. Receipt lines feed in through a stepped clip, a failed provider gets struck through, slips and coupons tear in line by line.
 
 **Key Characteristics:**
-- Frosted glass panes (sheen + fill + white specular top edge + shaded bottom edge + lit rim) over a fixed, composited ambient mesh.
-- Indigo accent for action; logo blue (`--mark`) and teal for routes; red only for a provider that is down.
-- Geist for everything human, Geist Mono for everything copyable.
-- Dark default (#05060a), light alternate (#e4eaf4); both themes are complete.
-- One signature motion (the failover), static under reduced motion.
+- Graphite monochrome in both themes; inversion (ink to paper, paper to ink) is the only emphasis device.
+- Thermal paper sheets with torn 14px zigzag ends, square corners, and a long soft drop shadow.
+- Archivo condensed (62 to 72 percent width) uppercase for display, Martian Mono for data, Doto dot-matrix for receipt heads and totals.
+- Plan slips are physically as long as the days they buy.
+- Stepped-clip "printing" entrances; a struck-through provider line is the signature motion.
+- Liquid glass only on the header bar and the hero lens.
 
 ## Colors
 
-A cool, near-monochrome night (or sky) field with one indigo voice for action and the logo's own blue and teal reserved for routing.
+A strictly achromatic Graphite palette: a near-black counter, lit thermal paper, two inks and two greys, with every rule and glass layer expressed as alpha white or alpha black.
 
 ### Primary
-- **Indigo Glass Accent** (dark `accent-dark` / light `accent-light`): links, the second line of the hero headline, chips, error codes, search focus ring, copy affordances. In dark the readable accent is the lighter periwinkle; the button fill is the deeper `accent-fill-dark`, so text-on-accent keeps contrast.
-- **Accent Fill** (`accent-fill-dark` / `accent-light`, hover `accent-hover-*`): the solid body of the primary button and the recommended plan's under-glow.
-
-### Secondary
-- **Router Mark Blue** (`mark-dark` / `mark-light`): the logo petals, provider dots at rest, and dashed fallback routes. It follows the theme through `--mark`, so one SVG component serves both logos.
-
-### Tertiary
-- **Route Teal** (`teal`): the logo dot, the live route and its travelling pulse, the active provider ring, the live-price dot, and the final checkout step. Teal means "this is the path traffic takes now". For teal text, use `teal-ink-dark` / `teal-ink-light`, never raw `teal` on a light page.
-- **Down Red** (`down-dark` / `down-light`): a provider that just failed, in the map and status pill only.
+- **Counter Ink** (`ink`): text and marks on the counter; also the hover fill of line buttons, tools and itemized rows, where it inverts with the counter. In light theme it becomes `ink-light`.
+- **Paper Ink** (`paper-ink`): all type and marks printed on paper, the double-rule totals, the inverted active receipt row, the dark final coupon, and the terminal body.
 
 ### Neutral
-- **Night Field / Sky Mesh** (`page-dark` / `page-light`): page ground under the ambient gradients; also the `theme-color` meta value.
-- **Glass Fill** (`glass-fill-*`) and **Strong Glass Fill** (`glass-fill-strong-*`): pane bodies; the strong fill is for the header bar, the router map, the mobile nav sheet and the recommended plan.
-- **Rim** (`rim-*`): every pane's 1px border.
-- **Lines** (`line-*`, `line-strong-*`): row dividers, section borders, inactive routes, dashed step connector.
-- **Ink ramp** (`ink-*`, `ink-2-*`, `ink-3-*`): headings and primary text, body and secondary text, meta and fine print.
-- **Code Well** (`code-well`, text `code-ink`): the snippet panels stay dark in both themes.
+- **Night Counter** (`counter`) / **Daylight Counter** (`counter-light`): the page ground; also the punched holes of the coupon perforation.
+- **Lit Thermal Paper** (`thermal-paper`) / **White Roll** (`thermal-paper-light`): every paper sheet. In dark theme the paper stays lit rather than going dark.
+- **Ash** (`ink-2`, `ink-2-light`): body copy, ledes, nav links, the tools list.
+- **Smoke** (`ink-3`, `ink-3-light`): fine print, section labels, placeholders, struck values on the counter.
+- **Faded Print** (`paper-ink-2`): labels and secondary values on paper (key column of key-value rows, meta, footnotes).
+- **Hairline** (`line`, `line-light`) and **Rule** (`line-strong`, `line-strong-light`): counter dividers, dashed item rules, FAQ borders, tool outlines.
+- **Paper Rule** (`paper-line`, `paper-line-light`): dashed rules and dotted leaders printed on paper.
+- **Till Body** (`device`, `device-light`) with **Till Edge** (`device-edge`): the printer housing and the slip rail.
+- **Acrylic** (`glass`, `glass-hi`, `glass-lo`, and light variants): the header bar fill, its top highlight and inner rim.
+- **Drop** (`drop`, `drop-light`): the single shadow color under paper and devices.
 
 ### Named Rules
-**The Route Color Rule.** Teal and mark blue describe routing, not decoration: teal is the live path, dashed mark blue is a standby path, red is a down path. Do not spend them on generic emphasis.
+**The No Hue Rule.** No color enters the landing, not even for success or failure. The logo mark prints in ink through `--mark` and `--mark-dot`; status is shown with outline versus inverted chips and strike-throughs.
 
-**The One Indigo Rule.** Indigo is the only action color. Every call to action is indigo (filled or glass with an indigo-tinted hover rim); nothing else on the page is filled with accent.
+**The Inversion Rule.** Emphasis and selection are inversion: a hovered item row turns ink-filled on the counter, a hovered catalog row turns paper-ink-filled on paper, the recommended or final step is a dark coupon, text selection swaps ink and ground. There is no accent to reach for.
 
 ## Typography
 
-**Display Font:** Geist (with Segoe UI, system-ui)
-**Body Font:** Geist (with Segoe UI, system-ui), stylistic sets cv02, cv03, cv04, cv11
-**Label/Mono Font:** Geist Mono (with ui-monospace, Cascadia Mono, Consolas), ligatures off
+**Display Font:** Archivo variable (width 62 to 125, weight 100 to 900), with Arial Narrow and system-ui fallback
+**Body Font:** Archivo at normal width (100 percent)
+**Label/Mono Font:** Martian Mono variable (width 75 to 112.5), with ui-monospace, Cascadia Mono, Consolas
+**Dot Font:** Doto (dot-matrix), with Martian Mono fallback
 
-**Character:** A single neo-grotesk family set heavy (650) and tightly tracked at size, paired with its mono sibling for anything a developer will copy. Both are self-hosted woff2 with `font-display: swap`.
+All three are self-hosted from `/fonts/*.woff2` under SIL OFL 1.1.
+
+**Character:** A condensed price-sign grotesque shouting in uppercase against a quiet, narrow monospace that reads like a till roll; Doto supplies the thermal print head's dot lettering only where a real receipt would use it.
 
 ### Hierarchy
-- **Display** (650, clamp(2.6rem, 4.4vw, 4.75rem), 0.98, -0.04em): the hero headline, two stacked lines, the second in accent. The closing card uses the same voice at clamp(2.5rem, 6vw, 5rem).
-- **Headline** (650, clamp(2.2rem, 4.6vw, 4rem), 1.02, -0.04em, balanced wrap): section titles, paired with a lede in a 1.5fr / 1fr head row.
-- **Title** (650, 24-26px, 1.2, -0.02 to -0.025em): catalog board title, Claude Code row, checkout step titles (clamp(1.25rem, 2vw, 1.6rem)). Plan names and FAQ questions sit lower at 600, 17-18px.
-- **Price** (700, clamp(2.1rem, 3.4vw, 2.75rem), 1.1, -0.035em, tabular): plan prices only.
-- **Body** (400, 16px, 1.6): running copy; hero body at 18px capped at 34em; FAQ answers capped at 64ch; lede 17.5px capped at 44ch.
-- **Label** (500-600, 13-14.5px): nav links, plan rows, captions, board meta, fine print.
-- **Mono** (400-500, 12-17px): model IDs, endpoints, code snippets (13.5px / 1.65), step numbers, error codes, the API key node in the map.
+- **Display** (850, clamp(3.1rem, 7vw, 6rem), 0.88, width 66 percent, uppercase): hero headline only; the second hero line drops to width 62 percent. Closing headline uses 900 at the same scale and 62 percent width.
+- **Headline** (850, clamp(2.5rem, 5.4vw, 4.75rem), 0.9, width 66 percent, uppercase, balanced wrap): one per section, paired with a lede.
+- **Title** (800 to 850, about 1.45 to 2.4rem, 1.0, width 70 to 72 percent, uppercase): itemized row names, slip names (24px), coupon steps, the Claude Code block.
+- **Price** (900, clamp(2.6rem, 3.5vw, 3.3rem), width 64 percent, tabular figures): plan prices on slips.
+- **Body** (400, 17px, 1.6): running copy at Ash; hero body 18.5px capped at 54ch, ledes 17.5px at 46ch, item copy 16px at 52ch, FAQ answers 64ch.
+- **Data** (400, 12.5 to 13px, 1.6 to 1.75, width 78 percent): every row printed on paper, code, endpoints.
+- **Dots** (900, 14 to 23px): receipt brand line, list heads, totals rows, error-table head, coupon numbers.
+- **Label** (500 to 600, 10.5 to 11px, 0.14 to 0.3em tracking, uppercase, width 75 to 80 percent): field labels inside the receipt world (endpoint keys, days counter, stamp, printer name, perforation text, the "used in" tools label).
 
 ### Named Rules
-**The Copyable Is Mono Rule.** If a visitor might paste it (model ID, base URL, endpoint, snippet, status code), it is set in Geist Mono. Prose never is.
+**The Scale Alone Rule.** Headlines are separated from everything else by size, width and weight, not by color, boxes or decoration.
 
-**The Tabular Money Rule.** Prices, counts and quotas use tabular figures so the plan grid aligns column to column.
+**The Dot Head Rule.** Doto appears only where a thermal head would print a heading or total; never on the counter, never for running text.
 
 ## Layout
 
-Content sits in a 1368px container with 24px side gutters (16px at 640px and below). Sections breathe at 112px vertical padding (76px on mobile, 56px on short landscape screens). Grids use 16px gaps between panes and 44-56px between columns.
+A 1320px max container with a 28px gutter (18px under 640px). Sections stack with 150px top padding (104px on mobile); each opens with a two-column head, headline on the left (1.35fr) and lede on the right (1fr), bottom-aligned, 56px apart. Content then sits 56px below.
 
-- **Hero:** two columns, 5.5fr copy / 6.5fr router map, 56px gap, vertically centered; stacks to one column at 1080px.
-- **Section head:** 1.5fr headline / 1fr lede, bottom-aligned; stacks at 960px.
-- **Plans:** auto-fit grid, 230px minimum per card.
-- **Checkout steps:** three columns joined by a dashed connector; becomes a vertical line with left-hanging numbers at 960px.
-- **Guide and FAQ:** 1.6fr / 1fr splits; stack at 960px.
-- **Header:** sticky floating bar 14px from the top, three-column grid (brand / nav / actions); at 1080px the nav collapses into a glass sheet under the bar.
-- Touch targets grow to 44px under `pointer: coarse`; safe-area insets are honored because the page opts into `viewport-fit=cover`.
+The hero splits 1.3fr copy to 0.7fr till (minimum 380px), 56px apart; at 1080px the till column narrows to a 360px minimum, and at 900px everything collapses to one column with the till below the copy. Itemized features are a three-column receipt (name, description, value) that becomes two columns at 1080px and one at 640px. Plan slips use an auto-fit grid of 230px minimum hanging from a rail; checkout coupons are three equal columns that stack at 900px. Guide, Claude Code and FAQ blocks are 1.55fr to 1fr splits that stack at 900px. The closing is centered.
+
+Coarse pointers raise every control to 44px.
 
 ## Elevation & Depth
 
-Depth is material, not stacking. Every raised surface is a glass pane: backdrop blur (22px, 30px for the strong panes; 14px / 18px on mobile) with 1.8 saturation, a diagonal sheen gradient over a translucent fill, a 1px rim, a white inner top highlight, a faint inner bottom shade, and one soft three-layer drop shadow. The ambient light behind is a fixed, oversized layer with five radial gradients and a light grain, drifting over 42s, so scrolling never repaints it. With `prefers-reduced-transparency`, panes fall back to the opaque page color and the ambient layer is removed; without backdrop-filter support, panes show sheen over the page color.
+Flat counter, lifted paper. The counter itself has no shadows; depth comes from paper sheets and devices casting one long, soft, negatively spread shadow in the Drop color. Glass gets inset rims and a top highlight. There is no hard or offset shadow anywhere.
 
 ### Shadow Vocabulary
-- **Pane edge** (`box-shadow: inset 0 1px 0 var(--spec), inset 0 -1px 0 var(--shade)`): the specular top and shaded bottom of every glass pane.
-- **Card lift, dark** (`0 1px 1px rgba(0,0,0,0.25), 0 10px 30px -6px rgba(0,0,0,0.45), 0 30px 60px -24px rgba(0,0,0,0.5)`): pane shadow in dark.
-- **Card lift, light** (`0 1px 1px rgba(15,23,42,0.04), 0 8px 24px -6px rgba(30,41,59,0.12), 0 30px 60px -30px rgba(30,41,59,0.24)`): pane shadow in light.
-- **Accent under-glow** (`0 10px 22px -10px` accent-fill at 80%; 14px 28px -12px at 90% on hover; `0 24px 48px -24px` at 65% on the recommended plan): only under indigo-filled or recommended elements.
-- **Focus halo** (`0 0 0 4px var(--accent-soft)`): search field focus.
+- **Paper drop** (`box-shadow: 0 30px 46px -30px var(--drop)`; the hero receipt uses `0 30px 50px -30px`, the catalog `0 30px 50px -34px`): every paper sheet.
+- **Device** (`box-shadow: inset 0 0 0 1px var(--device-edge), inset 0 1px 0 rgba(255,255,255,0.18), 0 30px 50px -24px var(--drop)`): the till printer; the rail uses `inset 0 0 0 1px var(--device-edge), 0 14px 24px -16px var(--drop)`.
+- **Acrylic bar** (`box-shadow: inset 0 0 0 1px var(--glass-lo), inset 0 1px 0 var(--glass-hi), 0 16px 32px -20px var(--drop)`): the header bar, with `backdrop-filter: blur(14px) saturate(1.3)` (blur 3px plus the refraction filter when refraction is on).
+- **Ink button lift** (`box-shadow: 0 1px 0 var(--line-strong), 0 14px 28px -18px var(--drop)`, hover `0 20px 34px -18px`): the ink button on the counter only; on paper it has no shadow.
 
 ### Named Rules
-**The One Material Rule.** A new surface is either a glass pane with the full edge recipe or flat text on the field. No opaque cards, no borderless floating boxes, no second shadow style.
+**The Two Glass Panes Rule.** Liquid glass exists only on the header bar and the hero lens. Refraction is monochrome (one displacement, no channel split), bends only a rim band, and is skipped on non-Chromium engines, coarse pointers, viewports under 900px, reduced motion and reduced transparency, where the bar falls back to frosted acrylic or a solid ground.
 
 ## Shapes
 
-Soft, generous corners that grow with the object: 10px for tabs, 12px nav items, 14px buttons and fields, 16px map nodes, 20px code panels and endpoint lists, 22px header bar, 24px cards and the catalog board, 28px router map, 32px closing card. Pills (999px) for chips, status, and board meta. Circles for checkout step numbers (46px), status dots and the live-price dot. Borders are always 1px; dashed lines are reserved for standby routes and the step connector. The mark itself (two petals and a dot) is the only illustrative geometry, reused large and faint (16% opacity, bleeding off the corner) inside the closing card.
+Paper is square: sheets have 0 radius, and their ends are torn into 14px wide, 7px deep zigzag teeth drawn by a conic gradient (top and bottom on the hero receipt, bottom on the catalog, slips and coupons). Rules are 1.5px dashed on paper and 1px dashed on the counter; leaders are 1.5px dotted; totals are a 4px double rule. Coupons are joined by a 2px dashed perforation with 18px punched holes cut in the counter color.
+
+Everything you touch on the counter is softly rounded: buttons 10px, tools 9px, nav links 8px, tabs 6px, terminal 12px, header bar 14px. The stamp is a 4px rounded, 2px bordered box rotated -7 degrees. The lens is a full circle.
+
+### Named Rules
+**The Torn Not Rounded Rule.** Paper never gets a border radius or a border; its edge is the tear.
 
 ## Components
 
 ### Buttons
-Lit glass caps: tactile, slightly raised, never flat.
-- **Shape:** gently rounded (14px), 48px tall, 22px side padding, 600 15px Geist, 9px icon gap. Small variant 36px, 14px padding.
-- **Primary:** indigo fill with a white top-light gradient and a hidden diagonal light band; white text; accent under-glow.
-- **Hover / Focus:** lift 1px; the light band sweeps across once (760ms, ease-out-quint `cubic-bezier(0.22, 1, 0.36, 1)`), fill deepens to accent-hover, glow grows. Active presses back to 0 and scales to 0.985. Focus is a 2px accent outline offset 3px.
-- **Glass:** pane fill and rim with ink text; hover blends the rim 45% toward accent and switches to the strong fill. Used for secondary actions and non-recommended plan buttons.
-- **Icon button:** 42px square, transparent with a line border, mono 12.5px label (language toggle shows ID/EN).
-- **Link button:** bare accent text at 600 13px, underline on hover; used for Copy and Show all.
+Printed labels, not glossy pills.
+- **Shape:** gently rounded (10px), 54px tall, 26px side padding, 1.5px transparent border, Archivo 700 16px at 88 percent width.
+- **Ink:** counter-ink fill with paper-ink text on the counter (inverted in light theme); hover lifts 2px with a deeper drop; on paper it becomes a flat paper-ink button.
+- **Line:** transparent with a 1.5px ink border; hover fills with ink and inverts the text.
+- **Small:** 40px tall, 16px padding, 14px text (header call to action).
+- **Active / Disabled:** press nudges down 1px and scales to 0.985; disabled is 55 percent opacity.
+- **Link button:** underlined Martian Mono 12.5px, used for "copy" actions.
 
-### Chips
-- **Style:** accent-soft background, accent text, pill radius, 12-12.5px. Used for the "Recommended" plan flag and the context-size meta on catalog rows (mono).
-- **Status pill:** teal-tinted border and fill with teal-ink text and a 7px current-color dot; turns red when a provider is down.
+### Tools (header controls)
+40px square-ish, 9px radius, 1px Rule border, Martian Mono 600 12px tracked 0.06em; hover inverts to ink fill.
 
-### Cards / Containers
-- **Corner Style:** 24px (plans, board), 20px (endpoints, code), 22px (errors), 32px (closing).
-- **Background:** glass fill; recommended plan uses the strong fill and an accent-tinted rim.
-- **Shadow Strategy:** pane edge + card lift (see Elevation & Depth).
-- **Border:** 1px rim; inner dividers are 1px lines.
-- **Internal Padding:** 26px cards, 22-24px errors, 16-18px endpoint rows. Plan cards lift 3px on hover.
+### Itemized Rows (signature)
+The features list printed like a receipt on the counter: 2px ink rule on top, 1px dashed Rule between rows, 30px vertical padding, name, description and a right-aligned code value (struck values use a 2px line-through in Smoke). Hover inverts the whole row to ink. Coarse pointers do not invert.
+
+### Paper Sheets / Containers
+- **Corner Style:** square (0) with torn ends.
+- **Background:** Lit Thermal Paper; text Paper Ink and Faded Print.
+- **Shadow Strategy:** Paper drop (see Elevation).
+- **Border:** none.
+- **Internal Padding:** 22 to 30px; rows 8 to 15px with dashed Paper Rule separators.
+
+### Catalog List
+On paper: Doto head above a 4px double rule, rows of id, dotted leader, context size and copy affordance at 48px minimum height. Hover inverts the row to paper ink and indents it 10px.
+
+### Plan Slips (signature)
+Slips hang from a dark till rail. Each slip has a name, an optional rotated stamp, a Price, key-value rows, and a days ruler whose height is `days x 14px + 14px`, ticked every 14px under a double rule, so a 14-day plan is physically longer than a 1-day trial.
+
+### Checkout Coupons
+Three steps on one paper strip, separated by dashed perforations with punched holes; Doto step numbers; the last coupon is inverted to paper ink.
 
 ### Inputs / Fields
-- **Style:** catalog search, 44px tall, 14px radius, line-strong border, node fill, leading search icon in ink-3.
-- **Focus:** border turns accent and a 4px accent-soft halo appears.
+- **Style:** the search field is an underline only: 2px ink bottom border, 54px tall, transparent, Archivo 500 17px, Smoke placeholder.
+- **Focus:** the leading icon and text go to full ink; global focus ring is a 2px ink outline offset 3px (paper ink on paper).
 
 ### Navigation
-- **Header:** floating glass bar, brand lockup (32px mark + "Oh My Router" at 650 16.5px), centered links (500 14.5px ink-2, hover to ink on a hover tint, 12px radius), actions right (language, theme, Telegram glass button, menu toggle under 1080px).
-- **Mobile:** links drop into a glass sheet 8px under the bar; the Telegram header button hides at 640px.
+Sticky acrylic bar 12px from the top, 58px tall (52px after scroll), three-column grid: brand (ink mark plus Archivo 800 18px at 78 percent width, uppercase), centered links (15px, 500, Ash, 8px radius, hover goes ink on a Hairline fill), tools and the small ink button. Under 1080px the links collapse into a menu toggle that drops a ground-colored panel with a Rule inset border; under 640px the header button hides.
 
-### Router Map (signature)
-A 640x400 SVG inside the strong glass pane: client node ("API key") -> rounded glass hub with the mark and wordmark -> three provider nodes. Inactive routes are line-strong; standby routes dashed mark blue; the live route teal with a blurred trail and a travelling pulse (2.1s). Every 4.2s the live provider is marked down (red, 1.5s), the hub flashes teal, and traffic moves to the next provider; the cycle pauses off screen and in hidden tabs, and reduced motion holds the first route static. A bar above names the endpoint; a caption below holds the status pill and legend.
+### Terminal
+Near-black (paper-ink) panel, 12px radius, inset white 14 percent rim; tab bar with Martian Mono tabs where the active tab inverts to white; 13px code at 1.8 line height; a blinking block caret.
 
-### Code Panel
-Always-dark well (code-well, 18px blur) with tabs (cURL / Python / Node, active tab on a white 10% tint) and a Copy link button in a lighter periwinkle. Snippets 13.5px / 1.65 mono.
+### The Till and Receipt (signature)
+A 404px dark printer housing with a black slot and a status LED that blinks white in steps while printing. Paper rises out of the slot so the newest line is always at the head; the top of the stage fades out through a mask. The receipt prints a request: brand in Doto, key-value rows, route lines with dotted leaders and status chips (outlined for ok, inverted for down), the failed provider struck through with a 2px ink line drawn left to right in 380ms, the reroute, a double-rule total, a barcode and a synthetic-data note. Each cycle the old receipt tears away upward. Hovering a route row fades the others to 30 percent.
 
-### Checkout Steps
-Numbered glass circles on a dashed connector; the last step's circle fills teal and its title turns teal-ink, because it is where the key arrives.
-
-### FAQ
-Native `details` rows divided by line-strong rules, 600 17px questions with a drawn chevron that rotates open (260ms); answers in ink-2. Paired with an error-code pane listing status codes in accent mono.
+### Motion
+One grammar: things print. Receipt lines enter with `clip-path` revealed left to right in 7 steps over 240ms; itemized rows in 12 steps over 760ms, staggered 120ms; the catalog and slips top to bottom in 16 steps over 1100ms, staggered 170ms; coupons in 10 steps over 700ms, staggered 260ms. Hidden states apply only after `html.js-motion`, so content is visible without JavaScript. Reduced motion shows the finished receipt, drops the caret, LED and strike animations, and removes button and row transitions. Smooth state changes use `cubic-bezier(0.22, 1, 0.36, 1)`.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** build every raised surface from the pane recipe: sheen + fill, 1px rim, inset specular top, inset shade bottom, card lift, backdrop blur 22px (30px for strong panes) at saturate 1.8.
-- **Do** keep tokens role-named and theme-paired (`--page`, `--fill`, `--rim`, `--ink`, `--accent`, `--mark`, `--teal`), mapped from the console's Indigo Glass rather than invented.
-- **Do** use teal only for the live route and the moment the key arrives; use dashed mark blue for standby; use red only for down.
-- **Do** set anything copyable in Geist Mono and every price in tabular figures.
-- **Do** render the mark through the shared component so petals follow `--mark` (#334BFF light, #8294FF dark) and the dot stays #00D6B0.
-- **Do** honor reduced motion (static primary route, no drift) and reduced transparency (opaque panes, no ambient layer).
-- **Do** keep the product name as "Oh My Router", with spaces, everywhere it is visible.
+- **Do** keep both themes achromatic; express new surfaces with `--ink`, `--paper`, `--paper-ink` and alpha rules only.
+- **Do** put proof and data on paper sheets with torn ends, dashed Paper Rules, dotted leaders and a 4px double rule before totals.
+- **Do** set section headlines in Archivo 850 at 66 percent width, uppercase, and let scale alone carry hierarchy.
+- **Do** use inversion for hover, selection and the one emphasized item.
+- **Do** make entrances print: stepped `clip-path` reveals gated behind `html.js-motion` and disabled under reduced motion.
+- **Do** make quantities physical where the data allows it, as the slip length equals its active days.
 
 ### Don't:
-- **Don't** use warm or cream grounds in light mode; light is the cool sky mesh (#e4eaf4).
-- **Don't** add a second authored animation; the failover is the page's one motion.
-- **Don't** fill anything but calls to action with indigo.
-- **Don't** introduce opaque cards, hard offset shadows, or a second shadow vocabulary.
-- **Don't** add screenshots, stock imagery, testimonials, counts or benchmarks as decoration; proof is the live catalog and live plans.
-- **Don't** use a long dash in visible copy; use a plain hyphen.
+- **Don't** introduce hue: no brand blue or teal on the landing, no green or red status colors.
+- **Don't** round or border paper sheets; their edge is the tear.
+- **Don't** add glass beyond the header bar and the hero lens, and don't split refraction into color channels.
+- **Don't** use Doto for running text or on the counter.
+- **Don't** use hard or offset shadows; depth is the one long soft Drop.
+- **Don't** fade or slide content in with smooth opacity tweens; entrances step like a print head.

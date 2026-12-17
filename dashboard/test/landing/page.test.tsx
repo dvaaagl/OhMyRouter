@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { LandingPage } from "../../src/apps/landing/page";
 
@@ -33,7 +33,9 @@ describe("LandingPage", () => {
     render(<LandingPage />);
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Satu key.");
-    expect(await screen.findByText("openai/gpt-x")).toBeInTheDocument();
+    // The hero receipt also prints the first live model, so look inside the catalog itself.
+    const catalog = within(document.getElementById("model") as HTMLElement);
+    expect(await catalog.findByText("openai/gpt-x")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/v1/catalog", expect.anything());
     expect(screen.getByText("256K konteks")).toBeInTheDocument();
   });
@@ -63,7 +65,8 @@ describe("LandingPage", () => {
     mockCatalog(okCatalog([]));
     render(<LandingPage />);
     expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
-    expect(screen.getByText("Unlimited")).toBeInTheDocument();
+    // The hero receipt prints the token line too, so read the package slip itself.
+    expect(within(document.getElementById("harga") as HTMLElement).getByText("Unlimited")).toBeInTheDocument();
     const links = await screen.findAllByRole("link", { name: "Beli via Telegram" });
     expect(links.map((link) => link.getAttribute("href"))).toContain("https://t.me/test_bot?start=buy_reguler");
   });
