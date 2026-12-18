@@ -31,8 +31,8 @@ export interface AdmissionAbuseHooks {
   check(apiKeyId: string): AbuseVerdict;
   recordReject(apiKeyId: string, kind: RejectKind): void;
   recordUsage(apiKeyId: string, usage: MeteredUsage | null): void;
-  /** Records the client address; true when the key is now suspended for shared use. */
-  observe?(apiKeyId: string, ip: string | null): boolean;
+  /** Records the client address and program; true when the key is now suspended for shared use. */
+  observe?(apiKeyId: string, ip: string | null, userAgent?: string | null): boolean;
 }
 
 export interface AdmissionLease {
@@ -131,12 +131,12 @@ export class ApiKeyAdmission {
    * @returns The lease.
    * @throws {ApiKeyAdmissionErrorShape} When a limit still applies.
    */
-  public async acquireQueued(key: ApiKeyPublic, estimatedTokens: number, clientIp: string | null = null, signal?: AbortSignal, maxWaitMs = ADMISSION_QUEUE_WAIT_MS): Promise<AdmissionLease> {
+  public async acquireQueued(key: ApiKeyPublic, estimatedTokens: number, clientIp: string | null = null, signal?: AbortSignal, maxWaitMs = ADMISSION_QUEUE_WAIT_MS, userAgent: string | null = null): Promise<AdmissionLease> {
     const deadline = Date.now() + maxWaitMs;
     for (let attempt = 0; ; attempt += 1) {
       const now = Date.now();
       const delay = this.delayFor(key, now);
-      if (delay === 0 || now >= deadline || (this.waiters.get(key.id)?.length ?? 0) >= MAX_WAITERS_PER_KEY) return this.acquire(key, estimatedTokens, now, clientIp);
+      if (delay === 0 || now >= deadline || (this.waiters.get(key.id)?.length ?? 0) >= MAX_WAITERS_PER_KEY) return this.acquire(key, estimatedTokens, now, clientIp, userAgent);
       // The client left: nothing to send, and its wait is not abuse.
       if (signal?.aborted === true) throw admissionError("concurrency_exceeded", "Client closed the request while it waited for a free slot");
       // A woken request that lost its slot keeps its place at the front.
@@ -173,11 +173,11 @@ export class ApiKeyAdmission {
     });
   }
 
-  public acquire(key: ApiKeyPublic, estimatedTokens: number, now = Date.now(), clientIp: string | null = null): AdmissionLease {
+  public acquire(key: ApiKeyPublic, estimatedTokens: number, now = Date.now(), clientIp: string | null = null, userAgent: string | null = null): AdmissionLease {
     this.evict(now);
     const verdict = this.abuse?.check(key.id) ?? { action: "allow" as const };
     if (verdict.action === "suspended") throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
-    if (this.abuse?.observe?.(key.id, clientIp) === true) throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
+    if (this.abuse?.observe?.(key.id, clientIp, userAgent) === true) throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
     if (verdict.action === "exhausted") throw admissionError("quota_exceeded", TOKENS_EXHAUSTED_MESSAGE);
     if (verdict.action === "throttle") {
       const hours = Math.max(1, Math.ceil(verdict.retryAfterMs / 3_600_000));

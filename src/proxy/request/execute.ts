@@ -170,7 +170,7 @@ export async function executeProxyRequest(
     if (inputCap !== null) throw inputCap;
     if (dependencies.admission !== undefined && apiKey !== undefined && apiKey !== null) {
       try {
-        admissionLease = await dependencies.admission.acquireQueued(apiKey, admissionEstimate, input.request.clientIp ?? null, input.request.signal);
+        admissionLease = await dependencies.admission.acquireQueued(apiKey, admissionEstimate, input.request.clientIp ?? null, input.request.signal, undefined, input.request.headers?.get("user-agent") ?? null);
       } catch (error) {
         throw admissionRejection(error);
       }

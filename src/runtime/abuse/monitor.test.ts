@@ -274,3 +274,51 @@ describe("shared and resold keys", () => {
     expect(monitor.observe("k1", "192.0.2.44")).toBe(true);
   });
 });
+
+describe("stronger anomaly signals", () => {
+  test("four client programs from two networks within an hour suspend", async () => {
+    const { monitor, db } = setup({ budget: null });
+    monitor.check("k1");
+    await tick();
+    expect(monitor.observe("k1", "203.0.113.5", "claude-cli/1.0.3 (external, cli)")).toBe(false);
+    expect(monitor.observe("k1", "203.0.113.5", "Cline/3.2")).toBe(false);
+    expect(monitor.observe("k1", "203.0.113.5", "codex_cli_rs/0.40")).toBe(false);
+    expect(monitor.observe("k1", "203.0.113.5", "curl/8.5")).toBe(false); // one network: one person with four tools
+    expect(monitor.observe("k1", "198.51.100.9", "python-requests/2.31")).toBe(true);
+    await tick();
+    expect(db.suspended).toEqual([{ id: "k1", reason: "reseller" }]);
+  });
+
+  test("a second trial on the same IP from another Telegram account is suspended", async () => {
+    const { monitor, db } = setup({ budget: null, isTrial: true, ownerTelegramId: 1 });
+    db.state.set("k2", { budget: null, suspended: false, graceDay: null, usedToday: 0, tokenQuota: null, tokenUsed: 0, isTrial: true, ownerTelegramId: 2 });
+    monitor.check("k1");
+    monitor.check("k2");
+    await tick();
+    expect(monitor.observe("k1", "203.0.113.5")).toBe(false);
+    expect(monitor.observe("k2", "203.0.113.5")).toBe(true);
+    await tick();
+    expect(db.suspended).toEqual([{ id: "k2", reason: "trial_abuse" }]);
+  });
+
+  test("the same owner's trial and a paid key never count as trial abuse", async () => {
+    const { monitor, db } = setup({ budget: null, isTrial: true, ownerTelegramId: 1 });
+    db.state.set("k2", { budget: null, suspended: false, graceDay: null, usedToday: 0, tokenQuota: null, tokenUsed: 0, isTrial: true, ownerTelegramId: 1 });
+    monitor.check("k1");
+    monitor.check("k2");
+    await tick();
+    expect(monitor.observe("k1", "203.0.113.5")).toBe(false);
+    expect(monitor.observe("k2", "203.0.113.5")).toBe(false);
+  });
+
+  test("an unban grants no free day: new hammering suspends again", async () => {
+    const today = "2026-12-16";
+    const { monitor, db } = setup({ budget: null, graceDay: today }, { abuse_hammer_rejects: "10" });
+    monitor.check("k1");
+    await tick();
+    await (monitor as unknown as { reloadPolicy(): Promise<void> }).reloadPolicy();
+    for (let i = 0; i < 10; i += 1) monitor.recordReject("k1", "rpm");
+    await tick();
+    expect(db.suspended).toEqual([{ id: "k1", reason: "hammering" }]);
+  });
+});

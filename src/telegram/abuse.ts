@@ -19,6 +19,7 @@ export function reasonLabel(reason: string | null): string {
     case "hammering": return t("Request berlebihan, melebihi batas paralel/RPM paket", "Too many requests, over the plan's parallel/RPM limit");
     case "key_sharing": return t("Key dipakai di terlalu banyak IP (dibagikan)", "Key used from too many IPs (shared)");
     case "reseller": return t("Key dibagikan atau dijual ulang (dipakai banyak orang)", "Key shared or resold (used by several people)");
+    case "trial_abuse": return t("Trial ganda: satu orang hanya boleh satu trial", "Repeated trial: one trial per person");
     case "admin": return t("Ditangguhkan admin", "Suspended by the admin");
     default: return reason ?? "-";
   }

@@ -5,6 +5,7 @@ import {
   DEFAULT_ABUSE_POLICY,
   NetworkWindow,
   RejectWindow,
+  clientFamily,
   decideNetworkAbuse,
   networkOf,
   crossedWarning,
@@ -54,6 +55,10 @@ interface KeyState {
   readonly networks: NetworkWindow;
   /** Owner is on the exempt list: never suspended automatically. */
   exempt: boolean;
+  /** Free trial key and its Telegram owner, for one-trial-per-person checks. */
+  isTrial: boolean;
+  owner: number | null;
+
   historyLoaded: boolean;
   lastSeen: number;
 }
@@ -164,20 +169,50 @@ export class AbuseMonitor {
    * @param ip Client address.
    * @returns True when the key is (now) suspended.
    */
-  public observe(apiKeyId: string, ip: string | null): boolean {
+  public observe(apiKeyId: string, ip: string | null, userAgent: string | null = null): boolean {
     const now = this.now();
     const state = this.stateFor(apiKeyId, now);
     if (state.suspended) return true;
     const network = networkOf(ip);
     if (network === null) return false;
     state.networks.add(network, now);
+    const family = clientFamily(userAgent);
+    if (family !== null) state.networks.addClient(family, now);
     state.networks.prune(now);
     if (!state.loaded || !state.historyLoaded || state.exempt) return false;
-    if (state.graceDay === jakartaDay(now)) return false;
+    // A second free trial from the same address as someone else's trial: one trial per person.
+    if (state.isTrial && ip !== null) {
+      const other = this.trialOnIp(ip, apiKeyId, state.owner, now);
+      this.rememberTrialIp(ip, apiKeyId, state.owner, now);
+      if (other !== null && this.policy.autoSuspend) {
+        this.suspend(apiKeyId, state, "trial_abuse", "trial dipakai dari IP yang sama dengan trial akun Telegram lain (24 jam terakhir)");
+        return state.suspended;
+      }
+    }
     const detail = decideNetworkAbuse(state.networks, this.policy, now);
     if (detail === null) return false;
     this.suspend(apiKeyId, state, "reseller", detail);
     return state.suspended;
+  }
+
+  /** Trial keys per exact address over 24 hours: a shared /24 is common on mobile carriers, an exact IP less so. */
+  private readonly trialIps = new Map<string, Array<{ keyId: string; owner: number | null; at: number }>>();
+
+  private trialOnIp(ip: string, keyId: string, owner: number | null, now: number): string | null {
+    const seen = this.trialIps.get(ip) ?? [];
+    const hit = seen.find((entry) => entry.keyId !== keyId && entry.at > now - 24 * 3_600_000 && (owner === null || entry.owner !== owner));
+    return hit?.keyId ?? null;
+  }
+
+  private rememberTrialIp(ip: string, keyId: string, owner: number | null, at: number): void {
+    const fresh = (this.trialIps.get(ip) ?? []).filter((entry) => entry.keyId !== keyId && entry.at > at - 24 * 3_600_000);
+    fresh.push({ keyId, owner, at });
+    this.trialIps.delete(ip);
+    this.trialIps.set(ip, fresh.slice(-16));
+    if (this.trialIps.size > 20_000) {
+      const oldest = this.trialIps.keys().next().value;
+      if (oldest !== undefined) this.trialIps.delete(oldest);
+    }
   }
 
   /**
@@ -192,8 +227,7 @@ export class AbuseMonitor {
     state.rejects.add(kind, now, this.policy.windowMs);
     this.addPending(state.day, apiKeyId, { weighted: 0, input: 0, output: 0, cached: 0, requests: 0, rejected: 1 });
     if (state.suspended || !state.loaded || state.exempt) return;
-    const today = jakartaDay(now);
-    if (state.graceDay === today) return;
+    // No grace after an unban: the window restarts empty, so only new abuse counts.
     const reason = decideRejectAbuse(state.rejects, this.policy, now);
     if (reason === null) return;
     const kinds: readonly RejectKind[] = reason === "key_sharing" ? ["ip_limit"] : ["rpm", "concurrency"];
@@ -391,7 +425,7 @@ export class AbuseMonitor {
     }
     if (state === undefined) {
       if (this.states.size >= MAX_STATES) this.evict(now);
-      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, tokenQuota: null, tokenBase: 0, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), networks: new NetworkWindow(), exempt: false, historyLoaded: this.options.history === undefined, lastSeen: now };
+      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, tokenQuota: null, tokenBase: 0, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), networks: new NetworkWindow(), exempt: false, isTrial: false, owner: null, historyLoaded: this.options.history === undefined, lastSeen: now };
       this.states.set(apiKeyId, state);
     }
     state.lastSeen = now;
@@ -412,6 +446,8 @@ export class AbuseMonitor {
           state.tokenQuota = loaded.tokenQuota ?? null;
           state.tokenBase = loaded.tokenUsed ?? 0;
           state.exempt = loaded.exempt === true;
+          state.isTrial = loaded.isTrial === true;
+          state.owner = loaded.ownerTelegramId ?? null;
         }
         if (!state.historyLoaded) this.loadHistory(apiKeyId, state, Math.max(this.now() - 24 * 3_600_000, loaded?.unbannedAt ?? 0));
         state.loaded = true;
@@ -431,7 +467,9 @@ export class AbuseMonitor {
       .then((rows) => {
         for (const row of rows) {
           const network = networkOf(row.ip);
-          if (network !== null && Number.isFinite(row.at) && row.at > since) state.networks.add(network, row.at);
+          if (network === null || !Number.isFinite(row.at) || row.at <= since) continue;
+          state.networks.add(network, row.at);
+          if (state.isTrial && row.ip !== null) this.rememberTrialIp(row.ip, apiKeyId, state.owner, row.at);
         }
         state.networks.prune(this.now());
       })

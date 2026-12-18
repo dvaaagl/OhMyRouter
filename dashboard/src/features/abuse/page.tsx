@@ -173,6 +173,7 @@ const REASONS: Record<string, string> = {
   hammering: "Hammering past the plan's RPM / parallel limit",
   key_sharing: "Key used from too many IPs",
   reseller: "Shared or resold (many networks)",
+  trial_abuse: "Second trial from the same IP",
   admin: "Suspended by an admin",
 };
 

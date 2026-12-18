@@ -20,6 +20,9 @@ export interface KeyAbuseState {
   readonly exempt?: boolean;
   /** Last unban, epoch ms: traffic before it does not count toward sharing again. */
   readonly unbannedAt?: number | null;
+  /** Free trial key, and the Telegram account that claimed it. */
+  readonly isTrial?: boolean;
+  readonly ownerTelegramId?: number | null;
 }
 
 /** A token-metered key with its balance. */
@@ -143,11 +146,13 @@ export function createAbuseRepository(pool: PostgresPool) {
           WHERE ek.api_key_id = a.id AND ek.deleted_at IS NULL
             AND (lower(eu.username) = ANY(regexp_split_to_array(lower(replace(es.value, '@', '')), '[\\s,]+'))
               OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+')))) AS exempt,
-        (SELECT max(created_at) FROM key_suspension_events ev WHERE ev.api_key_id = a.id AND ev.action = 'UNBAN') AS unbanned_at
+        (SELECT max(created_at) FROM key_suspension_events ev WHERE ev.api_key_id = a.id AND ev.action = 'UNBAN') AS unbanned_at,
+        (SELECT tk.is_trial FROM store_keys tk WHERE tk.api_key_id = a.id AND tk.deleted_at IS NULL LIMIT 1) AS is_trial,
+        (SELECT tk.telegram_id FROM store_keys tk WHERE tk.api_key_id = a.id AND tk.deleted_at IS NULL LIMIT 1) AS owner_telegram_id
         FROM api_keys a LEFT JOIN key_usage_daily u ON u.api_key_id = a.id AND u.day = ${today}::date
         WHERE a.id = ${apiKeyId}`)[0];
       if (row === undefined) return null;
-      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used), tokenQuota: intOrNull(row.token_quota), tokenUsed: int(row.token_used), exempt: row.exempt === true, unbannedAt: row.unbanned_at === null || row.unbanned_at === undefined ? null : new Date(row.unbanned_at as string).getTime() };
+      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used), tokenQuota: intOrNull(row.token_quota), tokenUsed: int(row.token_used), exempt: row.exempt === true, unbannedAt: row.unbanned_at === null || row.unbanned_at === undefined ? null : new Date(row.unbanned_at as string).getTime(), isTrial: row.is_trial === true, ownerTelegramId: row.owner_telegram_id === null || row.owner_telegram_id === undefined ? null : Number(row.owner_telegram_id) };
     },
 
     /**

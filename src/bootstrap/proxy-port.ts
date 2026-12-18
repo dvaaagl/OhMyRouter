@@ -655,7 +655,7 @@ export async function createProxyPort(
       };
       if (keyContext.apiKey !== undefined && keyContext.apiKey !== null) {
         try {
-          admissionLease = await admission.acquireQueued(keyContext.apiKey, estimate, input.clientIp, input.signal);
+          admissionLease = await admission.acquireQueued(keyContext.apiKey, estimate, input.clientIp, input.signal, undefined, input.headers.get("user-agent"));
         } catch (error) {
           throw admissionRejection(error);
         }

@@ -3,10 +3,10 @@
 const JAKARTA_OFFSET_MS = 7 * 60 * 60 * 1_000;
 
 /** Why a key was suspended. */
-export type SuspendReason = "fair_use" | "hammering" | "key_sharing" | "reseller" | "admin";
+export type SuspendReason = "fair_use" | "hammering" | "key_sharing" | "reseller" | "trial_abuse" | "admin";
 
-/** Reasons only an admin may lift: a buyer who shares or resells a key cannot unban it themselves. */
-export const ADMIN_ONLY_REASONS: ReadonlySet<string> = new Set(["key_sharing", "reseller"]);
+/** Reasons only an admin may lift. Empty by the owner's choice: every buyer may self-unban up to `selfUnbanMax` times. */
+export const ADMIN_ONLY_REASONS: ReadonlySet<string> = new Set<string>();
 
 /** Admission rejection kinds the monitor counts. */
 export type RejectKind = "rpm" | "concurrency" | "ip_limit";
@@ -35,6 +35,8 @@ export interface AbusePolicy {
   readonly dailyNetworks: number;
   /** Hours with traffic in the last 24 that, together with half the daily network limit (at least four), mean round-the-clock shared use. */
   readonly nonstopHours: number;
+  /** Distinct client programs within an hour that, from two or more networks, mean several people use the key. */
+  readonly clientFamilies: number;
 }
 
 /** Defaults used until an admin changes them. */
@@ -50,6 +52,7 @@ export const DEFAULT_ABUSE_POLICY: AbusePolicy = {
   sharingWindowMs: 15 * 60_000,
   dailyNetworks: 8,
   nonstopHours: 22,
+  clientFamilies: 4,
 };
 
 /**
@@ -236,6 +239,7 @@ export function parseAbusePolicy(settings: Readonly<Record<string, string | unde
     sharingWindowMs: Math.floor(num("abuse_sharing_window_minutes", DEFAULT_ABUSE_POLICY.sharingWindowMs / 60_000, 1, 1_440)) * 60_000,
     dailyNetworks: Math.floor(num("abuse_daily_networks", DEFAULT_ABUSE_POLICY.dailyNetworks, 2, 10_000)),
     nonstopHours: Math.floor(num("abuse_nonstop_hours", DEFAULT_ABUSE_POLICY.nonstopHours, 12, 25)),
+    clientFamilies: Math.floor(num("abuse_client_families", DEFAULT_ABUSE_POLICY.clientFamilies, 2, 100)),
   };
 }
 
@@ -267,6 +271,36 @@ export class NetworkWindow {
   private readonly networks = new Map<string, number>();
   /** Hour buckets (epoch hours) with traffic. */
   private readonly hours = new Set<number>();
+  /** Last time each client program was seen. */
+  private readonly clients = new Map<string, number>();
+
+  /**
+   * Records which client program sent a request.
+   *
+   * @param family Client family from `clientFamily`.
+   * @param at Epoch milliseconds.
+   */
+  public addClient(family: string, at: number): void {
+    this.clients.delete(family);
+    this.clients.set(family, at);
+    if (this.clients.size > 64) {
+      const oldest = this.clients.keys().next().value;
+      if (oldest !== undefined) this.clients.delete(oldest);
+    }
+  }
+
+  /**
+   * Client programs seen within a window.
+   *
+   * @param now Epoch milliseconds.
+   * @param windowMs Window length.
+   * @returns Distinct families.
+   */
+  public distinctClients(now: number, windowMs: number): number {
+    let count = 0;
+    for (const at of this.clients.values()) if (at > now - windowMs) count += 1;
+    return count;
+  }
 
   /**
    * Records traffic from a network.
@@ -316,10 +350,11 @@ export class NetworkWindow {
     return count;
   }
 
-  /** Forgets everything, used after an admin unban. */
+  /** Forgets everything, used after an unban. */
   public clear(): void {
     this.networks.clear();
     this.hours.clear();
+    this.clients.clear();
   }
 }
 
@@ -339,7 +374,25 @@ export function decideNetworkAbuse(window: NetworkWindow, policy: AbusePolicy, n
   }
   const daily = window.distinct(now, DAY_MS);
   if (daily >= policy.dailyNetworks) return `dipakai dari ${daily} jaringan berbeda dalam 24 jam`;
+  const hourly = window.distinct(now, HOUR_MS);
+  const clients = window.distinctClients(now, HOUR_MS);
+  if (clients >= policy.clientFamilies && hourly >= 2) return `${clients} aplikasi klien berbeda dari ${hourly} jaringan dalam 1 jam`;
   const hours = window.activeHours(now);
   if (hours >= policy.nonstopHours && daily >= Math.max(4, Math.ceil(policy.dailyNetworks / 2))) return `aktif ${hours} dari 24 jam terakhir dari ${daily} jaringan berbeda`;
   return null;
+}
+
+/**
+ * The program behind a request, from its User-Agent: the first product name, lower-cased and
+ * without its version ("claude-cli/1.0.3 (external)" → "claude-cli"). Browsers collapse to one family.
+ *
+ * @param userAgent User-Agent header.
+ * @returns The family, or null when there is none.
+ */
+export function clientFamily(userAgent: string | null | undefined): string | null {
+  const ua = (userAgent ?? "").trim().toLowerCase();
+  if (ua.length === 0) return null;
+  if (ua.startsWith("mozilla/")) return "browser";
+  const first = /^[a-z0-9._@-]+/.exec(ua)?.[0] ?? "";
+  return first.length === 0 ? null : first.slice(0, 40);
 }
