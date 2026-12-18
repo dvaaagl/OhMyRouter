@@ -173,7 +173,11 @@ export async function fulfilOrder(deps: BotDeps, order: StoreOrder): Promise<voi
         `${E.ok} <b>Pembayaran diterima</b>\n\nPesanan <code>${esc(order.id)}</code>, paket ${esc(order.packageName)}.\n${terms}\n\n${keyDeliveryText(deps, secret ?? "(buka menu Key saya)")}\n\n<blockquote>${E.guide} <b>Mulai cepat:</b> pasang base URL di atas + key ini ke SDK OpenAI/Anthropic, lalu ambil ID model dari menu Model.</blockquote>\n🔒 Ketuk key untuk membukanya. Simpan baik-baik dan jangan bagikan.`,
         `${E.ok} <b>Payment received</b>\n\nOrder <code>${esc(order.id)}</code>, plan ${esc(order.packageName)}.\n${terms}\n\n${keyDeliveryText(deps, secret ?? "(open My keys)")}\n\n<blockquote>${E.guide} <b>Quick start:</b> put the base URL above + this key in the OpenAI/Anthropic SDK, then get a model ID from the Models menu.</blockquote>\n🔒 Tap the key to reveal it. Keep it safe and never share it.`,
       ),
-      [...keyDeliveryButtons(deps, secret ?? ""), [{ text: t("🔑 Kelola key", "🔑 Manage key"), callback_data: `k:show:${keyId}` }, { text: t("📖 Cara pakai", "📖 How to use"), callback_data: "g:guide" }]],
+      [
+        ...keyDeliveryButtons(deps, secret ?? ""),
+        ...(order.resellerSlots === null ? [] : [[{ text: t(`🤝 Buat sub-key pelanggan (${order.resellerSlots} jatah)`, `🤝 Make customer sub-keys (${order.resellerSlots} slots)`), callback_data: `rs:panel:${keyId}`, style: "success" as const }]]),
+        [{ text: t("🔑 Kelola key", "🔑 Manage key"), callback_data: `k:show:${keyId}` }, { text: t("📖 Cara pakai", "📖 How to use"), callback_data: "g:guide" }],
+      ],
     ] as const;
   });
   await notifyPurchase(deps, order, keyId);

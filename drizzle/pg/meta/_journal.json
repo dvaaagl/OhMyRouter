@@ -246,6 +246,13 @@
       "when": 1794268800000,
       "tag": "035_bot_language",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1794355200000,
+      "tag": "036_reseller",
+      "breakpoints": true
     }
   ]
 }

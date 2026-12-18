@@ -50,6 +50,15 @@ export interface LandingCopy {
     readonly note: string;
     readonly noteUnlimited: string;
     readonly unset: string;
+    readonly reseller: {
+      readonly kicker: string;
+      readonly title: string;
+      readonly body: string;
+      readonly slots: (count: number) => string;
+      readonly ips: (count: number) => string;
+      readonly noNotice: string;
+      readonly term: string;
+    };
   };
   readonly features: { readonly title: string; readonly body: string; readonly compat: { readonly title: string; readonly body: string }; readonly failover: { readonly title: string; readonly body: string }; readonly stream: { readonly title: string; readonly body: string; readonly sample: string }; readonly qris: { readonly title: string; readonly body: string }; readonly telegram: { readonly title: string; readonly body: string; readonly paid: string; readonly key: string }; readonly tools: { readonly title: string; readonly body: string } };
   readonly buy: { readonly title: string; readonly body: string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
@@ -122,6 +131,15 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       note: "Paket unlimited bebas dipakai sampai masa aktif habis. Paket per token berhenti saat saldo habis dan bisa diisi ulang dari bot; sisa saldo tetap terbawa.",
       noteUnlimited: "Paket unlimited bebas dipakai sampai masa aktif habis, lalu bisa diperpanjang dari bot Telegram.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
+      reseller: {
+        kicker: "Reseller · resmi",
+        title: "Jual ulang, dengan sub-key per pelanggan",
+        body: "Beli paket reseller, lalu buat sub-key untuk tiap pelangganmu langsung dari bot Telegram. Respons AI di sub-key tidak membawa notice anti-reseller.",
+        slots: (count) => `${count} sub-key untuk pelangganmu`,
+        ips: (count) => `Maks ${count} IP aktif per sub-key`,
+        noNotice: "Tanpa notice anti-reseller",
+        term: "Masa aktif sub-key: ikut paket atau durasi tetap",
+      },
     },
     features: {
       title: "Semua yang kamu butuh, di satu endpoint",
@@ -226,6 +244,15 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       note: "Unlimited packages can be used freely until they expire. Token packages stop when the balance runs out and can be topped up from the bot; leftover tokens carry over.",
       noteUnlimited: "Unlimited packages can be used freely until they expire, then renewed from the Telegram bot.",
       unset: "Buy buttons turn on once the Telegram contact is set.",
+      reseller: {
+        kicker: "Resellers · official",
+        title: "Resell it, with a sub-key per customer",
+        body: "Buy a reseller plan, then mint a sub-key for each of your customers right from the Telegram bot. Responses on sub-keys carry no anti-reseller notice.",
+        slots: (count) => `${count} sub-keys for your customers`,
+        ips: (count) => `Up to ${count} active IPs per sub-key`,
+        noNotice: "No anti-reseller notice",
+        term: "Sub-key terms: follow the plan or fixed",
+      },
     },
     features: {
       title: "Everything you need, behind one endpoint",

@@ -22,10 +22,12 @@ export interface StorePackage {
   readonly models: readonly string[] | null;
   readonly active: boolean;
   readonly recommended: boolean;
+  /** Set on reseller plans: how many sub-keys the bought key may hold. */
+  readonly resellerSlots: number | null;
 }
 
 /** Package settings an admin can change one at a time. */
-export type PackageField = "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "kind" | "maxin" | "models";
+export type PackageField = "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "kind" | "maxin" | "models" | "slots";
 
 /** How a package is billed. */
 export type PackageKind = "unlimited" | "token";
@@ -63,6 +65,8 @@ export interface StoreOrder {
   readonly discountIdr: number;
   readonly promoCode: string | null;
   readonly renewApiKeyId: string | null;
+  /** Copied from a reseller plan at order time. */
+  readonly resellerSlots: number | null;
   readonly gatewayTxId: string | null;
   readonly apiKeyId: string | null;
   readonly proofFileId: string | null;
@@ -109,6 +113,12 @@ export interface OwnedKey {
   readonly tokenUsed: number;
   /** A free trial key; buying a package turns it into a normal one. */
   readonly isTrial: boolean;
+  /** On a reseller's key: how many sub-keys it may hold; null on ordinary keys. */
+  readonly resellerSlots: number | null;
+  /** On a sub-key: the reseller key it belongs to. */
+  readonly parentApiKeyId: string | null;
+  /** On a sub-key: true when it ends with the parent, false for its own fixed term. */
+  readonly followsParent: boolean;
 }
 
 /** Why a promo code cannot be used. */
@@ -162,6 +172,7 @@ function toPackage(row: Row): StorePackage {
     models: modelsOrNull(row.model_allowlist),
     active: row.active === true,
     recommended: row.recommended === true,
+    resellerSlots: numOrNull(row.reseller_slots),
   };
 }
 
@@ -196,6 +207,7 @@ function toOrder(row: Row): StoreOrder {
     discountIdr: Number(row.discount_idr),
     promoCode: row.promo_code ?? null,
     renewApiKeyId: row.renew_api_key_id ?? null,
+    resellerSlots: numOrNull(row.reseller_slots),
     gatewayTxId: row.gateway_tx_id ?? null,
     apiKeyId: row.api_key_id ?? null,
     proofFileId: row.proof_file_id ?? null,
@@ -245,6 +257,9 @@ function toKey(row: Row): OwnedKey {
     tokenQuota: numOrNull(row.token_quota),
     tokenUsed: Number(row.token_used ?? 0),
     isTrial: row.is_trial === true,
+    resellerSlots: numOrNull(row.reseller_slots),
+    parentApiKeyId: row.parent_api_key_id ?? null,
+    followsParent: row.follows_parent === true,
   };
 }
 
@@ -370,6 +385,8 @@ export function createStoreRepository(pool: PostgresPool) {
       if (field === "parallel") await q`UPDATE store_packages SET max_concurrent = ${value}, updated_at = now() WHERE id = ${id}`;
       if (field === "rpm") await q`UPDATE store_packages SET rate_limit_rpm = ${value}, updated_at = now() WHERE id = ${id}`;
       if (field === "ips") await q`UPDATE store_packages SET max_ips = ${value}, updated_at = now() WHERE id = ${id}`;
+      // A reseller plan is always unlimited; clearing the slots turns it back into an ordinary plan.
+      if (field === "slots") await q`UPDATE store_packages SET reseller_slots = ${value}, kind = CASE WHEN ${value}::int IS NULL THEN kind ELSE 'unlimited' END, token_quota = CASE WHEN ${value}::int IS NULL THEN token_quota ELSE NULL END, updated_at = now() WHERE id = ${id}`;
     },
     async togglePackage(id: string, flag: "active" | "recommended"): Promise<void> {
       if (flag === "active") await q`UPDATE store_packages SET active = NOT active, updated_at = now() WHERE id = ${id}`;
@@ -437,10 +454,11 @@ export function createStoreRepository(pool: PostgresPool) {
       const status: OrderStatus = free ? "fulfilling" : "awaiting_payment";
       // A package without its own RPM gets the store's default RPM, if one is set.
       const defaultRpm = Number((await q`SELECT value FROM store_settings WHERE key = 'default_rpm'`)[0]?.value ?? 0);
-      const rpm = input.pkg.rateLimitRpm ?? (Number.isSafeInteger(defaultRpm) && defaultRpm > 0 ? defaultRpm : null);
+      // Reseller plans sell unlimited RPM, so the store default never applies to them.
+      const rpm = input.pkg.rateLimitRpm ?? (input.pkg.resellerSlots === null && Number.isSafeInteger(defaultRpm) && defaultRpm > 0 ? defaultRpm : null);
       const isToken = input.pkg.kind === "token" && input.pkg.tokenQuota !== null;
-      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, max_input_tokens, model_allowlist, amount_idr, discount_idr, promo_code, renew_api_key_id, status)
-        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${input.pkg.maxInputTokens ?? null}, ${modelsJson(input.pkg.models)}::jsonb, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${status})
+      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, max_input_tokens, model_allowlist, amount_idr, discount_idr, promo_code, renew_api_key_id, reseller_slots, status)
+        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${input.pkg.maxInputTokens ?? null}, ${modelsJson(input.pkg.models)}::jsonb, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${input.pkg.resellerSlots}, ${status})
         RETURNING *`;
       return toOrder(rows[0] as Row);
     },
@@ -498,11 +516,12 @@ export function createStoreRepository(pool: PostgresPool) {
       const expires = new Date(Date.now() + order.activeDays * 86_400_000).toISOString();
       await pool.begin(async (tx) => {
         const t = tx as unknown as typeof q;
-        await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, expires_at) VALUES (${apiKeyId}, ${order.telegramId}, ${order.packageName}, ${expires}::timestamptz)
+        await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, expires_at, reseller_slots) VALUES (${apiKeyId}, ${order.telegramId}, ${order.packageName}, ${expires}::timestamptz, ${order.resellerSlots})
           ON CONFLICT (api_key_id) DO NOTHING`;
         const paid = await t`UPDATE store_orders SET status = 'paid', api_key_id = ${apiKeyId}, paid_at = now(), updated_at = now() WHERE id = ${order.id} AND status = 'fulfilling' RETURNING id`;
         if (paid.length === 0) return;
-        await t`UPDATE api_keys SET max_input_tokens = ${order.maxInputTokens}, model_allowlist = ${modelsJson(order.models)}::jsonb WHERE id = ${apiKeyId}`;
+        // A reseller's own key carries no anti-reseller notice.
+        await t`UPDATE api_keys SET max_input_tokens = ${order.maxInputTokens}, model_allowlist = ${modelsJson(order.models)}::jsonb, notice_exempt = (notice_exempt OR ${order.resellerSlots !== null}) WHERE id = ${apiKeyId}`;
         if (order.kind === "token" && order.tokenQuota !== null) {
           await t`UPDATE api_keys SET fair_use_daily_tokens = NULL, token_quota = ${order.tokenQuota}, token_used = 0, token_notice = 0 WHERE id = ${apiKeyId}`;
           await t`INSERT INTO key_token_events (api_key_id, delta, quota_after, reason, actor, order_id) VALUES (${apiKeyId}, ${order.tokenQuota}, ${order.tokenQuota}, 'purchase', 'order', ${order.id})`;
@@ -529,7 +548,15 @@ export function createStoreRepository(pool: PostgresPool) {
         } else {
           await t`UPDATE api_keys SET fair_use_daily_tokens = ${order.fairUseDailyTokens}, token_quota = NULL, token_notice = 0 WHERE id = ${apiKeyId}`;
         }
-        await t`UPDATE store_keys SET expires_at = GREATEST(expires_at, now()) + make_interval(days => ${order.activeDays}), package_name = ${order.packageName}, is_trial = false, warned_at = NULL, expired_at = NULL WHERE api_key_id = ${apiKeyId}`;
+        const parent = (await t`UPDATE store_keys SET expires_at = GREATEST(expires_at, now()) + make_interval(days => ${order.activeDays}), package_name = ${order.packageName}, is_trial = false, warned_at = NULL, expired_at = NULL, reseller_slots = ${order.resellerSlots} WHERE api_key_id = ${apiKeyId} RETURNING expires_at`)[0];
+        if (order.resellerSlots !== null && parent !== undefined) {
+          await t`UPDATE api_keys SET notice_exempt = true WHERE id = ${apiKeyId}`;
+          // Sub-keys set to follow the plan move with it, and come back if the plan had lapsed.
+          const revived = await t`UPDATE store_keys SET expires_at = ${parent.expires_at}, warned_at = NULL, expired_at = NULL
+            WHERE parent_api_key_id = ${apiKeyId} AND follows_parent AND deleted_at IS NULL RETURNING api_key_id`;
+          const ids = revived.map((row) => String(row.api_key_id));
+          if (ids.length > 0) await t`UPDATE api_keys SET active = true, revoked_at = NULL WHERE id = ANY(${pool.array(ids, "TEXT")}) AND revoked_at IS NOT NULL`;
+        }
         return true;
       }) as Promise<boolean>;
     },
@@ -537,7 +564,55 @@ export function createStoreRepository(pool: PostgresPool) {
     // ── Keys ────────────────────────────────────────────────────────────────
     async keysOf(telegramId: number): Promise<OwnedKey[]> {
       return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
-        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.telegram_id = ${telegramId} AND k.deleted_at IS NULL ORDER BY k.expired_at NULLS FIRST, k.expires_at DESC LIMIT 20`).map(toKey);
+        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.telegram_id = ${telegramId} AND k.deleted_at IS NULL AND k.parent_api_key_id IS NULL ORDER BY k.expired_at NULLS FIRST, k.expires_at DESC LIMIT 20`).map(toKey);
+    },
+    /** A reseller key's sub-keys that were not deleted, newest first. */
+    async subKeysOf(parentApiKeyId: string): Promise<OwnedKey[]> {
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.parent_api_key_id = ${parentApiKeyId} AND k.deleted_at IS NULL ORDER BY k.created_at DESC LIMIT 200`).map(toKey);
+    },
+    /**
+     * Records a minted sub-key, re-checking the parent's free slots under a row lock so two
+     * concurrent creates cannot overfill it. The sub-key copies the parent's limits.
+     */
+    async createSubKey(input: { parentApiKeyId: string; apiKeyId: string; telegramId: number; label: string; days: number | null }): Promise<"ok" | "full" | "parent_gone"> {
+      return pool.begin(async (tx) => {
+        const t = tx as unknown as typeof q;
+        const parent = (await t`SELECT expires_at, reseller_slots, package_name FROM store_keys
+          WHERE api_key_id = ${input.parentApiKeyId} AND telegram_id = ${input.telegramId} AND deleted_at IS NULL AND expired_at IS NULL AND expires_at > now() AND reseller_slots IS NOT NULL FOR UPDATE`)[0];
+        if (parent === undefined) return "parent_gone";
+        const used = Number((await t`SELECT count(*)::int AS n FROM store_keys WHERE parent_api_key_id = ${input.parentApiKeyId} AND deleted_at IS NULL AND expired_at IS NULL`)[0]?.n ?? 0);
+        if (used >= Number(parent.reseller_slots)) return "full";
+        const parentEnd = new Date(parent.expires_at as string).getTime();
+        const end = input.days === null ? parentEnd : Math.min(parentEnd, Date.now() + input.days * 86_400_000);
+        await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, label, expires_at, parent_api_key_id, follows_parent)
+          VALUES (${input.apiKeyId}, ${input.telegramId}, ${`${String(parent.package_name)} · sub`}, ${input.label}, ${new Date(end).toISOString()}::timestamptz, ${input.parentApiKeyId}, ${input.days === null})`;
+        await t`UPDATE api_keys c SET notice_exempt = true, max_ips = p.max_ips, max_concurrent_requests = p.max_concurrent_requests, rate_limit_rpm = p.rate_limit_rpm, max_input_tokens = p.max_input_tokens, model_allowlist = p.model_allowlist, fair_use_daily_tokens = NULL, token_quota = NULL
+          FROM api_keys p WHERE c.id = ${input.apiKeyId} AND p.id = ${input.parentApiKeyId}`;
+        return "ok";
+      }) as Promise<"ok" | "full" | "parent_gone">;
+    },
+    /**
+     * Gives a sub-key more time, never past its parent's end, or makes it follow the parent.
+     * Revives a sub-key that had lapsed. Returns false when the parent is no longer running.
+     */
+    async extendSubKey(apiKeyId: string, days: number | null): Promise<boolean> {
+      return pool.begin(async (tx) => {
+        const t = tx as unknown as typeof q;
+        const row = (await t`SELECT k.expires_at, k.expired_at, p.expires_at AS parent_end FROM store_keys k JOIN store_keys p ON p.api_key_id = k.parent_api_key_id
+          WHERE k.api_key_id = ${apiKeyId} AND k.deleted_at IS NULL AND p.deleted_at IS NULL AND p.expired_at IS NULL AND p.expires_at > now() FOR UPDATE OF k`)[0];
+        if (row === undefined) return false;
+        const parentEnd = new Date(row.parent_end as string).getTime();
+        const current = Math.max(Date.now(), row.expired_at === null ? new Date(row.expires_at as string).getTime() : 0);
+        const end = days === null ? parentEnd : Math.min(parentEnd, current + days * 86_400_000);
+        await t`UPDATE store_keys SET expires_at = ${new Date(end).toISOString()}::timestamptz, follows_parent = ${days === null}, warned_at = NULL, expired_at = NULL WHERE api_key_id = ${apiKeyId}`;
+        if (row.expired_at !== null) await t`UPDATE api_keys SET active = true, revoked_at = NULL WHERE id = ${apiKeyId}`;
+        return true;
+      }) as Promise<boolean>;
+    },
+    /** Hides every sub-key of a deleted reseller key and returns their ids, so the caller can revoke them. */
+    async deleteSubKeysOf(parentApiKeyId: string): Promise<string[]> {
+      return (await q`UPDATE store_keys SET deleted_at = now(), expired_at = COALESCE(expired_at, now()) WHERE parent_api_key_id = ${parentApiKeyId} AND deleted_at IS NULL RETURNING api_key_id`).map((row) => String(row.api_key_id));
     },
     async getKey(apiKeyId: string): Promise<OwnedKey | null> {
       const row = (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
@@ -580,7 +655,7 @@ export function createStoreRepository(pool: PostgresPool) {
       return (await q`UPDATE store_keys SET expired_at = now() WHERE api_key_id = ${apiKeyId} AND expired_at IS NULL RETURNING api_key_id`).length > 0;
     },
     async claimExpiryWarnings(withinDays: number): Promise<OwnedKey[]> {
-      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND NOT is_trial AND warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => ${withinDays}) RETURNING api_key_id`;
+      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND NOT is_trial AND parent_api_key_id IS NULL AND warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => ${withinDays}) RETURNING api_key_id`;
       const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
       return keys.filter((key): key is OwnedKey => key !== null);
     },
@@ -589,7 +664,7 @@ export function createStoreRepository(pool: PostgresPool) {
      * at three days left gets this second reminder; one bought with under a day left gets only this.
      */
     async claimLastDayWarnings(): Promise<OwnedKey[]> {
-      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND deleted_at IS NULL AND NOT is_trial AND expires_at > now() AND expires_at <= now() + interval '1 day'
+      const claimed = await q`UPDATE store_keys SET warned_at = now() WHERE expired_at IS NULL AND deleted_at IS NULL AND NOT is_trial AND parent_api_key_id IS NULL AND expires_at > now() AND expires_at <= now() + interval '1 day'
         AND (warned_at IS NULL OR warned_at < expires_at - interval '1 day') RETURNING api_key_id`;
       const keys = await Promise.all(claimed.map((row) => repo.getKey(String(row.api_key_id))));
       return keys.filter((key): key is OwnedKey => key !== null);
@@ -597,7 +672,7 @@ export function createStoreRepository(pool: PostgresPool) {
     /** Running keys that end within the given days, soonest first. */
     async expiringKeys(withinDays: number, limit = 20): Promise<OwnedKey[]> {
       return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
-        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND NOT k.is_trial AND k.expires_at > now()
+        FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND NOT k.is_trial AND k.parent_api_key_id IS NULL AND k.expires_at > now()
         AND k.expires_at <= now() + make_interval(days => ${withinDays}) ORDER BY k.expires_at LIMIT ${limit}`).map(toKey);
     },
     async staleUnpaidOrders(hours: number): Promise<StoreOrder[]> {

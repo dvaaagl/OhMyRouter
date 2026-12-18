@@ -26,6 +26,7 @@ const PACKAGE_FIELDS: Readonly<Record<string, { readonly label: string; readonly
   tokens: { label: "🎟 Jenis / token", prompt: "Kirim jumlah token untuk paket <b>per token</b>, misalnya 10000000 (10 juta). Pembeli bisa pakai sampai saldo habis atau masa aktif lewat.\nKirim <b>0</b> untuk paket <b>unlimited</b> (bebas pakai sampai masa aktif habis)." },
   fairuse: { label: "📏 Batas wajar", prompt: "Khusus paket unlimited. Kirim batas wajar harian dalam token berbobot, misalnya 5000000 (5 juta). Lewat batas = auto-ban. Kirim 0 untuk benar-benar bebas (tanpa batas harian)." },
   maxin: { label: "📥 Maks token/request", prompt: "Kirim batas token input per request, misalnya 64000. Request yang lebih besar ditolak dengan pesan jelas, supaya satu pembeli tidak menghabiskan jatah upstream. Kirim 0 untuk tanpa batas." },
+  slots: { label: "🤝 Reseller", prompt: "Kirim jumlah sub-key yang boleh dibuat pembeli paket ini, misalnya 10. Paket jadi <b>paket reseller</b>: tampil di menu Reseller, key-nya tanpa notice anti-reseller, dan sub-key ikut batas IP paket ini.\nKirim <b>0</b> untuk menjadikannya paket biasa lagi." },
   models: { label: "🧠 Model", prompt: "Kirim nama model yang boleh dipakai, pisahkan dengan koma, misalnya:\n<code>subq-savant-latest, subq-savant-1.4</code>\nKirim <b>semua</b> untuk mengizinkan semua model yang dijual." },
 };
 
@@ -205,14 +206,14 @@ async function reviewReject(deps: BotDeps, target: Target, orderId: string, reas
 async function showPackages(deps: BotDeps, target: Target): Promise<void> {
   const packages = await deps.store.listPackages(true);
   await show(deps, target, `${E.buy} <b>Paket</b>\n<i>Perubahan langsung tampil di bot &amp; website.</i>\n♾ Unlimited = bebas pakai sampai masa aktif habis. 🎟 Per token = saldo token, habis ya berhenti.`, [
-    ...packages.map((pkg): InlineButton[] => [{ text: `${pkg.active ? "🟢" : "⚪️"}${pkg.recommended ? "⭐" : ""} ${pkg.kind === "token" && pkg.tokenQuota !== null ? `🎟${tokens(pkg.tokenQuota)}` : "♾"} ${pkg.name} · ${idr(pkg.priceIdr)} · ${pkg.activeDays} hari`, callback_data: `a:pkg:${pkg.id}` }]),
+    ...packages.map((pkg): InlineButton[] => [{ text: `${pkg.active ? "🟢" : "⚪️"}${pkg.recommended ? "⭐" : ""} ${pkg.resellerSlots !== null ? `🤝${pkg.resellerSlots}` : pkg.kind === "token" && pkg.tokenQuota !== null ? `🎟${tokens(pkg.tokenQuota)}` : "♾"} ${pkg.name} · ${idr(pkg.priceIdr)} · ${pkg.activeDays} hari`, callback_data: `a:pkg:${pkg.id}` }]),
     [{ text: "➕ Paket baru", callback_data: "a:pnew", style: "success" }],
     [ADMIN_HOME],
   ]);
 }
 
 async function showPackage(deps: BotDeps, target: Target, pkg: StorePackage): Promise<void> {
-  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${packageKindLine(pkg)}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n${requestLimitsLine(pkg.maxInputTokens, pkg.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
+  await show(deps, target, `${E.gem} <b>${esc(pkg.name)}</b>   ${pkg.active ? "🟢 dijual" : "⚪️ disembunyikan"}${pkg.recommended ? ` · ${E.crown} rekomendasi` : ""}\n\n${E.money} ${idr(pkg.priceIdr)}\n${packageKindLine(pkg)}${pkg.resellerSlots === null ? "" : `\n🤝 Paket reseller: ${pkg.resellerSlots} sub-key, tanpa notice anti-reseller`}\n${E.calendar} ${pkg.activeDays} hari\n${E.bolt} ${pkg.maxConcurrent} request paralel\n🚦 ${pkg.rateLimitRpm === null ? "Tanpa batas RPM" : `${pkg.rateLimitRpm} request/menit`}\n${E.globe} ${pkg.maxIps === null ? "Tanpa batas IP" : `${pkg.maxIps} IP aktif`}\n${requestLimitsLine(pkg.maxInputTokens, pkg.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n\n<i>Perubahan berlaku untuk pesanan berikutnya.</i>`, [
     ...Object.entries(PACKAGE_FIELDS).reduce<InlineButton[][]>((rows, [field, meta], index) => {
       const button: InlineButton = { text: meta.label, callback_data: `a:pe:${pkg.id}:${field}` };
       if (index % 2 === 0) rows.push([button]);
@@ -576,7 +577,7 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
     }
     case "pkg_field": {
       const pkgId = String(data.pkgId ?? "");
-      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "maxin" | "models";
+      const field = String(data.field ?? "") as "name" | "price" | "days" | "parallel" | "rpm" | "ips" | "fairuse" | "tokens" | "maxin" | "models" | "slots";
       if (field === "models") {
         const parsed = await parseModelList(deps, text);
         if (typeof parsed === "string") {
@@ -600,14 +601,14 @@ export async function handleAdminState(deps: BotDeps, admin: BotUser, message: T
         value = parsed !== null && parsed <= 100_000_000_000 ? parsed : null;
       } else {
         const parsed = /^\d+$/.test(text) ? Number(text) : null;
-        value = parsed !== null && (parsed > 0 || field === "rpm" || field === "ips") && parsed <= 100_000 ? parsed : null;
+        value = parsed !== null && (parsed > 0 || field === "rpm" || field === "ips" || field === "slots") && parsed <= 100_000 ? parsed : null;
       }
       if (value === null) {
         await invalid(PACKAGE_FIELDS[field]?.prompt ?? "");
         return true;
       }
       await deps.store.setState(admin.telegramId, null);
-      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse" || field === "tokens" || field === "maxin") && value === 0 ? null : value);
+      await deps.store.updatePackage(pkgId, field, (field === "rpm" || field === "ips" || field === "fairuse" || field === "tokens" || field === "maxin" || field === "slots") && value === 0 ? null : value);
       const pkg = await deps.store.getPackage(pkgId);
       if (pkg !== null) await showPackage(deps, target, pkg);
       return true;

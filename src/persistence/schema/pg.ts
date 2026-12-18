@@ -676,6 +676,8 @@ export const storePackages = pgTable("store_packages", {
   active: boolean("active").notNull().default(true),
   recommended: boolean("recommended").notNull().default(false),
   sortOrder: integer("sort_order").notNull().default(100),
+  /** Set on reseller plans: how many sub-keys the bought key may hold. */
+  resellerSlots: integer("reseller_slots"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
@@ -706,6 +708,7 @@ export const storeOrders = pgTable("store_orders", {
   discountIdr: integer("discount_idr").notNull().default(0),
   promoCode: text("promo_code"),
   renewApiKeyId: text("renew_api_key_id"),
+  resellerSlots: integer("reseller_slots"),
   gatewayTxId: text("gateway_tx_id").unique(),
   apiKeyId: text("api_key_id"),
   proofFileId: text("proof_file_id"),
@@ -726,6 +729,12 @@ export const storeKeys = pgTable("store_keys", {
   warnedAt: timestamp("warned_at", { withTimezone: true, mode: "string" }),
   expiredAt: timestamp("expired_at", { withTimezone: true, mode: "string" }),
   isTrial: boolean("is_trial").notNull().default(false),
+  /** On a reseller's key: how many sub-keys it may hold. */
+  resellerSlots: integer("reseller_slots"),
+  /** On a sub-key: the reseller key it belongs to. */
+  parentApiKeyId: text("parent_api_key_id").references(() => apiKeys.id, { onDelete: "cascade" }),
+  /** On a sub-key: true when its expiry follows the parent's, false for its own fixed term. */
+  followsParent: boolean("follows_parent").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
 

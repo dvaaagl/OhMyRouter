@@ -1272,8 +1272,13 @@ html[data-scrolled] .site-header {
   background: var(--paper);
   color: var(--ink);
 }
-.steps {
+.steps,
+.reseller {
   margin-top: 36px;
+}
+.reseller > .lede {
+  margin: -6px 0 16px;
+  max-width: 62ch;
 }
 .steps-title {
   font: 700 24px/1.2 var(--display);

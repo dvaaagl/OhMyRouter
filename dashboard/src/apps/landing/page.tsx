@@ -18,7 +18,13 @@ interface StorePackage {
   readonly kind?: "unlimited" | "token";
   readonly tokenQuota?: number | null;
   readonly fairUseDailyTokens?: number | null;
+  /** Set on reseller plans; missing on older servers. */
+  readonly resellerSlots?: number | null;
+  readonly maxIps?: number | null;
 }
+
+/** Reseller plans are sold apart from the ordinary ones. */
+const isReseller = (plan: StorePackage): boolean => typeof plan.resellerSlots === "number";
 
 interface PublicStore {
   readonly packages: readonly StorePackage[];
@@ -623,7 +629,10 @@ function Catalog({ t, state, retry }: { readonly t: LandingCopy; readonly state:
 }
 
 function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly store: PublicStore; readonly perToken: boolean }) {
-  const longest = Math.max(1, ...store.packages.map((plan) => plan.activeDays));
+  const plans = store.packages.filter((plan) => !isReseller(plan));
+  const resellerPlans = store.packages.filter(isReseller);
+  const longest = Math.max(1, ...plans.map((plan) => plan.activeDays));
+  const longestReseller = Math.max(1, ...resellerPlans.map((plan) => plan.activeDays));
   return (
     <section className="section section-framed" id="harga">
       <Field tone="ember">
@@ -636,8 +645,8 @@ function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly sto
             </div>
           </div>
           <div className="plans">
-            {store.packages.length === 0 && [0, 1, 2].map((index) => <div key={index} className="plan is-skeleton" />)}
-            {store.packages.map((plan, index) => (
+            {plans.length === 0 && [0, 1, 2].map((index) => <div key={index} className="plan is-skeleton" />)}
+            {plans.map((plan, index) => (
               <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-reveal="" data-sheen="" style={{ "--i": index } as CSSProperties}>
                 <header className="plan-head">
                   <h3>{plan.name}</h3>
@@ -655,6 +664,34 @@ function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly sto
               </article>
             ))}
           </div>
+          {resellerPlans.length > 0 && (
+            <div className="reseller" id="reseller">
+              <span className="kicker">{t.pricing.reseller.kicker}</span>
+              <h3 className="steps-title">{t.pricing.reseller.title}</h3>
+              <p className="lede">{t.pricing.reseller.body}</p>
+              <div className="plans">
+                {resellerPlans.map((plan, index) => (
+                  <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-reveal="" data-sheen="" style={{ "--i": index } as CSSProperties}>
+                    <header className="plan-head">
+                      <h3>{plan.name}</h3>
+                      {plan.recommended && <span className="badge"><Sparkles size={12} aria-hidden="true" />{t.pricing.recommended}</span>}
+                    </header>
+                    <p className="plan-days">{plan.activeDays} {t.pricing.days}</p>
+                    <p className="plan-price">{formatIdr(plan.priceIdr)}</p>
+                    <span className="plan-meter" aria-hidden="true"><i style={{ width: `${Math.max(8, Math.round((plan.activeDays / longestReseller) * 100))}%` }} /></span>
+                    <ul className="plan-rows">
+                      <li><Check size={14} aria-hidden="true" />{t.pricing.reseller.slots(plan.resellerSlots ?? 0)}</li>
+                      {typeof plan.maxIps === "number" && <li><Check size={14} aria-hidden="true" />{t.pricing.reseller.ips(plan.maxIps)}</li>}
+                      <li><Check size={14} aria-hidden="true" />{t.pricing.reseller.noNotice}</li>
+                      <li><Check size={14} aria-hidden="true" />{t.pricing.quota}: {t.pricing.tokens} · {t.pricing.parallel}: {plan.parallelRequests}</li>
+                      <li><Check size={14} aria-hidden="true" />{t.pricing.reseller.term}</li>
+                    </ul>
+                    <BuyButton t={t} botUrl={store.botUrl} packageId={plan.id} variant={plan.recommended ? "ink" : "line"} />
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="steps" id="beli">
             <span className="kicker">{t.kicker.buy}</span>
             <h3 className="steps-title">{t.buy.title}</h3>
@@ -779,8 +816,8 @@ export function LandingPage() {
   const t = COPY[lang];
   const store = useStore();
   const catalog = useCatalog();
-  const cheapest = store.packages.reduce<StorePackage | undefined>((low, plan) => (low === undefined || plan.priceIdr < low.priceIdr ? plan : low), undefined);
-  const maxParallel = store.packages.reduce((high, plan) => Math.max(high, plan.parallelRequests), 0);
+  const cheapest = store.packages.filter((plan) => !isReseller(plan)).reduce<StorePackage | undefined>((low, plan) => (low === undefined || plan.priceIdr < low.priceIdr ? plan : low), undefined);
+  const maxParallel = store.packages.filter((plan) => !isReseller(plan)).reduce((high, plan) => Math.max(high, plan.parallelRequests), 0);
   const perToken = store.packages.some((plan) => plan.kind === "token");
   const liveCount = catalog.state.status === "ready" ? catalog.state.entries.length : null;
   const liveModel = catalog.state.status === "ready" ? catalog.state.entries[0]?.id : undefined;

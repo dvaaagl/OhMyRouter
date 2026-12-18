@@ -14,6 +14,7 @@ import { trialOffer } from "./growth.js";
 import { timeLeft } from "./reports.js";
 import { saweriaPageUrl } from "./saweria.js";
 import { brandQrisPng } from "./qris-frame.js";
+import { handleResellerCallback, handleSubKeyName, showSubKey } from "./reseller.js";
 
 const home = (): InlineButton => ({ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" });
 const keysButton = (): InlineButton => ({ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" });
@@ -79,7 +80,9 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
   const showTagline = lang === "id" && tagline !== "" && !/^welcome bro/i.test(tagline);
   const canTry = typeof trial !== "string";
   const name = esc(user.firstName || L(lang, "kak", "there"));
-  const cheapest = [...packages].filter((pkg) => pkg.active && pkg.priceIdr > 0).sort((left, right) => left.priceIdr - right.priceIdr)[0];
+  const resellerPlans = packages.filter((pkg) => pkg.resellerSlots !== null);
+  const resellerKeys = keys.filter((key) => key.resellerSlots !== null);
+  const cheapest = [...packages].filter((pkg) => pkg.active && pkg.priceIdr > 0 && pkg.resellerSlots === null).sort((left, right) => left.priceIdr - right.priceIdr)[0];
   const price = cheapest === undefined ? "" : lang === "en" ? `Rp${cheapest.priceIdr.toLocaleString("en-US")}` : idr(cheapest.priceIdr);
   const from = cheapest === undefined ? "" : `${E.fire} ${L(lang, "Mulai", "From")} <b>${price}</b>${cheapest.activeDays === 1 ? L(lang, "/hari", "/day") : L(lang, ` untuk ${cheapest.activeDays} hari`, ` for ${cheapest.activeDays} days`)}`;
   const account = [
@@ -118,6 +121,13 @@ export async function showHome(deps: BotDeps, target: Target, user: BotUser, adm
         { text: "📈 Status", icon: E.chartUp, data: "s:status" },
       ],
     },
+    ...(resellerPlans.length === 0 && resellerKeys.length === 0 ? [] : [{
+      title: `🤝 ${L(lang, "Reseller", "Resellers")}`,
+      text: resellerKeys.length > 0
+        ? L(lang, "Buat dan kelola sub-key untuk pelangganmu.", "Make and manage sub-keys for your customers.")
+        : L(lang, "Jual ulang resmi: sub-key per pelanggan, tanpa notice anti-reseller.", "Resell officially: a sub-key per customer, no anti-reseller notice."),
+      buttons: [{ text: "🤝 " + (resellerKeys.length > 0 ? L(lang, "Panel reseller", "Reseller panel") : L(lang, "Jadi reseller", "Become a reseller")), icon: E.users, data: "rs:home", style: "primary" as const }],
+    }]),
   ];
   const html = [
     `<h2>${E.crown} Oh My Router</h2>`,
@@ -193,12 +203,14 @@ function offerLine(packages: readonly StorePackage[]): string {
 
 /** The billing line of a package card. */
 function packageTerms(pkg: StorePackage): string {
+  if (pkg.resellerSlots !== null) return t(`🤝 <b>${pkg.resellerSlots} sub-key</b> untuk pelangganmu · unlimited · tanpa notice anti-reseller`, `🤝 <b>${pkg.resellerSlots} sub-keys</b> for your customers · unlimited · no anti-reseller notice`);
   if (pkg.kind === "token" && pkg.tokenQuota !== null) return t(`🎟 Saldo <b>${tokens(pkg.tokenQuota)} token</b>, sisa terbawa saat isi ulang`, `🎟 <b>${tokens(pkg.tokenQuota)} tokens</b>, leftovers carry over on top-up`);
   return `${E.infinity} <b>${t("Token unlimited", "Unlimited tokens")}</b>${pkg.fairUseDailyTokens === null ? "" : ` (fair use ${tokens(pkg.fairUseDailyTokens)} ${t("token/hari", "tokens/day")})`}`;
 }
 
 /** A short "best for" hint derived from a package's terms. */
 function packageTagline(pkg: StorePackage): string {
+  if (pkg.resellerSlots !== null) return t("Untuk reseller: jual akses ke pelangganmu sendiri", "For resellers: sell access to your own customers");
   if (pkg.kind === "token") return t("Cocok kalau pemakaianmu tidak tentu - bayar sesuai yang dipakai", "For irregular use - pay for what you use");
   if (pkg.maxConcurrent >= 20) return t("Cocok untuk burst & banyak request sekaligus", "For bursts & many parallel requests");
   if (pkg.activeDays >= 14) return t("Cocok untuk pemakaian harian jangka panjang", "For daily, long-term use");
@@ -221,11 +233,16 @@ function packageCard(pkg: StorePackage, detailed = false): string {
   return `${title}\n${detailed ? `<i>${packageTagline(pkg)}</i>\n` : ""}<blockquote>${spec}</blockquote>`;
 }
 
-async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | null): Promise<void> {
-  const packages = await deps.store.listPackages();
+async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | null, resellerOnly = false): Promise<void> {
+  // Reseller plans and ordinary plans never mix: a key renews within its own kind.
+  const renewing = renewKeyId === null ? null : await deps.store.getKey(renewKeyId);
+  const reseller = renewing === null ? resellerOnly : renewing.resellerSlots !== null;
+  const packages = (await deps.store.listPackages()).filter((pkg) => (pkg.resellerSlots !== null) === reseller);
   if (packages.length === 0) return show(deps, target, `${E.buy} <b>${t("Paket", "Plans")}</b>\n\n${t("Belum ada paket yang dijual saat ini.", "No plans are on sale right now.")}`, [[home()]]);
-  const heading = renewKeyId === null ? `${E.buy} ${t("Pilih paket", "Choose a plan")}` : `${E.renew} ${t("Perpanjang / isi ulang key", "Renew / top up a key")}`;
-  const subtitle = renewKeyId === null
+  const heading = renewKeyId === null ? `${reseller ? "🤝" : E.buy} ${reseller ? t("Paket reseller", "Reseller plans") : t("Pilih paket", "Choose a plan")}` : `${E.renew} ${t("Perpanjang / isi ulang key", "Renew / top up a key")}`;
+  const subtitle = reseller
+    ? t("Satu paket = satu key reseller + jatah sub-key untuk pelangganmu. Sub-key maks 5 IP aktif, tanpa notice anti-reseller.", "One plan = one reseller key + sub-key slots for your customers. Each sub-key: up to 5 active IPs, no anti-reseller notice.")
+    : renewKeyId === null
     ? t(`Bayar sekali lewat QRIS, key dikirim ke chat ini ${deps.gateway === null ? "setelah pembayaran dicek" : "begitu pembayaran masuk"}.`, `Pay once with QRIS; your key arrives in this chat ${deps.gateway === null ? "after the payment is checked" : "as soon as the payment lands"}.`)
     : t("Paket unlimited menambah masa aktif. Paket per token menambah saldo (sisa saldo tetap terbawa) dan masa aktif.", "Unlimited plans extend the active period. Per-token plans add balance (leftovers carry over) and time.");
   const sections: RichSection[] = packages.map((pkg) => {
@@ -252,7 +269,7 @@ async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | 
     html: `<h2>${heading}</h2><p>${subtitle}</p>${richSections(sections)}`,
     fallback: `${heading.replace(/^(\S+) (.*)$/, "$1 <b>$2</b>")}\n<i>${subtitle}</i>\n\n${packages.map((pkg) => packageCard(pkg)).join("\n")}`,
     fallbackKeyboard: fallbackRows(sections),
-  }, [[renewKeyId === null ? home() : backTo(`k:show:${renewKeyId}`)]]);
+  }, [[renewKeyId === null ? (reseller ? backTo("rs:home") : home()) : backTo(`k:show:${renewKeyId}`)]]);
 }
 
 async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKeyId: string | null, promoCode: string | null, telegramId: number): Promise<void> {
@@ -281,7 +298,7 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
   await show(deps, target, `${E.order} <b>${t("Ringkasan pesanan", "Order summary")}</b>\n\n${packageCard(pkg, true)}${desc}\n\n${perks}\n\n${DIV}\n${priceLine}${trust}`, [
     [{ text: t("💳 Bayar dengan QRIS", "💳 Pay with QRIS"), callback_data: `b:pay:${pkg.id}:${promoCode ?? "-"}:${renewKeyId ?? "-"}`, style: "success" }],
     ...(promoCode === null ? [[{ text: t("🎟 Punya kode promo?", "🎟 Have a promo code?"), callback_data: `b:promo:${pkg.id}:${renewKeyId ?? "-"}` }]] : []),
-    [{ text: t("⬅️ Pilih paket lain", "⬅️ Choose another plan"), callback_data: renewKeyId === null ? "m:buy" : `k:renew:${renewKeyId}` }],
+    [{ text: t("⬅️ Pilih paket lain", "⬅️ Choose another plan"), callback_data: renewKeyId === null ? (pkg.resellerSlots === null ? "m:buy" : "rs:plans") : `k:renew:${renewKeyId}` }],
   ]);
 }
 
@@ -336,7 +353,8 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
   if (pkg === null || !pkg.active) return show(deps, target, t("Paket ini sudah tidak tersedia.", "This plan is no longer available."), [[home()]]);
   if (renewKeyId !== null) {
     const key = await deps.store.getKey(renewKeyId);
-    if (key === null || key.telegramId !== user.telegramId) return;
+    if (key === null || key.telegramId !== user.telegramId || key.parentApiKeyId !== null) return;
+    if ((key.resellerSlots !== null) !== (pkg.resellerSlots !== null)) return show(deps, target, t("Paket ini tidak bisa dipakai untuk key tersebut. Key reseller hanya diperpanjang dengan paket reseller, dan sebaliknya.", "This plan cannot renew that key. Reseller keys renew with reseller plans only, and the other way round."), [[backTo(`k:renew:${renewKeyId}`)]]);
   }
   const order = await deps.store.createOrder({ telegramId: user.telegramId, pkg, promoCode, renewApiKeyId: renewKeyId });
   if (typeof order === "string") return show(deps, target, `${E.reject} ${promoError(order)}`, [[backTo(`b:pkg:${pkg.id}`)]]);
@@ -459,6 +477,7 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
         [{ text: t("📊 Live pakai", "📊 Live usage"), callback_data: `k:live:${id}` }, { text: t("🧪 Tes key", "🧪 Test key"), callback_data: `k:test:${id}` }],
         [{ text: t("♻️ Ganti key", "♻️ Rotate key"), callback_data: `k:rot:${id}` }, key.active ? { text: t("⏸ Jeda", "⏸ Pause"), callback_data: `k:pause:${id}` } : { text: t("▶️ Aktifkan", "▶️ Resume"), callback_data: `k:resume:${id}`, style: "success" }],
         [{ text: t("✏️ Ubah nama", "✏️ Rename"), callback_data: `k:name:${id}` }, { text: t("📊 Link monitor", "📊 Monitor link"), callback_data: `k:mon:${id}` }],
+        ...(key.resellerSlots === null ? [] : [[{ text: t("🤝 Panel reseller", "🤝 Reseller panel"), callback_data: `rs:panel:${id}`, style: "success" as const }]]),
       ]
     : [];
   await show(deps, target, lines.join("\n"), [
@@ -556,6 +575,19 @@ async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, act
   const key = await deps.store.getKey(keyId);
   // Ownership is checked on every action; callback data is only a request.
   if (key === null || key.telegramId !== user.telegramId) return show(deps, target, t("Key tidak ditemukan.", "Key not found."), [[keysButton()]]);
+  if (key.parentApiKeyId !== null) {
+    // A sub-key's term is set by its reseller, never bought on its own.
+    if (action === "show") return showSubKey(deps, target, key);
+    if (action === "renew") return handleResellerCallback(deps, target, user, "ext", keyId, undefined, () => Promise.resolve());
+    // An ended sub-key still frees its slot when deleted.
+    if (action === "del") return show(deps, target, t(`${E.trash} <b>Hapus sub-key ini?</b>\n\nKey pelanggan ini langsung berhenti bekerja dan jatahnya kembali ke panelmu. Tidak bisa dibatalkan.`, `${E.trash} <b>Delete this sub-key?</b>\n\nThis customer key stops working at once and its slot returns to your panel. This cannot be undone.`), [[{ text: t("⚠️ Ya, hapus", "⚠️ Yes, delete"), callback_data: `k:delY:${keyId}`, style: "danger" }], [backTo(`k:show:${keyId}`)]]);
+    if (action === "delY") {
+      await deps.apiKeys.revoke(keyId);
+      await deps.store.markKeyDeleted(keyId);
+      await toast(deps, target, t("Sub-key dihapus", "Sub-key deleted"));
+      return handleResellerCallback(deps, target, user, "panel", key.parentApiKeyId, undefined, () => Promise.resolve());
+    }
+  }
   if (action === "show") return showKey(deps, target, key);
   if (action === "renew") return showPackages(deps, target, keyId);
   if (action === "unban") return buyerUnban(deps, target, user.telegramId, keyId);
@@ -592,10 +624,12 @@ async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, act
       await toast(deps, target, t("Key aktif kembali", "Key resumed"));
       return showKey(deps, target, { ...key, active: true });
     case "del":
-      return show(deps, target, t(`${E.trash} <b>Hapus key ini?</b>\n\nKey langsung berhenti bekerja dan <b>sisa ${timeLeft(key.expiresAt)} masa aktifnya hangus</b>. Tindakan ini tidak bisa dibatalkan.`, `${E.trash} <b>Delete this key?</b>\n\nThe key stops working at once and <b>its remaining ${timeLeft(key.expiresAt)} is lost</b>. This cannot be undone.`), [[{ text: t("⚠️ Ya, hapus permanen", "⚠️ Yes, delete forever"), callback_data: `k:delY:${keyId}`, style: "danger" }], [back]]);
+      return show(deps, target, t(`${E.trash} <b>Hapus key ini?</b>\n\nKey langsung berhenti bekerja dan <b>sisa ${timeLeft(key.expiresAt)} masa aktifnya hangus</b>.${key.resellerSlots === null ? "" : " <b>Semua sub-key pelangganmu ikut terhapus.</b>"} Tindakan ini tidak bisa dibatalkan.`, `${E.trash} <b>Delete this key?</b>\n\nThe key stops working at once and <b>its remaining ${timeLeft(key.expiresAt)} is lost</b>.${key.resellerSlots === null ? "" : " <b>All your customers' sub-keys are deleted too.</b>"} This cannot be undone.`), [[{ text: t("⚠️ Ya, hapus permanen", "⚠️ Yes, delete forever"), callback_data: `k:delY:${keyId}`, style: "danger" }], [back]]);
     case "delY":
       await deps.apiKeys.revoke(keyId);
       await deps.store.markKeyDeleted(keyId);
+      // Deleting a reseller key takes its sub-keys down with it.
+      if (key.resellerSlots !== null) for (const sub of await deps.store.deleteSubKeysOf(keyId)) await deps.apiKeys.revoke(sub);
       await toast(deps, target, t("Key dihapus", "Key deleted"));
       return show(deps, target, t("Key sudah dihapus.", "The key was deleted."), [[keysButton(), home()]]);
     case "name":
@@ -780,6 +814,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
     await toast(deps, target, t("Pesanan dibatalkan", "Order cancelled"));
     return show(deps, target, `${E.cancel} ${t("Pesanan", "Order")} <code>${esc(a)}</code> ${t("dibatalkan.", "cancelled.")}`, [[{ text: t("🛒 Beli paket", "🛒 Buy a plan"), callback_data: "m:buy", style: "success" }], [home()]]);
   }
+  if (scope === "rs") return handleResellerCallback(deps, target, user, action, a, b, () => showPackages(deps, target, null, true));
   if (await handleGrowthBuyerCallback(deps, target, user, route, a)) return;
   if (scope === "k" && action !== undefined && a !== undefined) return handleKeyAction(deps, target, user, action, a);
 }
@@ -829,6 +864,9 @@ export async function handleBuyerState(deps: BotDeps, user: BotUser, message: Te
     }
     case "support":
       await submitTicket(deps, user, target.chatId, text);
+      return true;
+    case "sub_name":
+      await handleSubKeyName(deps, user, target.chatId, text);
       return true;
     case "key_name": {
       const keyId = String(user.stateData.keyId ?? "");

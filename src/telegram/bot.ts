@@ -343,11 +343,17 @@ export async function runMaintenance(deps: BotDeps): Promise<void> {
   for (const key of await deps.store.keysPastExpiry()) {
     await deps.apiKeys.revoke(key.apiKeyId);
     if (!(await deps.store.markKeyExpired(key.apiKeyId))) continue;
+    if (key.parentApiKeyId !== null) {
+      // Sub-keys that follow the plan end with it, and the plan's own message covers them.
+      if (!key.followsParent) await notify(key.telegramId, () => t(`⌛ Sub-key <b>${esc(key.label ?? key.keyPrefix)}</b> (<code>${esc(key.keyPrefix)}…</code>) sudah habis masa aktifnya. Atur masa aktif baru dari Panel reseller.`, `⌛ Sub-key <b>${esc(key.label ?? key.keyPrefix)}</b> (<code>${esc(key.keyPrefix)}…</code>) has ended. Set a new term from the Reseller panel.`), key.apiKeyId, () => t("⏳ Atur masa aktif", "⏳ Set term"));
+      continue;
+    }
     if (key.isTrial) {
       await notify(key.telegramId, () => trialEndedText(key.keyPrefix), key.apiKeyId, () => t("🛒 Lanjut dengan paket", "🛒 Continue with a plan"));
       continue;
     }
-    await notify(key.telegramId, () => t(`⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.`, `⌛ Key <code>${esc(key.keyPrefix)}…</code> has ended and was switched off.`), key.apiKeyId);
+    const subs = (): string => key.resellerSlots === null ? "" : t(" Sub-key pelanggan yang ikut paket ikut berhenti, dan hidup lagi begitu paket diperpanjang.", " Customer sub-keys that follow the plan stopped too, and come back as soon as you renew.");
+    await notify(key.telegramId, () => t(`⌛ Masa aktif key <code>${esc(key.keyPrefix)}…</code> sudah berakhir dan key dinonaktifkan.${subs()}`, `⌛ Key <code>${esc(key.keyPrefix)}…</code> has ended and was switched off.${subs()}`), key.apiKeyId);
   }
   // The last-day claim runs first, so a key with under a day left is warned once, not twice.
   for (const key of await deps.store.claimLastDayWarnings()) {
@@ -464,7 +470,7 @@ export interface TelegramRuntime {
 
 /** What the website shows, from the same tables the bot sells from. */
 export interface PublicStore {
-  readonly packages: ReadonlyArray<{ readonly id: string; readonly name: string; readonly priceIdr: number; readonly activeDays: number; readonly parallelRequests: number; readonly recommended: boolean; readonly kind: "unlimited" | "token"; readonly tokenQuota: number | null; readonly fairUseDailyTokens: number | null }>;
+  readonly packages: ReadonlyArray<{ readonly id: string; readonly name: string; readonly priceIdr: number; readonly activeDays: number; readonly parallelRequests: number; readonly recommended: boolean; readonly kind: "unlimited" | "token"; readonly tokenQuota: number | null; readonly fairUseDailyTokens: number | null; readonly resellerSlots: number | null; readonly maxIps: number | null }>;
   readonly botUrl: string | null;
 }
 
@@ -578,7 +584,7 @@ export function createTelegramRuntime(input: {
     async publicStore() {
       const packages = await store.listPackages();
       return {
-        packages: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, priceIdr: pkg.priceIdr, activeDays: pkg.activeDays, parallelRequests: pkg.maxConcurrent, recommended: pkg.recommended, kind: pkg.kind, tokenQuota: pkg.tokenQuota, fairUseDailyTokens: pkg.kind === "token" ? null : pkg.fairUseDailyTokens })),
+        packages: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, priceIdr: pkg.priceIdr, activeDays: pkg.activeDays, parallelRequests: pkg.maxConcurrent, recommended: pkg.recommended, kind: pkg.kind, tokenQuota: pkg.tokenQuota, fairUseDailyTokens: pkg.kind === "token" ? null : pkg.fairUseDailyTokens, resellerSlots: pkg.resellerSlots, maxIps: pkg.maxIps })),
         botUrl: botUsername === null ? null : `https://t.me/${botUsername}`,
       };
     },
