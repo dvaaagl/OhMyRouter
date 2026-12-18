@@ -13,6 +13,7 @@ import { handleGrowthBuyerCallback, submitTicket } from "./buyer-growth.js";
 import { trialOffer } from "./growth.js";
 import { timeLeft } from "./reports.js";
 import { saweriaPageUrl } from "./saweria.js";
+import { brandQrisPng } from "./qris-frame.js";
 
 const home = (): InlineButton => ({ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" });
 const keysButton = (): InlineButton => ({ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" });
@@ -355,7 +356,7 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
       await deps.store.attachInvoice(order.id, invoice.transactionId, invoice.amount);
       const sent = await deps.client.call<{ message_id?: number } | null>("sendPhoto", {
         chat_id: target.chatId,
-        photoBase64: invoice.qrPngBase64,
+        photoBase64: brandQrisPng(invoice.qrPngBase64, invoice.amount, deps.config.publicOrigin),
         caption: t(
           `${E.card} <b>Scan QRIS untuk bayar</b>\n\n${E.order} Pesanan <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(invoice.amount)}</b>\n${E.clock} Berlaku sampai <b>${dateTime(invoice.expiresAt)}</b>\n\n<b>Cara bayar</b>\n${E.ok} Scan QR di atas dari m-banking / e-wallet (QRIS)\n${E.ok} Bayar <b>persis</b> sesuai nominal (termasuk 3 digit terakhir)\n${E.rocket} Key dikirim <b>otomatis</b> ke chat ini begitu pembayaran terdeteksi\n\n<blockquote>${E.shield} Aman &amp; otomatis - kamu tidak perlu kirim bukti apa pun.</blockquote>`,
           `${E.card} <b>Scan the QRIS to pay</b>\n\n${E.order} Order <code>${esc(order.id)}</code>\n${E.buy} ${esc(order.packageName)}\n${E.money} Total <b>${idr(invoice.amount)}</b>\n${E.clock} Valid until <b>${dateTime(invoice.expiresAt)}</b>\n\n<b>How to pay</b>\n${E.ok} Scan the QR above in your banking or e-wallet app (QRIS)\n${E.ok} Pay the <b>exact</b> amount (including the last 3 digits)\n${E.rocket} Your key arrives in this chat <b>automatically</b> once the payment is detected\n\n<blockquote>${E.shield} Safe &amp; automatic - no proof needed.</blockquote>`,
