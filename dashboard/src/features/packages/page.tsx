@@ -13,6 +13,8 @@ import { getErrorMessage } from "../../lib/helpers.js";
 import { toast } from "../../lib/toast";
 
 type Kind = "unlimited" | "token";
+/** What the editor offers: a reseller plan is an unlimited package with sub-key slots. */
+type Type = Kind | "reseller";
 
 interface StorePackage {
   readonly id: string;
@@ -29,6 +31,8 @@ interface StorePackage {
   readonly models: readonly string[] | null;
   readonly active: boolean;
   readonly recommended: boolean;
+  /** Set on reseller plans; older servers omit it. */
+  readonly resellerSlots?: number | null;
 }
 
 interface Draft {
@@ -38,7 +42,8 @@ interface Draft {
   maxConcurrent: string;
   rateLimitRpm: string;
   maxIps: string;
-  kind: Kind;
+  kind: Type;
+  resellerSlots: string;
   tokenQuota: string;
   fairUseDailyTokens: string;
   maxInputTokens: string;
@@ -46,7 +51,7 @@ interface Draft {
 }
 
 const QUERY_KEY = ["packages"];
-const EMPTY: Draft = { name: "", priceIdr: "", activeDays: "30", maxConcurrent: "3", rateLimitRpm: "", maxIps: "", kind: "unlimited", tokenQuota: "", fairUseDailyTokens: "", maxInputTokens: "", models: "" };
+const EMPTY: Draft = { name: "", priceIdr: "", activeDays: "30", maxConcurrent: "3", rateLimitRpm: "", maxIps: "", kind: "unlimited", resellerSlots: "", tokenQuota: "", fairUseDailyTokens: "", maxInputTokens: "", models: "" };
 
 const idr = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
 const digits = (value: string): string => value.replace(/[._\s,]/g, "");
@@ -59,7 +64,8 @@ const toDraft = (pkg: StorePackage): Draft => ({
   maxConcurrent: String(pkg.maxConcurrent),
   rateLimitRpm: pkg.rateLimitRpm?.toString() ?? "",
   maxIps: pkg.maxIps?.toString() ?? "",
-  kind: pkg.kind,
+  kind: typeof pkg.resellerSlots === "number" ? "reseller" : pkg.kind,
+  resellerSlots: pkg.resellerSlots?.toString() ?? "",
   tokenQuota: pkg.tokenQuota?.toString() ?? "",
   fairUseDailyTokens: pkg.fairUseDailyTokens?.toString() ?? "",
   maxInputTokens: pkg.maxInputTokens?.toString() ?? "",
@@ -73,6 +79,7 @@ const modelList = (value: string): string[] | null => {
 };
 
 const termsOf = (pkg: StorePackage): string => {
+  if (typeof pkg.resellerSlots === "number") return `Reseller · ${pkg.resellerSlots} sub-keys · unlimited · no anti-reseller notice`;
   if (pkg.kind === "token" && pkg.tokenQuota !== null) return `${formatTokens(pkg.tokenQuota)} tokens`;
   return pkg.fairUseDailyTokens === null ? "Unlimited" : `Unlimited · fair use ${formatTokens(pkg.fairUseDailyTokens)}/day`;
 };
@@ -93,8 +100,10 @@ export function PackagesPage() {
         priceIdr: numberOrNull(draft.priceIdr),
         activeDays: numberOrNull(draft.activeDays),
         maxConcurrent: numberOrNull(draft.maxConcurrent),
-        kind: draft.kind,
+        kind: draft.kind === "token" ? "token" : "unlimited",
         tokenQuota: draft.kind === "token" ? numberOrNull(draft.tokenQuota) : null,
+        // Empty clears the slots, turning a reseller plan back into an ordinary one.
+        resellerSlots: draft.kind === "reseller" ? numberOrNull(draft.resellerSlots) : null,
         rateLimitRpm: numberOrNull(draft.rateLimitRpm),
         maxIps: numberOrNull(draft.maxIps),
         fairUseDailyTokens: draft.kind === "unlimited" ? numberOrNull(draft.fairUseDailyTokens) : null,
@@ -117,6 +126,12 @@ export function PackagesPage() {
     onError,
   });
 
+  const all = data?.items ?? [];
+  const groups = [
+    { title: "Regular packages", sub: "Sold under Buy a plan in the bot and on the website.", items: all.filter((pkg) => typeof pkg.resellerSlots !== "number") },
+    { title: "Reseller packages", sub: "Sold under Reseller in the bot and in the website's reseller block. See who bought them on the Resellers page.", items: all.filter((pkg) => typeof pkg.resellerSlots === "number") },
+  ];
+
   const open = (pkg: StorePackage | "new"): void => {
     setEditing(pkg);
     setDraft(pkg === "new" ? EMPTY : toDraft(pkg));
@@ -125,30 +140,33 @@ export function PackagesPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="Packages" sub="Unlimited: use freely until expiry. Per token: a prepaid balance that stops when used up; renewals add to it." icon={Package} />
+        <CardHeader title="Packages" sub="Unlimited: use freely until expiry. Per token: a prepaid balance that stops when used up; renewals add to it. Reseller: an unlimited key that mints sub-keys for the buyer's own customers, without the anti-reseller notice." icon={Package} />
         <div className="flex flex-wrap gap-2 px-4 pb-4">
           <Button size="sm" onClick={() => open("new")}><Plus size={12} /> New package</Button>
           <Button variant="secondary" size="sm" onClick={() => void refetch()}><RefreshCw size={12} /> Refresh</Button>
         </div>
       </Card>
 
-      <Card>
-        {isLoading && <p className="px-4 py-8 text-center text-sm text-[var(--text-2)]">Loading packages…</p>}
-        {isError && <p className="px-4 py-8 text-center text-sm text-[var(--red)]">Packages could not be loaded.</p>}
-        {data !== undefined && data.items.length === 0 && <p className="px-4 py-8 text-center text-sm text-[var(--text-2)]">No packages yet.</p>}
-        {data !== undefined && data.items.length > 0 && (
+      {isLoading && <Card><p className="px-4 py-8 text-center text-sm text-[var(--text-2)]">Loading packages…</p></Card>}
+      {isError && <Card><p className="px-4 py-8 text-center text-sm text-[var(--red)]">Packages could not be loaded.</p></Card>}
+      {data !== undefined && groups.map(({ title, sub, items }) => (
+        <Card key={title}>
+          <CardHeader title={title} sub={sub} icon={Package} />
+          {items.length === 0 ? (
+            <p className="px-4 pb-6 text-center text-sm text-[var(--text-2)]">None yet.</p>
+          ) : (
           <ul className="divide-y divide-white/5">
-            {data.items.map((pkg) => (
+            {items.map((pkg) => (
               <li key={pkg.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-[240px] flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold">{pkg.name}</span>
-                    <Badge tone={pkg.kind === "token" ? "info" : "accent"}>{pkg.kind === "token" ? "Per token" : "Unlimited"}</Badge>
+                    <Badge tone={typeof pkg.resellerSlots === "number" ? "warn" : pkg.kind === "token" ? "info" : "accent"}>{typeof pkg.resellerSlots === "number" ? "Reseller" : pkg.kind === "token" ? "Per token" : "Unlimited"}</Badge>
                     <Badge tone={pkg.active ? "ok" : "default"}>{pkg.active ? "On sale" : "Hidden"}</Badge>
                     {pkg.recommended && <Badge tone="warn">Recommended</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-[var(--text-2)]">{idr(pkg.priceIdr)} · {termsOf(pkg)} · {pkg.activeDays} days</p>
-                  <p className="mt-1 text-xs text-[var(--text-3)]">Parallel {pkg.maxConcurrent} · RPM {pkg.rateLimitRpm ?? "default"} · IPs {pkg.maxIps ?? "no limit"} · Input/request {pkg.maxInputTokens === null ? "no cap" : formatTokens(pkg.maxInputTokens)} · Models {pkg.models === null ? "all" : pkg.models.join(", ")}</p>
+                  <p className="mt-1 text-xs text-[var(--text-3)]">Parallel {pkg.maxConcurrent} · RPM {pkg.rateLimitRpm ?? (typeof pkg.resellerSlots === "number" ? "no limit" : "default")} · IPs {pkg.maxIps ?? "no limit"}{typeof pkg.resellerSlots === "number" ? " per sub-key" : ""} · Input/request {pkg.maxInputTokens === null ? "no cap" : formatTokens(pkg.maxInputTokens)} · Models {pkg.models === null ? "all" : pkg.models.join(", ")}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate({ pkg, field: "active" })}>{pkg.active ? "Hide" : "Sell"}</Button>
@@ -158,17 +176,18 @@ export function PackagesPage() {
               </li>
             ))}
           </ul>
-        )}
-      </Card>
+          )}
+        </Card>
+      ))}
 
       {editing !== null && (
         <Dialog open onClose={() => setEditing(null)} title={editing === "new" ? "New package" : `Edit ${editing.name}`}>
           <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(["unlimited", "token"] as const).map((kind) => (
-                <button key={kind} type="button" onClick={() => setDraft({ ...draft, kind })} className={`rounded-xl border p-3 text-left text-sm ${draft.kind === kind ? "border-[var(--accent-fill)] bg-[var(--hover)]" : "border-[var(--inner-border)]"}`}>
-                  <span className="font-semibold">{kind === "unlimited" ? "♾ Unlimited" : "🎟 Per token"}</span>
-                  <span className="mt-1 block text-xs text-[var(--text-3)]">{kind === "unlimited" ? "Use freely until the package expires." : "A token balance; requests stop when it runs out."}</span>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(["unlimited", "token", "reseller"] as const).map((kind) => (
+                <button key={kind} type="button" onClick={() => setDraft({ ...draft, kind, ...(kind === "reseller" && draft.maxIps === "" ? { maxIps: "5" } : {}) })} className={`rounded-xl border p-3 text-left text-sm ${draft.kind === kind ? "border-[var(--accent-fill)] bg-[var(--hover)]" : "border-[var(--inner-border)]"}`}>
+                  <span className="font-semibold">{kind === "unlimited" ? "♾ Unlimited" : kind === "token" ? "🎟 Per token" : "🤝 Reseller"}</span>
+                  <span className="mt-1 block text-xs text-[var(--text-3)]">{kind === "unlimited" ? "Use freely until the package expires." : kind === "token" ? "A token balance; requests stop when it runs out." : "Unlimited key that mints sub-keys for customers, no notice."}</span>
                 </button>
               ))}
             </div>
@@ -184,6 +203,12 @@ export function PackagesPage() {
                 <Input id="pkg-tokens" required inputMode="numeric" placeholder="10000000" value={draft.tokenQuota} onChange={(event) => setDraft({ ...draft, tokenQuota: event.target.value })} />
                 <p className="mt-1 text-[11px] text-[var(--text-3)]">{numberOrNull(draft.tokenQuota) === null ? "Weighted tokens: cache reads count at the abuse policy's cache weight." : `${formatTokens(numberOrNull(draft.tokenQuota) ?? 0)} tokens. A renewal adds this to the key's balance; leftover tokens carry over.`}</p>
               </div>
+            ) : draft.kind === "reseller" ? (
+              <div>
+                <Label htmlFor="pkg-slots">Sub-key slots</Label>
+                <Input id="pkg-slots" required type="number" min={1} max={1000} placeholder="10" value={draft.resellerSlots} onChange={(event) => setDraft({ ...draft, resellerSlots: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">How many sub-keys the buyer can hold at once. Each sub-key copies this package's parallel, RPM, IP, input and model limits, and carries no anti-reseller notice. Sharing detection still runs per sub-key.</p>
+              </div>
             ) : (
               <div>
                 <Label htmlFor="pkg-fairuse">Daily fair use (optional)</Label>
@@ -194,13 +219,13 @@ export function PackagesPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <Label htmlFor="pkg-rpm">RPM (requests per minute)</Label>
-                <Input id="pkg-rpm" type="number" min={1} max={100000} placeholder="Empty = store default" value={draft.rateLimitRpm} onChange={(event) => setDraft({ ...draft, rateLimitRpm: event.target.value })} />
-                <p className="mt-1 text-[11px] text-[var(--text-3)]">Per key. Empty uses the store's default RPM, or no limit if none is set.</p>
+                <Input id="pkg-rpm" type="number" min={1} max={100000} placeholder={draft.kind === "reseller" ? "Empty = no limit" : "Empty = store default"} value={draft.rateLimitRpm} onChange={(event) => setDraft({ ...draft, rateLimitRpm: event.target.value })} />
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">{draft.kind === "reseller" ? "Per sub-key. Empty means no limit; reseller plans ignore the store default." : "Per key. Empty uses the store's default RPM, or no limit if none is set."}</p>
               </div>
               <div>
                 <Label htmlFor="pkg-ips">Max IPs</Label>
                 <Input id="pkg-ips" type="number" min={1} max={100000} placeholder="Empty = no limit" value={draft.maxIps} onChange={(event) => setDraft({ ...draft, maxIps: event.target.value })} />
-                <p className="mt-1 text-[11px] text-[var(--text-3)]">Active IPs per key in the last hour.</p>
+                <p className="mt-1 text-[11px] text-[var(--text-3)]">{draft.kind === "reseller" ? "Active IPs per sub-key in the last hour (5 is the usual reseller limit)." : "Active IPs per key in the last hour."}</p>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

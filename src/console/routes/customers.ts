@@ -48,6 +48,7 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
     return jsonResponse(settings);
   });
   router.get("/console/api/key-usage", async () => (deps.pool === undefined ? unavailable() : jsonResponse(await listKeyUsage(deps.pool as Parameters<typeof listKeyUsage>[0]))));
+  router.get("/console/api/resellers", async () => (service === undefined ? unavailable() : jsonResponse(await service.resellers())));
   router.get("/console/api/packages", async () => (service === undefined ? unavailable() : jsonResponse(await service.packages())));
   router.post("/console/api/packages", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.createPackage(body))));
   router.patch("/console/api/packages/:id", async ({ params, body }) => (service === undefined ? unavailable() : toResponse(await service.updatePackage(params.id, body))));

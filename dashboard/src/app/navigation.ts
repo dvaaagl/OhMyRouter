@@ -1,4 +1,4 @@
-import { Activity, Banknote, ChartNoAxesColumn, HeartPulse, Images, LifeBuoy, MessageSquareText, Package, Receipt, ShieldAlert, ShieldCheck, Tags, TrendingUp, Wrench } from "lucide-react";
+import { Activity, Banknote, Handshake, ChartNoAxesColumn, HeartPulse, Images, LifeBuoy, MessageSquareText, Package, Receipt, ShieldAlert, ShieldCheck, Tags, TrendingUp, Wrench } from "lucide-react";
 import { Bot, Boxes, Cable, ChartSpline, Coins, Filter, Gauge, LayoutDashboard, Layers, Server, Settings, SlidersHorizontal, Sparkles, Terminal, TerminalSquare, Users } from "lucide-react";
 
 export interface NavEntry {
@@ -27,6 +27,7 @@ export const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { to: "/support", label: "Support", icon: LifeBuoy },
       { to: "/customers", label: "Customers", icon: Users },
       { to: "/packages", label: "Packages", icon: Package },
+      { to: "/resellers", label: "Resellers", icon: Handshake },
       { to: "/growth", label: "Growth", icon: TrendingUp },
       { to: "/profit", label: "Profit", icon: Banknote },
       { to: "/maintenance", label: "Maintenance", icon: Wrench },
@@ -80,6 +81,7 @@ export const TITLES: Record<string, { title: string; sub: string; mobileSub: str
   "/growth": { title: "Growth", sub: "Free trial, referrals, compensation and the buyer funnel", mobileSub: "Trial & referrals" },
   "/maintenance": { title: "Maintenance", sub: "Pause every customer key and tell buyers on Telegram", mobileSub: "Pause customer keys" },
   "/profit": { title: "Profit", sub: "Revenue against upstream cost, per package", mobileSub: "Revenue & cost" },
+  "/resellers": { title: "Resellers", sub: "Reseller keys and the sub-keys they made for their customers", mobileSub: "Resellers & sub-keys" },
   "/packages": { title: "Packages", sub: "Unlimited and per-token packages sold in the bot and on the website", mobileSub: "Packages" },
   "/customers": { title: "Customers", sub: "Limits, plans, and expiry for keys sold through the bot", mobileSub: "Customer keys" },
   "/rebranding": { title: "Model Rebranding", sub: "Your model names, with real providers hidden", mobileSub: "Model names" },

@@ -35,6 +35,71 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
   const notice = resellerNoticeFor(pool);
 
   return {
+    /**
+     * Every reseller key with the sub-keys it minted: who resells, for which customer, until when.
+     * Sub-keys live here, not in the customer list, because the reseller (not us) manages them.
+     *
+     * @returns Resellers, newest first, each with its sub-keys.
+     */
+    async resellers() {
+      const rows = await q`SELECT k.api_key_id, k.telegram_id, k.package_name, k.label, k.expires_at, k.expired_at, k.created_at,
+               k.reseller_slots, k.parent_api_key_id, k.follows_parent, u.username, u.first_name,
+               a.key_prefix, a.active, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason
+        FROM store_keys k JOIN telegram_users u ON u.telegram_id = k.telegram_id JOIN api_keys a ON a.id = k.api_key_id
+        WHERE k.deleted_at IS NULL AND (k.reseller_slots IS NOT NULL OR k.parent_api_key_id IS NOT NULL)
+        ORDER BY k.created_at DESC LIMIT 3000`;
+      const totals = (rows.length > 0 && usage?.getApiKeyTotalsBatch !== undefined ? await usage.getApiKeyTotalsBatch(rows.map((row) => String(row.api_key_id))).catch(() => ({})) : {}) as Record<string, { totalTokens: number; totalRequests: number } | undefined>;
+      const now = Date.now();
+      const iso = (value: unknown): string | null => (value === null || value === undefined ? null : new Date(value as string).toISOString());
+      const keyOf = (row: Row) => {
+        const id = String(row.api_key_id);
+        const expiresAt = iso(row.expires_at) ?? new Date(0).toISOString();
+        return {
+          id,
+          keyPrefix: String(row.key_prefix),
+          label: row.label ?? null,
+          expiresAt,
+          running: row.expired_at === null && Date.parse(expiresAt) > now,
+          active: row.active === true,
+          suspended: row.suspended_at !== null,
+          suspendReason: row.suspend_reason ?? null,
+          maxIps: row.max_ips === null ? null : Number(row.max_ips),
+          lastUsedAt: iso(row.last_used_at),
+          createdAt: iso(row.created_at),
+          requests: totals[id]?.totalRequests ?? 0,
+          tokens: totals[id]?.totalTokens ?? 0,
+        };
+      };
+      const subs = new Map<string, Array<ReturnType<typeof keyOf> & { readonly followsParent: boolean }>>();
+      for (const row of rows) {
+        if (row.parent_api_key_id === null || row.parent_api_key_id === undefined) continue;
+        const parent = String(row.parent_api_key_id);
+        subs.set(parent, [...(subs.get(parent) ?? []), { ...keyOf(row), followsParent: row.follows_parent === true }]);
+      }
+      const items = rows.filter((row) => row.reseller_slots !== null && row.reseller_slots !== undefined).map((row) => {
+        const subKeys = subs.get(String(row.api_key_id)) ?? [];
+        return {
+          ...keyOf(row),
+          telegramId: Number(row.telegram_id),
+          username: row.username ?? null,
+          firstName: String(row.first_name ?? ""),
+          packageName: String(row.package_name),
+          slots: Number(row.reseller_slots),
+          used: subKeys.filter((key) => key.running).length,
+          subKeys,
+        };
+      });
+      return {
+        summary: {
+          resellers: items.length,
+          activeResellers: items.filter((item) => item.running).length,
+          subKeys: items.reduce((sum, item) => sum + item.subKeys.length, 0),
+          activeSubKeys: items.reduce((sum, item) => sum + item.used, 0),
+          slots: items.filter((item) => item.running).reduce((sum, item) => sum + item.slots, 0),
+        },
+        items,
+      };
+    },
     async list() {
       const [rows, packages] = await Promise.all([
         q`SELECT k.api_key_id, k.telegram_id, k.package_name, k.label, k.expires_at, k.expired_at, k.created_at,
@@ -42,7 +107,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
                  a.key_prefix, a.active, a.rate_limit_rpm, a.max_concurrent_requests, a.max_ips, a.notice_exempt, a.last_used_at,
                  a.token_quota, a.token_used, a.fair_use_daily_tokens, a.suspended_at
           FROM store_keys k JOIN telegram_users u ON u.telegram_id = k.telegram_id JOIN api_keys a ON a.id = k.api_key_id
-          WHERE k.deleted_at IS NULL ORDER BY k.expired_at NULLS FIRST, k.created_at DESC LIMIT 500`,
+          WHERE k.deleted_at IS NULL AND k.parent_api_key_id IS NULL ORDER BY k.expired_at NULLS FIRST, k.created_at DESC LIMIT 500`,
         store.listPackages(true),
       ]);
       const totals = rows.length > 0 && usage?.getApiKeyTotalsBatch !== undefined ? await usage.getApiKeyTotalsBatch(rows.map((row) => String(row.api_key_id))).catch(() => ({})) : {};
@@ -203,6 +268,9 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       const rpm = optional(v.rateLimitRpm, 100_000);
       const ips = optional(v.maxIps, 100_000);
       const fairUse = kind === "token" ? null : optional(v.fairUseDailyTokens, 100_000_000_000);
+      const slots = optional(v.resellerSlots, 1_000);
+      if (slots === undefined) return { ok: false, status: 400, message: "resellerSlots must be a whole number from 1 to 1000, or empty" };
+      if (slots !== null && kind === "token") return { ok: false, status: 400, message: "a reseller package is always unlimited" };
       if (rpm === undefined) return { ok: false, status: 400, message: "rateLimitRpm must be a whole number above zero, or empty" };
       if (ips === undefined) return { ok: false, status: 400, message: "maxIps must be a whole number above zero, or empty" };
       if (fairUse === undefined) return { ok: false, status: 400, message: "fairUseDailyTokens must be a whole number above zero, or empty" };
@@ -211,6 +279,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
       if (rpm !== null) await store.updatePackage(id, "rpm", rpm);
       if (ips !== null) await store.updatePackage(id, "ips", ips);
       if (fairUse !== null) await store.updatePackage(id, "fairuse", fairUse);
+      if (slots !== null) await store.updatePackage(id, "slots", slots);
       return { ok: true, status: 200, data: await store.getPackage(id) };
     },
 
@@ -224,6 +293,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
     async updatePackage(id: string, body: unknown): Promise<ConsoleServiceResult> {
       if ((await store.getPackage(id)) === null) return { ok: false, status: 404, message: "package not found" };
       const v = (body ?? {}) as Record<string, unknown>;
+      if (v.kind === "token" && v.resellerSlots !== undefined && v.resellerSlots !== null && v.resellerSlots !== "" && v.resellerSlots !== 0) return { ok: false, status: 400, message: "a reseller package is always unlimited" };
       const whole = (value: unknown, min: number, max: number): number | null | undefined => {
         if (value === undefined) return undefined;
         if (value === null || value === "") return null;
@@ -238,6 +308,7 @@ export function createCustomersService(pool: PostgresPool, apiKeys: CustomerKeyP
         ["ips", v.maxIps, 1, 100_000, true],
         ["fairuse", v.fairUseDailyTokens, 1, 100_000_000_000, true],
         ["maxin", v.maxInputTokens, 1_000, 10_000_000, true],
+        ["slots", v.resellerSlots, 1, 1_000, true],
       ];
       for (const [field, raw, min, max, nullable] of plan) {
         if (raw === undefined) continue;
