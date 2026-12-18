@@ -7,8 +7,8 @@ function reducedMotion(): boolean {
 }
 
 /**
- * The landing's motion layer, kept to one grammar: things print. `[data-reveal]` blocks feed out
- * once when they enter the viewport (the hidden state only applies after `html.js-motion` is set,
+ * The landing's motion layer: `[data-reveal]` blocks rise into focus once when they enter the
+ * viewport (the hidden state only applies after `html.js-motion` is set,
  * so content stays visible without JavaScript), the header tightens after the first scroll, and
  * `[data-lg]` panes get their refraction filters.
  *

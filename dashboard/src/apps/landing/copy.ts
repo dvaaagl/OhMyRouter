@@ -10,7 +10,16 @@ export interface LandingCopy {
   readonly heroBody: string;
   readonly heroPrice: (price: string, perToken: boolean) => string;
   readonly heroGuide: string;
-  readonly visual: { readonly title: string; readonly caption: string; readonly clients: string; readonly providers: string; readonly primary: string; readonly fallback: string; readonly marquee: string; readonly routing: string; readonly failover: string };
+  /** Hero line two, split so one word can be set in the dot-matrix accent. */
+  readonly heroAccent: { readonly before: string; readonly accent: string; readonly after: string };
+  readonly heroLead: string;
+  readonly heroFor: string;
+  readonly heroModels: string;
+  readonly live: (count: number) => string;
+  readonly spec: { readonly from: (price: string) => string; readonly parallel: (count: number) => string; readonly qris: string; readonly telegram: string };
+  readonly stage: { readonly agents: string; readonly file: string; readonly trace: string; readonly caption: string; readonly reroute: string; readonly streaming: string; readonly copy: string; readonly copied: string; readonly works: string; readonly settings: string };
+  readonly statement: readonly [string, string, string, string];
+  readonly kicker: { readonly features: string; readonly catalog: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string };
   readonly catalog: {
     readonly title: string;
     readonly body: string;
@@ -60,8 +69,8 @@ export interface LandingCopy {
   };
   readonly faq: { readonly title: string; readonly items: ReadonlyArray<{ readonly q: string; readonly a: string }>; readonly errorsTitle: string; readonly errors: ReadonlyArray<{ readonly code: string; readonly text: string }> };
   readonly closing: { readonly title: string; readonly body: string };
-  readonly receipt: { readonly heading: string; readonly route: string; readonly failed: string; readonly ok: string; readonly status: string; readonly printing: string; readonly thanks: string; readonly tools: string; readonly perforation: string };
-  readonly footer: { readonly tagline: string; readonly rights: string };
+  readonly closingAccent: { readonly before: string; readonly accent: string; readonly after: string };
+  readonly footer: { readonly tagline: string; readonly rights: string; readonly product: string; readonly start: string; readonly status: string; readonly statusDown: string };
   readonly a11y: { readonly skip: string; readonly menu: string; readonly toLight: string; readonly toDark: string; readonly lang: string };
 }
 
@@ -74,7 +83,15 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     heroBody: "API key AI untuk Claude Code, Cline dan OpenCode. Oh My Router menyatukan model dari banyak provider di satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan. Kalau satu provider gagal, request pindah jalur sendiri.",
     heroPrice: (price, perToken) => (perToken ? `Mulai ${price}, unlimited atau per token` : `Mulai ${price}, token unlimited`),
     heroGuide: "Lihat cara pakai",
-    visual: { title: "Alur request", caption: "Ilustrasi cara kerja, bukan data live", clients: "Aplikasimu", providers: "Provider", primary: "Jalur utama", fallback: "Jalur cadangan", marquee: "Tool dan format yang didukung", routing: "Rute aktif", failover: "Provider gagal, pindah jalur" },
+    heroAccent: { before: "Banyak ", accent: "jalur", after: " AI." },
+    heroLead: "Satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan. Kalau satu provider gagal, request pindah jalur sendiri.",
+    heroFor: "Untuk",
+    heroModels: "Lihat model live",
+    live: (count) => `${count} model aktif sekarang`,
+    spec: { from: (price) => `Mulai ${price}`, parallel: (count) => `sampai ${count} request paralel`, qris: "Bayar QRIS", telegram: "Key dikirim lewat Telegram" },
+    stage: { agents: "Agent", file: "Konfigurasi", trace: "Jejak rute", caption: "Ilustrasi alur request, bukan data live", reroute: "pindah jalur", streaming: "streaming jawaban", copy: "Salin", copied: "Tersalin", works: "Jalan juga di", settings: "Isi di pengaturan" },
+    statement: ["Satu API key untuk semua agent coding.", "Bayar pakai QRIS,", "terima key di Telegram,", "tanpa kartu kredit."],
+    kicker: { features: "Fitur", catalog: "Katalog · live", pricing: "Paket · IDR", buy: "Cara beli", guide: "Panduan", faq: "FAQ" },
     catalog: {
       title: "Model yang aktif sekarang",
       body: "Daftar ini dibaca langsung dari gateway. Hanya model dari provider yang sedang aktif yang tampil.",
@@ -158,8 +175,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "Satu key, siap dalam satu chat.", body: "Pilih paket, bayar, dan arahkan kodemu ke gateway." },
-    receipt: { heading: "STRUK REQUEST", route: "JALUR", failed: "GAGAL", ok: "OK", status: "STATUS", printing: "Mencetak struk request", thanks: "TERIMA KASIH", tools: "Dipakai di", perforation: "Sobek di sini" },
-    footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Router" },
+    closingAccent: { before: "Mulai coding dalam ", accent: "satu", after: " chat." },
+    footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Router", product: "Produk", start: "Mulai", status: "Gateway online", statusDown: "Status gateway belum terbaca" },
     a11y: { skip: "Langsung ke konten", menu: "Menu", toLight: "Ganti ke tema terang", toDark: "Ganti ke tema gelap", lang: "Ganti bahasa ke English" },
   },
   en: {
@@ -170,7 +187,15 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     heroBody: "An AI API key for Claude Code, Cline and OpenCode. Oh My Router brings models from many providers behind one endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running. When one provider fails, the request takes another route on its own.",
     heroPrice: (price, perToken) => (perToken ? `From ${price}, unlimited or pay per token` : `From ${price}, unlimited tokens`),
     heroGuide: "See how it works",
-    visual: { title: "Request flow", caption: "Illustration of how it works, not live data", clients: "Your app", providers: "Providers", primary: "Primary route", fallback: "Fallback route", marquee: "Supported tools and formats", routing: "Active route", failover: "Provider down, rerouting" },
+    heroAccent: { before: "Many AI ", accent: "routes", after: "." },
+    heroLead: "One endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running. When one provider fails, the request takes another route on its own.",
+    heroFor: "For",
+    heroModels: "See live models",
+    live: (count) => `${count} models live right now`,
+    spec: { from: (price) => `From ${price}`, parallel: (count) => `up to ${count} parallel requests`, qris: "Pay with QRIS", telegram: "Keys arrive on Telegram" },
+    stage: { agents: "Agent", file: "Config", trace: "Route trace", caption: "Illustration of a request, not live data", reroute: "rerouting", streaming: "streaming the answer", copy: "Copy", copied: "Copied", works: "Also works with", settings: "Set in settings" },
+    statement: ["One API key for every coding agent.", "Pay with QRIS,", "get the key on Telegram,", "no credit card."],
+    kicker: { features: "Features", catalog: "Catalog · live", pricing: "Packages · IDR", buy: "How to buy", guide: "Guide", faq: "FAQ" },
     catalog: {
       title: "Models live right now",
       body: "This list is read directly from the gateway. Only models from currently active providers appear.",
@@ -254,8 +279,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "One key, ready in one chat.", body: "Pick a package, pay, and point your code at the gateway." },
-    receipt: { heading: "REQUEST RECEIPT", route: "ROUTE", failed: "FAILED", ok: "OK", status: "STATUS", printing: "Printing a request receipt", thanks: "THANK YOU", tools: "Works with", perforation: "Tear here" },
-    footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Router" },
+    closingAccent: { before: "Start coding in ", accent: "one", after: " chat." },
+    footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Router", product: "Product", start: "Get started", status: "Gateway online", statusDown: "Gateway status not read yet" },
     a11y: { skip: "Skip to content", menu: "Menu", toLight: "Switch to light theme", toDark: "Switch to dark theme", lang: "Ganti bahasa ke Indonesia" },
   },
 };

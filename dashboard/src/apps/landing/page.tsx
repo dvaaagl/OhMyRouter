@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRight, Check, Copy, Languages, Menu, Moon, Search, Send, Sun, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowRight, ArrowUpRight, Braces, Check, Copy, Cpu, GitBranch, KeyRound, Languages, Menu, MessageSquareCode, Moon, QrCode, Radio, Search, Send, ShieldCheck, Sparkles, Sun, Terminal, Workflow, X, Zap } from "lucide-react";
 
 import { COPY, type Lang, type LandingCopy } from "./copy";
 import { useLandingMotion } from "./motion";
@@ -40,8 +40,10 @@ type CatalogState =
   | { readonly status: "ready"; readonly entries: readonly CatalogEntry[] };
 
 type CodeTab = "curl" | "python" | "node";
+type AgentId = "claude" | "codex" | "opencode" | "cline";
 
-const COLLAPSED_ROWS = 7;
+const COLLAPSED_MODELS = 9;
+const TOOLS = ["Claude Code", "Codex CLI", "OpenCode", "Cline", "Kilo Code", "Factory Droid", "Hermes Agent", "OpenAI SDK", "Anthropic SDK"];
 
 function formatTokenAmount(value: number): string {
   if (value >= 1_000_000_000) return `${Math.round(value / 100_000_000) / 10}B`;
@@ -126,9 +128,9 @@ function useCopy(): { readonly copied: string | null; readonly copy: (key: strin
   return { copied, copy };
 }
 
-function BuyButton({ t, botUrl, label, packageId, outline = false, extraClass }: { readonly t: LandingCopy; readonly botUrl: string | null; readonly label?: string; readonly packageId?: string; readonly outline?: boolean; readonly extraClass?: string }) {
+function BuyButton({ t, botUrl, label, packageId, variant = "ink", extraClass }: { readonly t: LandingCopy; readonly botUrl: string | null; readonly label?: string; readonly packageId?: string; readonly variant?: "ink" | "glass" | "line"; readonly extraClass?: string }) {
   const url = botUrl === null ? null : packageId === undefined ? botUrl : `${botUrl}?start=buy_${packageId}`;
-  const className = `${outline ? "btn btn-line" : "btn btn-ink"}${extraClass === undefined ? "" : ` ${extraClass}`}`;
+  const className = `btn btn-${variant}${extraClass === undefined ? "" : ` ${extraClass}`}`;
   const body = (
     <>
       <Send size={15} aria-hidden="true" />
@@ -141,104 +143,131 @@ function BuyButton({ t, botUrl, label, packageId, outline = false, extraClass }:
   return <a className={className} href={url} target="_blank" rel="noreferrer">{body}</a>;
 }
 
-/** Thin bars for a decorative barcode; fixed so every render prints the same strip. */
-const BARS = (() => {
-  const bars: Array<{ readonly x: number; readonly w: number }> = [];
-  let seed = 11;
-  let x = 0;
-  while (x < 236) {
-    seed = (seed * 9301 + 49297) % 233280;
-    const w = 1 + Math.floor((seed / 233280) * 3.4);
-    bars.push({ x, w });
-    seed = (seed * 9301 + 49297) % 233280;
-    x += w + 1 + Math.floor((seed / 233280) * 2.6);
-  }
-  return bars;
-})();
-
-function Barcode({ className }: { readonly className?: string }) {
+/** One headline line with a single word set in the dot-matrix accent face. */
+function AccentLine({ parts }: { readonly parts: { readonly before: string; readonly accent: string; readonly after: string } }) {
   return (
-    <svg className={className === undefined ? "barcode" : `barcode ${className}`} viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      {BARS.map((bar) => <rect key={bar.x} x={bar.x + 2} y="0" width={bar.w} height="40" />)}
-    </svg>
+    <>
+      {parts.before}
+      <span className="dot-word">{parts.accent}</span>
+      {parts.after}
+    </>
   );
 }
 
-type ReceiptLine =
-  | { readonly kind: "brand" }
-  | { readonly kind: "center"; readonly text: string }
-  | { readonly kind: "rule"; readonly double?: boolean }
-  | { readonly kind: "kv"; readonly k: string; readonly v: string; readonly strong?: boolean }
-  | { readonly kind: "label"; readonly text: string }
-  | { readonly kind: "route"; readonly name: string; readonly code: string; readonly down: boolean }
-  | { readonly kind: "barcode" }
-  | { readonly kind: "note"; readonly text: string };
+/** A slowly drifting colour field behind a glass pane. The field itself is decorative. */
+function Field({ tone, children, className }: { readonly tone: "sky" | "lagoon" | "ember"; readonly children: ReactNode; readonly className?: string }) {
+  return (
+    <div className={`frame frame-${tone}${className === undefined ? "" : ` ${className}`}`}>
+      <div className="field" aria-hidden="true">
+        <i className="blob blob-a" />
+        <i className="blob blob-b" />
+        <i className="blob blob-c" />
+        <span className="field-grid" />
+      </div>
+      {children}
+    </div>
+  );
+}
 
-/** Which provider fails on each printed receipt: one failover, a direct hit, then a double fallback. */
-const SCENARIOS: ReadonlyArray<ReadonlyArray<{ readonly name: string; readonly code: string; readonly down: boolean }>> = [
-  [{ name: "provider A", code: "503", down: true }, { name: "provider B", code: "200", down: false }],
-  [{ name: "provider A", code: "200", down: false }],
-  [{ name: "provider A", code: "502", down: true }, { name: "provider B", code: "503", down: true }, { name: "provider C", code: "200", down: false }],
+interface AgentSpec {
+  readonly id: AgentId;
+  readonly name: string;
+  readonly wire: string;
+  readonly path: string;
+  readonly file: string;
+  readonly icon: ReactNode;
+  readonly snippet: (origin: string, model: string, settings: string) => string;
+}
+
+const AGENTS: readonly AgentSpec[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    wire: "Anthropic Messages",
+    path: "/v1/messages",
+    file: "terminal",
+    icon: <Terminal size={16} aria-hidden="true" />,
+    snippet: (origin, model) => `export ANTHROPIC_BASE_URL="${origin}"
+export ANTHROPIC_AUTH_TOKEN="YOUR_API_KEY"
+export ANTHROPIC_MODEL="${model}"
+
+claude`,
+  },
+  {
+    id: "codex",
+    name: "Codex CLI",
+    wire: "OpenAI Responses",
+    path: "/v1/responses",
+    file: "~/.codex/config.toml",
+    icon: <Braces size={16} aria-hidden="true" />,
+    snippet: (origin, model) => `model = "${model}"
+model_provider = "ohmyrouter"
+
+[model_providers.ohmyrouter]
+name = "Oh My Router"
+base_url = "${origin}/v1"
+env_key = "OHMYROUTER_API_KEY"
+wire_api = "responses"`,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    wire: "OpenAI Chat",
+    path: "/v1/chat/completions",
+    file: "opencode.json",
+    icon: <Workflow size={16} aria-hidden="true" />,
+    snippet: (origin, model) => `{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "ohmyrouter": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Oh My Router",
+      "options": {
+        "baseURL": "${origin}/v1",
+        "apiKey": "{env:OHMYROUTER_API_KEY}"
+      },
+      "models": { "${model}": {} }
+    }
+  }
+}`,
+  },
+  {
+    id: "cline",
+    name: "Cline",
+    wire: "OpenAI Chat",
+    path: "/v1/chat/completions",
+    file: "settings",
+    icon: <MessageSquareCode size={16} aria-hidden="true" />,
+    snippet: (origin, model, settings) => `# ${settings}
+API Provider   OpenAI Compatible
+Base URL       ${origin}/v1
+API Key        YOUR_API_KEY
+Model ID       ${model}`,
+  },
 ];
 
-function receiptLines(t: LandingCopy, scenario: number, model: string, host: string, stamp: string, unlimited: boolean): readonly ReceiptLine[] {
-  const r = t.receipt;
-  const routes = SCENARIOS[scenario % SCENARIOS.length] ?? SCENARIOS[0] ?? [];
-  return [
-    { kind: "brand" },
-    { kind: "center", text: host },
-    { kind: "rule" },
-    { kind: "kv", k: r.heading, v: stamp },
-    { kind: "kv", k: "POST", v: "/v1/chat/completions" },
-    { kind: "kv", k: "model", v: model },
-    { kind: "kv", k: "stream", v: "true" },
-    ...(unlimited ? [{ kind: "kv", k: "token", v: t.pricing.tokens } as const] : []),
-    { kind: "rule" },
-    { kind: "label", text: r.route },
-    ...routes.map((route): ReceiptLine => ({ kind: "route", name: route.name, code: route.code, down: route.down })),
-    { kind: "rule", double: true },
-    { kind: "kv", k: r.status, v: `200 ${r.ok}`, strong: true },
-    { kind: "rule" },
-    { kind: "barcode" },
-    { kind: "note", text: t.visual.caption },
-  ];
-}
-
-/** How long the head lingers on a line: route lines wait on the upstream, the rest print fast. */
-function lineDelay(line: ReceiptLine): number {
-  if (line.kind === "route") return 720;
-  if (line.kind === "barcode") return 260;
-  return 120;
-}
-
-const HOLD_MS = 4200;
-const TEAR_MS = 650;
+/** Which upstream answers on each replay of the trace: one reroute, a direct hit, then a double fallback. */
+const SCENARIOS: ReadonlyArray<ReadonlyArray<{ readonly lane: string; readonly code: number; readonly ms: number }>> = [
+  [{ lane: "A", code: 503, ms: 0 }, { lane: "B", code: 200, ms: 418 }],
+  [{ lane: "A", code: 200, ms: 362 }],
+  [{ lane: "A", code: 502, ms: 0 }, { lane: "B", code: 429, ms: 0 }, { lane: "C", code: 200, ms: 507 }],
+];
 
 /**
- * The signature: a till printer that prints one request receipt line by line. A provider that
- * fails is struck through the moment the next route prints, then the receipt is torn off and the
- * next request prints. Pauses off screen or in a hidden tab; reduced motion shows one finished receipt.
+ * The route trace under the quickstart: the request goes out, a failing lane is struck through as
+ * soon as the next lane is tried, and the answer streams. It replays with a different outcome,
+ * pauses while off screen or in a hidden tab, and shows one finished trace under reduced motion.
  */
-function ReceiptPrinter({ t, model, unlimited }: { readonly t: LandingCopy; readonly model: string; readonly unlimited: boolean }) {
-  const stage = useRef<HTMLDivElement | null>(null);
-  const lens = useRef<HTMLDivElement | null>(null);
+function RouteTrace({ t, agent, model }: { readonly t: LandingCopy; readonly agent: AgentSpec; readonly model: string }) {
+  const node = useRef<HTMLOListElement | null>(null);
   const [scenario, setScenario] = useState(0);
-  const [printed, setPrinted] = useState(Number.POSITIVE_INFINITY);
-  const [torn, setTorn] = useState(false);
-  const [printing, setPrinting] = useState(false);
-  const host = window.location.host || "router.ohmyomop.biz.id";
-  const stamp = useMemo(() => {
-    const now = new Date();
-    const pad = (value: number): string => String(value).padStart(2, "0");
-    return `#${String(1040 + scenario).padStart(5, "0")} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  }, [scenario]);
-  const lines = receiptLines(t, scenario, model, host, stamp, unlimited);
-  const linesRef = useRef(lines);
-  linesRef.current = lines;
+  const [shown, setShown] = useState(Number.POSITIVE_INFINITY);
+  const lanes = SCENARIOS[scenario % SCENARIOS.length] ?? SCENARIOS[0] ?? [];
+  const total = lanes.length + 2;
 
   useEffect(() => {
-    const node = stage.current;
-    if (node === null || typeof IntersectionObserver !== "function" || prefersReducedMotion()) return;
+    const element = node.current;
+    if (element === null || typeof IntersectionObserver !== "function" || prefersReducedMotion()) return;
     let visible = false;
     let timer = 0;
     let count = 0;
@@ -246,138 +275,164 @@ function ReceiptPrinter({ t, model, unlimited }: { readonly t: LandingCopy; read
     const observer = new IntersectionObserver((entries) => {
       visible = entries.some((entry) => entry.isIntersecting);
     });
-    observer.observe(node);
-    const schedule = (fn: () => void, ms: number): void => {
+    observer.observe(element);
+    const later = (fn: () => void, ms: number): void => {
       timer = window.setTimeout(() => {
         if (!visible || document.visibilityState !== "visible") {
-          schedule(fn, 400);
+          later(fn, 400);
           return;
         }
         fn();
       }, ms);
     };
-    const printNext = (): void => {
-      const current = linesRef.current;
-      if (count >= current.length) {
-        setPrinting(false);
-        schedule(() => {
-          setTorn(true);
-          timer = window.setTimeout(() => {
-            cycle += 1;
-            count = 0;
-            setScenario(cycle);
-            setPrinted(0);
-            setTorn(false);
-            setPrinting(true);
-            schedule(printNext, 380);
-          }, TEAR_MS);
-        }, HOLD_MS);
+    const step = (): void => {
+      const current = SCENARIOS[cycle % SCENARIOS.length] ?? [];
+      if (count >= current.length + 2) {
+        later(() => {
+          cycle += 1;
+          count = 0;
+          setScenario(cycle);
+          setShown(0);
+          later(step, 420);
+        }, 3600);
         return;
       }
       count += 1;
-      setPrinted(count);
-      schedule(printNext, lineDelay(current[count - 1] ?? { kind: "brand" }));
+      setShown(count);
+      later(step, count === 1 ? 520 : 760);
     };
-    setPrinted(0);
-    setPrinting(true);
-    schedule(printNext, 500);
+    setScenario(0);
+    setShown(0);
+    later(step, 380);
     return () => {
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, []);
+  }, [agent.id]);
 
-  const follow = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const box = stage.current?.getBoundingClientRect();
-    const glass = lens.current;
-    if (box === undefined || glass === null || event.pointerType !== "mouse") return;
-    glass.classList.add("is-follow");
-    glass.style.setProperty("--lx", `${Math.round(event.clientX - box.left - glass.offsetWidth / 2)}px`);
-    glass.style.setProperty("--ly", `${Math.round(event.clientY - box.top - glass.offsetHeight / 2)}px`);
-  };
-  const release = (): void => lens.current?.classList.remove("is-follow");
-
-  const routeRows = lines.flatMap((line, index) => (line.kind === "route" ? [index] : []));
   return (
-    <figure className="till" aria-label={t.receipt.printing}>
-      <div className="till-stage" ref={stage} onPointerMove={follow} onPointerLeave={release}>
-        <div className={torn ? "paper paper-receipt is-torn" : "paper paper-receipt"} key={scenario}>
-          {lines.map((line, index) => {
-            if (index >= printed) return null;
-            const nextRoute = routeRows.find((row) => row > index);
-            const struck = line.kind === "route" && line.down && (nextRoute === undefined ? printed > index + 1 : printed > nextRoute);
-            const key = `${scenario}-${index}`;
-            switch (line.kind) {
-              case "brand":
-                return <div key={key} className="rl rl-brand"><RouterMark size={26} /><strong>OH MY ROUTER</strong></div>;
-              case "center":
-                return <div key={key} className="rl rl-center">{line.text}</div>;
-              case "rule":
-                return <div key={key} className={line.double ? "rl rl-rule is-double" : "rl rl-rule"} aria-hidden="true" />;
-              case "kv":
-                return <div key={key} className={line.strong ? "rl rl-kv is-strong" : "rl rl-kv"}><span>{line.k}</span><span>{line.v}</span></div>;
-              case "label":
-                return <div key={key} className="rl rl-label">{line.text}</div>;
-              case "route":
-                return (
-                  <div key={key} className={struck ? "rl rl-route is-struck" : line.down ? "rl rl-route is-down" : "rl rl-route is-ok"}>
-                    <span>{line.name}</span>
-                    <i aria-hidden="true" />
-                    <span>{line.code} {line.down ? t.receipt.failed : t.receipt.ok}</span>
-                  </div>
-                );
-              case "barcode":
-                return <div key={key} className="rl rl-barcode"><Barcode /></div>;
-              case "note":
-                return <div key={key} className="rl rl-note">{line.text}</div>;
-            }
-          })}
-        </div>
-        <div className="lens" ref={lens} data-lg="" data-lg-band="10" data-lg-strength="7" aria-hidden="true" />
-      </div>
-      <div className={printing ? "printer is-printing" : "printer"} aria-hidden="true">
-        <span className="printer-slot" />
-        <span className="printer-led" />
-        <span className="printer-name">OMR-80</span>
-      </div>
-    </figure>
+    <ol className="trace" ref={node} aria-label={t.stage.trace}>
+      <li className={shown >= 1 ? "trace-row is-in" : "trace-row"}>
+        <span className="trace-verb">POST</span>
+        <code className="trace-path">{agent.path}</code>
+        <span className="trace-model">{model}</span>
+      </li>
+      {lanes.map((lane, index) => {
+        const row = index + 2;
+        const failed = lane.code !== 200;
+        const struck = failed && shown > row;
+        return (
+          <li key={`${scenario}-${lane.lane}`} className={`trace-row${shown >= row ? " is-in" : ""}${failed ? " is-fail" : " is-ok"}${struck ? " is-struck" : ""}`}>
+            <span className="trace-lane">{lane.lane}</span>
+            <span className="trace-bar" aria-hidden="true"><i /></span>
+            <span className="trace-code">{lane.code}</span>
+            <span className="trace-note">{failed ? t.stage.reroute : `${lane.ms} ms`}</span>
+          </li>
+        );
+      })}
+      <li className={shown >= total ? "trace-row trace-stream is-in" : "trace-row trace-stream"}>
+        <Radio size={13} aria-hidden="true" />
+        <span>{t.stage.streaming}</span>
+        <span className="trace-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+      </li>
+    </ol>
   );
 }
 
-const TOOLS = ["Claude Code", "Cline", "OpenCode", "Codex CLI", "Kilo Code", "Factory Droid", "Hermes Agent", "OpenAI SDK", "Anthropic SDK"];
+/** The hero's working surface: pick an agent, copy its exact config, watch a request route. */
+function Quickstart({ t, model }: { readonly t: LandingCopy; readonly model: string }) {
+  const [agentId, setAgentId] = useState<AgentId>("claude");
+  const { copied, copy } = useCopy();
+  const agent = AGENTS.find((item) => item.id === agentId) ?? AGENTS[0];
+  if (agent === undefined) return null;
+  const origin = window.location.origin;
+  const host = window.location.host || "router.ohmyomop.biz.id";
+  const snippet = agent.snippet(origin, model, t.stage.settings);
 
-function Itemization({ t, botUrl }: { readonly t: LandingCopy; readonly botUrl: string | null }) {
+  return (
+    <div className="win" data-lg="" data-lg-band="22" data-lg-strength="30">
+      <div className="win-bar">
+        <span className="win-lights" aria-hidden="true"><i /><i /><i /></span>
+        <span className="win-title">{host} <b>/</b> quickstart</span>
+        <span className="win-wire">{agent.wire}</span>
+      </div>
+      <div className="win-body">
+        <div className="agents" role="tablist" aria-label={t.stage.agents}>
+          <span className="win-label">{t.stage.agents}</span>
+          {AGENTS.map((item) => (
+            <button key={item.id} type="button" role="tab" aria-selected={item.id === agentId} className={item.id === agentId ? "agent is-active" : "agent"} onClick={() => setAgentId(item.id)}>
+              <span className={`agent-icon agent-${item.id}`}>{item.icon}</span>
+              <span className="agent-text">
+                <strong>{item.name}</strong>
+                <small>{item.path}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="win-main">
+          <div className="snippet">
+            <div className="snippet-bar">
+              <span className="win-label">{t.stage.file} · <code>{agent.file}</code></span>
+              <button type="button" className="chip-button chip-dark" onClick={() => copy(agent.id, snippet)}>
+                {copied === agent.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                <span>{copied === agent.id ? t.stage.copied : t.stage.copy}</span>
+              </button>
+            </div>
+            <pre tabIndex={0}><code>{snippet}</code></pre>
+          </div>
+          <div className="trace-wrap">
+            <span className="win-label">{t.stage.trace}</span>
+            <RouteTrace t={t} agent={agent} model={model} />
+            <p className="trace-caption">{t.stage.caption}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Features({ t, botUrl }: { readonly t: LandingCopy; readonly botUrl: string | null }) {
   const f = t.features;
   const handle = botUrl?.match(/t\.me\/([\w_]+)/)?.[1];
-  const items = [
-    { title: f.compat.title, body: f.compat.body, value: ["/v1/chat/completions", "/v1/responses", "/v1/messages"] },
-    { title: f.failover.title, body: f.failover.body, value: ["A  503", "B  200"] },
-    { title: f.stream.title, body: f.stream.body, value: ['"stream": true'] },
-    { title: f.qris.title, body: f.qris.body, value: ["QRIS"] },
-    { title: f.telegram.title, body: f.telegram.body, value: [handle === undefined ? "Telegram" : `@${handle}`] },
-    { title: f.tools.title, body: f.tools.body, value: ["Claude Code", "Cline", "OpenCode"] },
+  const items: ReadonlyArray<{ readonly title: string; readonly body: string; readonly icon: ReactNode; readonly tone: string; readonly value: readonly string[]; readonly struck?: number }> = [
+    { title: f.compat.title, body: f.compat.body, icon: <Cpu size={18} aria-hidden="true" />, tone: "blue", value: ["/v1/chat/completions", "/v1/responses", "/v1/messages"] },
+    { title: f.failover.title, body: f.failover.body, icon: <GitBranch size={18} aria-hidden="true" />, tone: "teal", value: ["A · 503", "B · 200"], struck: 0 },
+    { title: f.stream.title, body: f.stream.body, icon: <Zap size={18} aria-hidden="true" />, tone: "sun", value: ['"stream": true'] },
+    { title: f.qris.title, body: f.qris.body, icon: <QrCode size={18} aria-hidden="true" />, tone: "ember", value: ["QRIS"] },
+    { title: f.telegram.title, body: f.telegram.body, icon: <Send size={18} aria-hidden="true" />, tone: "sky", value: [handle === undefined ? "Telegram" : `@${handle}`] },
+    { title: f.tools.title, body: f.tools.body, icon: <Terminal size={18} aria-hidden="true" />, tone: "violet", value: ["Claude Code", "Cline", "OpenCode"] },
   ];
   return (
     <section className="section" id="fitur">
-      <div className="section-head"><h2>{f.title}</h2><p className="lede">{f.body}</p></div>
-      <ol className="items" data-reveal="">
+      <header className="section-head">
+        <span className="kicker">{t.kicker.features}</span>
+        <h2>{f.title}</h2>
+        <p className="lede">{f.body}</p>
+      </header>
+      <ul className="features">
         {items.map((item, index) => (
-          <li key={item.title} className="item" style={{ "--i": index } as CSSProperties}>
+          <li key={item.title} className="feature" data-reveal="" style={{ "--i": index } as CSSProperties}>
+            <span className={`feature-icon tone-${item.tone}`}>{item.icon}</span>
             <h3>{item.title}</h3>
             <p>{item.body}</p>
-            <span className="item-value">
-              {item.value.map((value, row) => (
-                <code key={value} className={index === 1 && row === 0 ? "is-struck" : undefined}>{value}</code>
-              ))}
+            <span className="feature-values">
+              {item.value.map((value, row) => <code key={value} className={item.struck === row ? "is-struck" : undefined}>{value}</code>)}
             </span>
           </li>
         ))}
-      </ol>
+      </ul>
     </section>
   );
 }
 
-function CatalogReceipt({ t, state, retry }: { readonly t: LandingCopy; readonly state: CatalogState; readonly retry: () => void }) {
+/** A stable hue per provider name, so the same provider keeps its colour across visits. */
+function providerHue(provider: string): number {
+  let hash = 7;
+  for (const char of provider) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return hash;
+}
+
+function Catalog({ t, state, retry }: { readonly t: LandingCopy; readonly state: CatalogState; readonly retry: () => void }) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const { copied, copy } = useCopy();
@@ -387,41 +442,50 @@ function CatalogReceipt({ t, state, retry }: { readonly t: LandingCopy; readonly
     if (needle === "") return entries;
     return entries.filter((entry) => `${entry.id} ${entry.provider} ${entry.name ?? ""}`.toLowerCase().includes(needle));
   }, [entries, query]);
-  const visible = expanded || query.trim() !== "" ? filtered : filtered.slice(0, COLLAPSED_ROWS);
+  const visible = expanded || query.trim() !== "" ? filtered : filtered.slice(0, COLLAPSED_MODELS);
 
   return (
-    <section className="section section-catalog" id="model">
-      <div className="catalog" data-reveal="">
-        <div className="catalog-copy">
-          <h2>{t.catalog.title}</h2>
-          <p className="lede">{t.catalog.body}</p>
-          <label className="search">
-            <Search size={16} aria-hidden="true" />
-            <span className="sr-only">{t.catalog.search}</span>
-            <input type="search" value={query} placeholder={t.catalog.search} onChange={(event) => setQuery(event.target.value)} />
-          </label>
-        </div>
-        <div className="paper paper-list">
-          <div className="list-head" aria-hidden="true"><span>MODEL ID</span><span>{t.catalog.context.toUpperCase()}</span></div>
-          {state.status === "loading" && <p className="list-state" role="status">{t.catalog.loading}</p>}
+    <section className="section section-framed" id="model">
+      <Field tone="lagoon">
+        <div className="pane" data-lg="" data-lg-band="18" data-lg-strength="22">
+          <div className="pane-head">
+            <div>
+              <span className="kicker"><span className="live-dot" aria-hidden="true" />{t.kicker.catalog}</span>
+              <h2>{t.catalog.title}</h2>
+              <p className="lede">{t.catalog.body}</p>
+            </div>
+            <label className="search">
+              <Search size={16} aria-hidden="true" />
+              <span className="sr-only">{t.catalog.search}</span>
+              <input type="search" value={query} placeholder={t.catalog.search} onChange={(event) => setQuery(event.target.value)} />
+            </label>
+          </div>
+          {state.status === "loading" && (
+            <ul className="models" aria-busy="true" aria-label={t.catalog.loading}>
+              {[0, 1, 2].map((index) => <li key={index} className="model is-skeleton" />)}
+            </ul>
+          )}
           {state.status === "error" && (
-            <div className="list-state" role="alert">
+            <div className="pane-state" role="alert">
               <p>{t.catalog.error}</p>
-              <button type="button" className="btn btn-paper btn-small" onClick={retry}>{t.catalog.retry}</button>
+              <button type="button" className="btn btn-line btn-small" onClick={retry}>{t.catalog.retry}</button>
             </div>
           )}
-          {state.status === "ready" && entries.length === 0 && <p className="list-state">{t.catalog.empty}</p>}
-          {state.status === "ready" && entries.length > 0 && filtered.length === 0 && <p className="list-state">{t.catalog.noMatch}</p>}
+          {state.status === "ready" && entries.length === 0 && <p className="pane-state">{t.catalog.empty}</p>}
+          {state.status === "ready" && entries.length > 0 && filtered.length === 0 && <p className="pane-state">{t.catalog.noMatch}</p>}
           {visible.length > 0 && (
-            <ul className="list-rows">
+            <ul className="models">
               {visible.map((entry) => (
-                <li key={entry.id}>
-                  <button type="button" className="list-row" onClick={() => copy(entry.id, entry.id)} title={t.catalog.copyHint}>
-                    <span className="list-id">{entry.id}</span>
-                    <i aria-hidden="true" />
-                    {entry.contextTokens !== null && <span className="list-meta">{formatContext(entry.contextTokens)} {t.catalog.context}</span>}
-                    <span className="list-copy" aria-live="polite">
-                      {copied === entry.id ? <><Check size={14} aria-hidden="true" />{t.catalog.copied}</> : <Copy size={14} aria-label={t.catalog.copyHint} />}
+                <li key={`${entry.provider}/${entry.id}`}>
+                  <button type="button" className="model" onClick={() => copy(entry.id, entry.id)} title={t.catalog.copyHint} style={{ "--hue": providerHue(entry.provider) } as CSSProperties}>
+                    <span className="model-top">
+                      <span className="model-glyph" aria-hidden="true" />
+                      <span className="model-provider">{entry.provider}</span>
+                      {entry.contextTokens !== null && <span className="model-ctx">{formatContext(entry.contextTokens)} {t.catalog.context}</span>}
+                    </span>
+                    <strong className="model-id">{entry.id}</strong>
+                    <span className="model-copy" aria-live="polite">
+                      {copied === entry.id ? <><Check size={13} aria-hidden="true" />{t.catalog.copied}</> : <><Copy size={13} aria-hidden="true" />{t.stage.copy} ID</>}
                     </span>
                   </button>
                 </li>
@@ -429,46 +493,68 @@ function CatalogReceipt({ t, state, retry }: { readonly t: LandingCopy; readonly
             </ul>
           )}
           {state.status === "ready" && entries.length > 0 && (
-            <div className="list-foot">
+            <div className="pane-foot">
               <span>{t.catalog.count(visible.length, entries.length)}</span>
-              {!expanded && query.trim() === "" && entries.length > COLLAPSED_ROWS
-                ? <button type="button" className="link-button" onClick={() => setExpanded(true)}>{t.catalog.showAll(entries.length)}</button>
-                : <span>{t.catalog.copyHint}</span>}
+              {!expanded && query.trim() === "" && entries.length > COLLAPSED_MODELS && (
+                <button type="button" className="link-button" onClick={() => setExpanded(true)}>{t.catalog.showAll(entries.length)} <ArrowRight size={13} aria-hidden="true" /></button>
+              )}
             </div>
           )}
         </div>
-      </div>
+      </Field>
     </section>
   );
 }
 
 function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly store: PublicStore; readonly perToken: boolean }) {
+  const longest = Math.max(1, ...store.packages.map((plan) => plan.activeDays));
   return (
-    <section className="section" id="harga">
-      <div className="section-head"><h2>{perToken ? t.pricing.title : t.pricing.titleUnlimited}</h2><p className="lede">{t.pricing.body}</p></div>
-      <div className="rail" aria-hidden="true"><span /></div>
-      <div className="slips" data-reveal="">
-        {store.packages.map((plan, index) => (
-          <article key={plan.id} className={plan.recommended ? "paper slip is-recommended" : "paper slip"} style={{ "--i": index, "--days": plan.activeDays } as CSSProperties}>
-            <header className="slip-head">
-              <h3>{plan.name}</h3>
-              {plan.recommended && <span className="stamp">{t.pricing.recommended}</span>}
-            </header>
-            <p className="slip-price">{formatIdr(plan.priceIdr)}</p>
-            <dl className="slip-rows">
-              <div><dt>{t.pricing.quota}</dt><dd>{plan.kind === "token" && typeof plan.tokenQuota === "number" ? t.pricing.tokenBalance(formatTokenAmount(plan.tokenQuota)) : typeof plan.fairUseDailyTokens === "number" ? t.pricing.fairUse(formatTokenAmount(plan.fairUseDailyTokens)) : t.pricing.tokens}</dd></div>
-              <div><dt>{t.pricing.active}</dt><dd>{plan.activeDays} {t.pricing.days}</dd></div>
-              <div><dt>{t.pricing.parallel}</dt><dd>{plan.parallelRequests}</dd></div>
-            </dl>
-            <div className="days" aria-hidden="true">
-              <span className="days-ruler" />
-              <span className="days-label">{plan.activeDays} {t.pricing.days}</span>
+    <section className="section section-framed" id="harga">
+      <Field tone="ember">
+        <div className="pane" data-lg="" data-lg-band="18" data-lg-strength="22">
+          <div className="pane-head">
+            <div>
+              <span className="kicker">{t.kicker.pricing}</span>
+              <h2>{perToken ? t.pricing.title : t.pricing.titleUnlimited}</h2>
+              <p className="lede">{t.pricing.body}</p>
             </div>
-            <BuyButton t={t} botUrl={store.botUrl} packageId={plan.id} outline={!plan.recommended} />
-          </article>
-        ))}
-      </div>
-      <p className="fineprint">{perToken ? t.pricing.note : t.pricing.noteUnlimited}{store.botUrl === null ? ` ${t.pricing.unset}` : ""}</p>
+          </div>
+          <div className="plans">
+            {store.packages.length === 0 && [0, 1, 2].map((index) => <div key={index} className="plan is-skeleton" />)}
+            {store.packages.map((plan, index) => (
+              <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-reveal="" style={{ "--i": index } as CSSProperties}>
+                <header className="plan-head">
+                  <h3>{plan.name}</h3>
+                  {plan.recommended && <span className="badge"><Sparkles size={12} aria-hidden="true" />{t.pricing.recommended}</span>}
+                </header>
+                <p className="plan-days">{plan.activeDays} {t.pricing.days}</p>
+                <p className="plan-price">{formatIdr(plan.priceIdr)}</p>
+                <span className="plan-meter" aria-hidden="true"><i style={{ width: `${Math.max(8, Math.round((plan.activeDays / longest) * 100))}%` }} /></span>
+                <ul className="plan-rows">
+                  <li><Check size={14} aria-hidden="true" />{plan.kind === "token" && typeof plan.tokenQuota === "number" ? t.pricing.tokenBalance(formatTokenAmount(plan.tokenQuota)) : typeof plan.fairUseDailyTokens === "number" ? t.pricing.fairUse(formatTokenAmount(plan.fairUseDailyTokens)) : `${t.pricing.quota}: ${t.pricing.tokens}`}</li>
+                  <li><Check size={14} aria-hidden="true" />{t.pricing.active} {plan.activeDays} {t.pricing.days}</li>
+                  <li><Check size={14} aria-hidden="true" />{t.pricing.parallel}: {plan.parallelRequests}</li>
+                </ul>
+                <BuyButton t={t} botUrl={store.botUrl} packageId={plan.id} variant={plan.recommended ? "ink" : "line"} />
+              </article>
+            ))}
+          </div>
+          <div className="steps" id="beli">
+            <span className="kicker">{t.kicker.buy}</span>
+            <h3 className="steps-title">{t.buy.title}</h3>
+            <ol>
+              {t.buy.steps.map((step, index) => (
+                <li key={step.title} className="step" data-reveal="" style={{ "--i": index } as CSSProperties}>
+                  <span className="step-no">0{index + 1}</span>
+                  <h4>{step.title}</h4>
+                  <p>{step.body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <p className="note">{perToken ? t.pricing.note : t.pricing.noteUnlimited}{store.botUrl === null ? ` ${t.pricing.unset}` : ""}</p>
+        </div>
+      </Field>
     </section>
   );
 }
@@ -505,46 +591,11 @@ console.log(reply.choices[0].message.content);`,
   };
 }
 
-/** Types a block of code out once it scrolls into view; the whole text stays readable to assistive tech. */
-function TypedCode({ text }: { readonly text: string }) {
-  const ref = useRef<HTMLPreElement | null>(null);
-  const [shown, setShown] = useState(text.length);
-  useEffect(() => {
-    const node = ref.current;
-    if (node === null || typeof IntersectionObserver !== "function" || prefersReducedMotion()) return;
-    setShown(0);
-    let timer = 0;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      let count = 0;
-      const step = (): void => {
-        count = Math.min(text.length, count + 2);
-        setShown(count);
-        if (count < text.length) timer = window.setTimeout(step, 22);
-      };
-      step();
-    }, { threshold: 0.5 });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-    };
-  }, [text]);
-  return (
-    <pre ref={ref} tabIndex={0} aria-label={text}>
-      <code aria-hidden="true">{text.slice(0, shown)}<span className={shown < text.length ? "caret is-typing" : "caret"} /></code>
-    </pre>
-  );
-}
-
 function Guide({ t }: { readonly t: LandingCopy }) {
   const [tab, setTab] = useState<CodeTab>("curl");
   const { copied, copy } = useCopy();
-  const origin = window.location.origin;
-  const baseUrl = `${origin}/v1`;
+  const baseUrl = `${window.location.origin}/v1`;
   const samples = codeSamples(baseUrl, t.guide.prompt);
-  const claude = `export ANTHROPIC_BASE_URL="${origin}"\nexport ANTHROPIC_AUTH_TOKEN="YOUR_API_KEY"\nclaude`;
   const endpoints = [
     { label: t.guide.baseUrl, value: baseUrl, copyable: true },
     { label: t.guide.openai, value: "POST /v1/chat/completions", copyable: false },
@@ -554,8 +605,12 @@ function Guide({ t }: { readonly t: LandingCopy }) {
 
   return (
     <section className="section" id="panduan">
-      <div className="section-head"><h2>{t.guide.title}</h2><p className="lede">{t.guide.body}</p></div>
-      <div className="guide">
+      <header className="section-head">
+        <span className="kicker">{t.kicker.guide}</span>
+        <h2>{t.guide.title}</h2>
+        <p className="lede">{t.guide.body}</p>
+      </header>
+      <div className="guide" data-reveal="">
         <div className="terminal">
           <div className="terminal-bar">
             <div role="tablist" aria-label={t.nav.guide} className="tabs">
@@ -565,21 +620,23 @@ function Guide({ t }: { readonly t: LandingCopy }) {
                 </button>
               ))}
             </div>
-            <button type="button" className="link-button" onClick={() => copy("sample", samples[tab])}>
-              {copied === "sample" ? t.guide.copied : t.guide.copy}
+            <button type="button" className="chip-button chip-dark" onClick={() => copy("sample", samples[tab])}>
+              {copied === "sample" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+              <span>{copied === "sample" ? t.guide.copied : t.guide.copy}</span>
             </button>
           </div>
           <pre tabIndex={0}><code>{samples[tab]}</code></pre>
         </div>
-        <dl className="paper endpoints">
+        <dl className="endpoints">
           {endpoints.map((endpoint) => (
             <div key={endpoint.label}>
               <dt>{endpoint.label}</dt>
               <dd>
                 <code>{endpoint.value}</code>
                 {endpoint.copyable && (
-                  <button type="button" className="link-button" onClick={() => copy("base", endpoint.value)}>
-                    {copied === "base" ? t.guide.copied : t.guide.copy}
+                  <button type="button" className="chip-button" onClick={() => copy("base", endpoint.value)}>
+                    {copied === "base" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    <span>{copied === "base" ? t.guide.copied : t.guide.copy}</span>
                   </button>
                 )}
               </dd>
@@ -587,42 +644,29 @@ function Guide({ t }: { readonly t: LandingCopy }) {
           ))}
         </dl>
       </div>
-      <div className="claude">
-        <div>
-          <h3>{t.guide.claudeTitle}</h3>
-          <p>{t.guide.claudeBody}</p>
-        </div>
-        <div className="terminal">
-          <div className="terminal-bar">
-            <span className="terminal-name">claude</span>
-            <button type="button" className="link-button" onClick={() => copy("claude", claude)}>
-              {copied === "claude" ? t.guide.copied : t.guide.copy}
-            </button>
-          </div>
-          <TypedCode text={claude} />
-        </div>
-      </div>
     </section>
   );
 }
 
 /**
- * The public sales page as a till: a request receipt printing in the hero, an itemized feature
- * list, the live catalog printed on paper, package slips whose length follows their active days,
- * tear-off checkout coupons, the integration guide, and FAQ.
+ * The public sales page. An editorial page where the product sits on drifting colour fields
+ * under sharp liquid glass: a working quickstart in the hero (agent picker, exact config, a
+ * request rerouting), the live catalog, packages from the store, the integration guide and FAQ.
  *
  * @returns The full landing page.
  */
 export function LandingPage() {
   const [lang, setLang] = useState<Lang>(() => (readStored("omop.lang") === "en" ? "en" : "id"));
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === "light" ? "light" : "dark"));
+  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"));
   const [menuOpen, setMenuOpen] = useState(false);
   const root = useRef<HTMLDivElement | null>(null);
   const t = COPY[lang];
   const store = useStore();
   const catalog = useCatalog();
-  const cheapest = store.packages[0];
+  const cheapest = store.packages.reduce<StorePackage | undefined>((low, plan) => (low === undefined || plan.priceIdr < low.priceIdr ? plan : low), undefined);
+  const maxParallel = store.packages.reduce((high, plan) => Math.max(high, plan.parallelRequests), 0);
   const perToken = store.packages.some((plan) => plan.kind === "token");
+  const liveCount = catalog.state.status === "ready" ? catalog.state.entries.length : null;
   const liveModel = catalog.state.status === "ready" ? catalog.state.entries[0]?.id : undefined;
   useLandingMotion(root);
 
@@ -633,37 +677,48 @@ export function LandingPage() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", theme === "dark" ? "#050505" : "#e7e7ea");
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", theme === "dark" ? "#0a0b0f" : "#f4f3ee");
   }, [theme]);
 
-  const navItems = [
+  const navItems: ReadonlyArray<{ readonly href: string; readonly label: string; readonly count?: number | null }> = [
     { href: "#fitur", label: lang === "id" ? "Fitur" : "Features" },
-    { href: "#model", label: t.nav.models },
+    { href: "#model", label: t.nav.models, count: liveCount },
     { href: "#harga", label: t.nav.pricing },
     { href: "#panduan", label: t.nav.guide },
     { href: "#faq", label: t.nav.faq },
   ];
+  const spec = [
+    cheapest === undefined ? null : t.spec.from(formatIdr(cheapest.priceIdr)),
+    maxParallel > 0 ? t.spec.parallel(maxParallel) : null,
+    t.spec.qris,
+    t.spec.telegram,
+  ].filter((item): item is string => item !== null);
 
   return (
     <div className="landing" ref={root}>
       <a className="skip-link" href="#konten">{t.a11y.skip}</a>
       <header className="site-header">
-        <div className="bar" data-lg="" data-lg-band="16" data-lg-strength="26">
+        <div className="bar">
           <a href="#konten" className="brand" aria-label="Oh My Router">
-            <RouterMark size={28} />
+            <RouterMark size={26} />
             <strong>Oh My Router</strong>
           </a>
-          <nav className={menuOpen ? "site-nav is-open" : "site-nav"}>
-            {navItems.map((item) => <a key={item.href} href={item.href} onClick={() => setMenuOpen(false)}>{item.label}</a>)}
+          <nav className={menuOpen ? "site-nav is-open" : "site-nav"} data-lg="" data-lg-band="12" data-lg-strength="18">
+            {navItems.map((item) => (
+              <a key={item.href} href={item.href} onClick={() => setMenuOpen(false)}>
+                {item.label}
+                {typeof item.count === "number" && <span className="nav-count">{item.count}</span>}
+              </a>
+            ))}
             {store.consoleLink === true && <a href="/console/login">{t.nav.console}</a>}
           </nav>
           <div className="site-actions">
             <button type="button" className="tool" aria-label={t.a11y.lang} onClick={() => setLang(lang === "id" ? "en" : "id")}>
-              <Languages size={16} aria-hidden="true" />
+              <Languages size={15} aria-hidden="true" />
               <span>{lang === "id" ? "ID" : "EN"}</span>
             </button>
             <button type="button" className="tool" aria-label={theme === "dark" ? t.a11y.toLight : t.a11y.toDark} onClick={() => { const next = theme === "dark" ? "light" : "dark"; writeStored("omop.theme", next); setTheme(next); }}>
-              {theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+              {theme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
             </button>
             <BuyButton t={t} botUrl={store.botUrl} label="Telegram" extraClass="header-cta" />
             <button type="button" className="tool menu-toggle" aria-label={t.a11y.menu} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
@@ -675,89 +730,115 @@ export function LandingPage() {
 
       <main id="konten">
         <section className="hero">
-          <div className="hero-copy">
-            <h1>
-              <span className="hero-line">{t.heroTitle[0]}</span>
-              <span className="hero-line hero-line-2">{t.heroTitle[1]}</span>
-            </h1>
-            <p className="hero-body">{t.heroBody}</p>
-            <div className="hero-actions">
-              <BuyButton t={t} botUrl={store.botUrl} />
-              <a className="btn btn-line" href="#panduan"><span>{t.heroGuide}</span><ArrowRight size={15} aria-hidden="true" /></a>
-            </div>
-            {cheapest !== undefined && <p className="hero-price">{t.heroPrice(formatIdr(cheapest.priceIdr), perToken)}</p>}
+          <a className="live-pill" href="#model">
+            <span className="live-dot" aria-hidden="true" />
+            <span className="live-tag">LIVE</span>
+            <span>{liveCount === null ? t.footer.status : t.live(liveCount)}</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </a>
+          <h1 className="hero-title">
+            <span className="hero-line">{t.heroTitle[0]}</span>
+            <span className="hero-line"><AccentLine parts={t.heroAccent} /></span>
+          </h1>
+          <p className="hero-for">
+            <span>{t.heroFor}</span>
+            {AGENTS.map((agent) => (
+              <span key={agent.id} className="tool-chip"><span className={`agent-icon agent-${agent.id}`}>{agent.icon}</span>{agent.name}</span>
+            ))}
+          </p>
+          <p className="hero-lead">{t.heroLead}</p>
+          <div className="hero-actions">
+            <BuyButton t={t} botUrl={store.botUrl} />
+            <a className="btn btn-glass" href="#model"><span>{t.heroModels}</span><ArrowRight size={15} aria-hidden="true" /></a>
           </div>
-          <ReceiptPrinter t={t} model={liveModel ?? "MODEL_ID"} unlimited={store.packages.length > 0 && !perToken} />
+          <p className="hero-spec">{spec.map((item, index) => <span key={item}>{index > 0 && <i aria-hidden="true">·</i>}{item}</span>)}</p>
         </section>
 
-        <section className="tools" aria-label={t.visual.marquee}>
-          <span className="tools-label">{t.receipt.tools}</span>
-          <ul>{TOOLS.map((tool) => <li key={tool}>{tool}</li>)}</ul>
+        <section className="stage" aria-label="Quickstart">
+          <Field tone="sky" className="frame-hero">
+            <Quickstart t={t} model={liveModel ?? "MODEL_ID"} />
+          </Field>
+          <div className="works">
+            <span>{t.stage.works}</span>
+            <ul>{TOOLS.map((tool) => <li key={tool}>{tool}</li>)}</ul>
+          </div>
         </section>
 
-        <Itemization t={t} botUrl={store.botUrl} />
+        <section className="statement" data-reveal="">
+          <p>
+            <span className="glyph tone-blue"><KeyRound size={22} aria-hidden="true" /></span>
+            {t.statement[0]}{" "}
+            <span className="glyph tone-ember"><QrCode size={22} aria-hidden="true" /></span>
+            {t.statement[1]}{" "}
+            <span className="glyph tone-sky"><Send size={22} aria-hidden="true" /></span>
+            {t.statement[2]}{" "}
+            <span className="glyph tone-teal"><ShieldCheck size={22} aria-hidden="true" /></span>
+            <span className="statement-soft">{t.statement[3]}</span>
+          </p>
+        </section>
 
-        <CatalogReceipt t={t} state={catalog.state} retry={catalog.retry} />
+        <Features t={t} botUrl={store.botUrl} />
+
+        <Catalog t={t} state={catalog.state} retry={catalog.retry} />
 
         <Pricing t={t} store={store} perToken={perToken} />
-
-        <section className="section" id="beli">
-          <div className="section-head"><h2>{t.buy.title}</h2><p className="lede">{t.buy.body}</p></div>
-          <ol className="coupons" data-reveal="">
-            {t.buy.steps.map((step, index) => (
-              <li key={step.title} className="paper coupon" style={{ "--i": index } as CSSProperties}>
-                <h3><span className="coupon-no">{index + 1}</span>{step.title}</h3>
-                <p>{step.body}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
 
         <Guide t={t} />
 
         <section className="section" id="faq">
-          <div className="section-head"><h2>{t.faq.title}</h2></div>
+          <header className="section-head">
+            <span className="kicker">{t.kicker.faq}</span>
+            <h2>{t.faq.title}</h2>
+          </header>
           <div className="faq">
             <div className="faq-list">
-              {t.faq.items.map((item) => (
-                <details key={item.q}>
+              {t.faq.items.map((item, index) => (
+                <details key={item.q} open={index === 0}>
                   <summary>{item.q}</summary>
                   <p>{item.a}</p>
                 </details>
               ))}
             </div>
-            <div className="paper errors">
+            <aside className="errors">
               <h3>{t.faq.errorsTitle}</h3>
               <dl>
                 {t.faq.errors.map((item) => (
                   <div key={item.code}><dt>{item.code}</dt><dd>{item.text}</dd></div>
                 ))}
               </dl>
-            </div>
+            </aside>
           </div>
         </section>
 
-        <section className="closing">
-          <div className="perforation" aria-hidden="true"><span>{t.receipt.perforation}</span></div>
-          <h2>{t.closing.title}</h2>
+        <section className="closing" data-reveal="">
+          <h2><AccentLine parts={t.closingAccent} /></h2>
           <p>{t.closing.body}</p>
-          <BuyButton t={t} botUrl={store.botUrl} />
-          <div className="closing-end" aria-hidden="true">
-            <Barcode className="barcode-wide" />
-            <span>{t.receipt.thanks}</span>
+          <div className="hero-actions">
+            <BuyButton t={t} botUrl={store.botUrl} />
+            <a className="btn btn-glass" href="#panduan"><span>{t.heroGuide}</span><ArrowUpRight size={15} aria-hidden="true" /></a>
           </div>
         </section>
       </main>
 
       <footer className="site-footer">
-        <div className="brand">
-          <RouterMark size={22} />
-          <strong>Oh My Router</strong>
+        <div className="footer-brand">
+          <span className="brand"><RouterMark size={22} /><strong>Oh My Router</strong></span>
+          <p>{t.footer.tagline}</p>
+          <p className={liveCount === null ? "status" : "status is-up"}><span className="live-dot" aria-hidden="true" />{liveCount === null ? t.footer.statusDown : t.footer.status}</p>
         </div>
-        <p>{t.footer.tagline}</p>
-        <p className="footer-rights">© {new Date().getFullYear()} {t.footer.rights}</p>
+        <nav className="footer-col" aria-label={t.footer.product}>
+          <h4>{t.footer.product}</h4>
+          {navItems.map((item) => <a key={item.href} href={item.href}>{item.label}</a>)}
+        </nav>
+        <nav className="footer-col" aria-label={t.footer.start}>
+          <h4>{t.footer.start}</h4>
+          {store.botUrl !== null && <a href={store.botUrl} target="_blank" rel="noreferrer">{t.buyTelegram} <ArrowUpRight size={12} aria-hidden="true" /></a>}
+          <a href="#beli">{t.nav.buy}</a>
+          <a href="/llms.txt">llms.txt</a>
+          {store.consoleLink === true && <a href="/console/login">{t.nav.console}</a>}
+        </nav>
+        <p className="footer-rights">© {new Date().getFullYear()} {t.footer.rights} · OpenAI &amp; Anthropic compatible</p>
       </footer>
     </div>
   );
 }
-

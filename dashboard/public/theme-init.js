@@ -7,7 +7,7 @@
     theme = null;
   }
   if (theme !== "light" && theme !== "dark") {
-    theme = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    theme = "light";
   }
   document.documentElement.dataset.theme = theme;
 })();

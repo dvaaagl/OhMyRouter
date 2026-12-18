@@ -65,8 +65,8 @@ describe("LandingPage", () => {
     mockCatalog(okCatalog([]));
     render(<LandingPage />);
     expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
-    // The hero receipt prints the token line too, so read the package slip itself.
-    expect(within(document.getElementById("harga") as HTMLElement).getByText("Unlimited")).toBeInTheDocument();
+    // The quota row of the package card names the unlimited token allowance.
+    expect(within(document.getElementById("harga") as HTMLElement).getByText(/Token: Unlimited/)).toBeInTheDocument();
     const links = await screen.findAllByRole("link", { name: "Beli via Telegram" });
     expect(links.map((link) => link.getAttribute("href"))).toContain("https://t.me/test_bot?start=buy_reguler");
   });
