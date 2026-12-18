@@ -34,6 +34,30 @@ export function useLandingMotion(rootRef: RefObject<HTMLElement | null>): void {
 
     cleanups.push(mountLiquidGlass(node));
 
+    // A soft light follows the pointer across `[data-sheen]` surfaces, like a lamp moving over glass.
+    if (window.matchMedia?.("(pointer: fine)").matches === true && !reducedMotion()) {
+      let frame = 0;
+      let last: { readonly target: HTMLElement; readonly x: number; readonly y: number } | null = null;
+      const paint = (): void => {
+        frame = 0;
+        if (last === null) return;
+        const box = last.target.getBoundingClientRect();
+        last.target.style.setProperty("--mx", `${Math.round(last.x - box.left)}px`);
+        last.target.style.setProperty("--my", `${Math.round(last.y - box.top)}px`);
+      };
+      const onMove = (event: PointerEvent): void => {
+        const target = (event.target as Element | null)?.closest?.<HTMLElement>("[data-sheen]") ?? null;
+        if (target === null) return;
+        last = { target, x: event.clientX, y: event.clientY };
+        if (frame === 0) frame = window.requestAnimationFrame(paint);
+      };
+      node.addEventListener("pointermove", onMove, { passive: true });
+      cleanups.push(() => {
+        node.removeEventListener("pointermove", onMove);
+        window.cancelAnimationFrame(frame);
+      });
+    }
+
     // Without IntersectionObserver nothing could reveal, so the page stays static and fully visible.
     if (!reducedMotion() && typeof IntersectionObserver === "function") {
       html.classList.add("js-motion");

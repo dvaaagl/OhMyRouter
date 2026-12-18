@@ -1691,3 +1691,329 @@ html.js-motion [data-reveal].in {
     backdrop-filter: none;
   }
 }
+
+/* ——— Round two: bento, scroll-linked depth, pointer light ——— */
+
+/* Pointer light: a soft radial highlight that follows the cursor over glass and cards. */
+[data-sheen] {
+  position: relative;
+}
+[data-sheen]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.5), transparent 42%);
+  mix-blend-mode: soft-light;
+  transition: opacity 0.35s var(--ease);
+  z-index: 2;
+}
+[data-sheen]:hover::after {
+  opacity: 1;
+}
+.feature[data-sheen]::after,
+.plan[data-sheen]::after {
+  background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--blue) 10%, transparent), transparent 55%);
+  mix-blend-mode: normal;
+}
+.plan.is-recommended[data-sheen]::after {
+  background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.14), transparent 55%);
+}
+
+/* The quickstart window lies back and stands up as it scrolls into view (Chromium, Safari 26). */
+@supports (animation-timeline: view()) {
+  .stage .frame-hero {
+    perspective: 1800px;
+  }
+  .stage .win {
+    transform-origin: 50% 0%;
+    animation: stand-up linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 38%;
+  }
+}
+@keyframes stand-up {
+  from { transform: rotateX(18deg) scale(0.93) translateY(30px); opacity: 0.55; }
+  to { transform: none; opacity: 1; }
+}
+
+/* Statement: the sentence lights up word by word once revealed. */
+html.js-motion .statement[data-reveal] {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+html.js-motion .statement .w {
+  opacity: 0.14;
+  transition: opacity 0.6s var(--ease) calc(var(--w, 0) * 55ms);
+}
+html.js-motion .statement.in .w {
+  opacity: 1;
+}
+
+/* Bento */
+.bento {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+}
+.span-2 { grid-column: span 2; }
+.span-3 { grid-column: span 3; }
+.span-6 { grid-column: span 6; }
+.bento .feature {
+  overflow: hidden;
+}
+.viz {
+  margin-top: auto;
+  padding-top: 14px;
+}
+.viz-endpoints {
+  display: grid;
+  gap: 6px;
+}
+.endpoint-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font: 500 12.5px/1 var(--mono);
+}
+.endpoint-row b { color: var(--blue); }
+:root[data-theme="dark"] .endpoint-row b { color: #8d9bff; }
+.endpoint-row small { color: var(--ink-3); font-size: 11px; }
+.endpoint-row svg { color: var(--ok); }
+html.js-motion .feature .endpoint-row {
+  opacity: 0;
+  transform: translateX(-10px);
+  transition: opacity 0.5s var(--ease) calc(0.35s + var(--d) * 120ms), transform 0.5s var(--ease) calc(0.35s + var(--d) * 120ms);
+}
+html.js-motion .feature.in .endpoint-row {
+  opacity: 1;
+  transform: none;
+}
+.viz-lanes {
+  display: grid;
+  gap: 10px;
+}
+.lane {
+  display: grid;
+  grid-template-columns: 28px 1fr 40px;
+  align-items: center;
+  gap: 12px;
+  font: 600 12.5px/1 var(--mono);
+}
+.lane b {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.lane > i {
+  position: relative;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--line);
+  overflow: hidden;
+}
+.lane-down > i { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+.lane-down b,
+.lane-down code { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 2px; }
+.lane-up > i { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.lane-up code { color: var(--ok); }
+.lane-idle { opacity: 0.45; }
+.lane-up em {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--ok), transparent);
+  animation: packet 1.6s var(--ease) infinite;
+}
+.viz-stream {
+  min-height: 92px;
+}
+.stream-line {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--code);
+  color: var(--code-ink);
+  font: 500 13px/1.6 var(--mono);
+  min-height: 92px;
+}
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--teal);
+  animation: blink 1s steps(1) infinite;
+}
+.caret.is-typing {
+  animation: none;
+}
+.viz-qr {
+  position: relative;
+  width: 112px;
+  aspect-ratio: 1;
+  padding: 10px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.viz-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: #0c0d10;
+}
+.qr-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26%;
+  top: -26%;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ember) 45%, transparent), transparent);
+  border-bottom: 2px solid var(--ember);
+  animation: scan 2.6s ease-in-out infinite;
+}
+.viz-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.bubble {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 14px 4px;
+  background: color-mix(in srgb, var(--sky) 14%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--sky) 30%, transparent);
+  font-size: 13.5px;
+}
+.bubble svg { color: var(--ok); }
+.bubble code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--code);
+  color: var(--code-ink);
+  font-size: 11.5px;
+}
+.viz-chat small {
+  font: 500 11.5px/1 var(--mono);
+  color: var(--ink-3);
+}
+html.js-motion .feature .bubble {
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+  transform-origin: 0 100%;
+  transition: opacity 0.45s var(--spring) 0.4s, transform 0.45s var(--spring) 0.4s;
+}
+html.js-motion .feature .bubble + .bubble {
+  transition-delay: 0.9s;
+}
+html.js-motion .feature.in .bubble {
+  opacity: 1;
+  transform: none;
+}
+.feature-tools {
+  flex-direction: row;
+  align-items: center;
+  gap: 28px;
+}
+.tools-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex: 0 0 min(400px, 42%);
+}
+.tools-copy .feature-icon {
+  flex: none;
+  margin: 0;
+}
+.tools-copy p {
+  margin-top: 6px;
+}
+.marquee {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.marquee-track {
+  display: flex;
+  gap: 10px;
+  width: max-content;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  animation: marquee 34s linear infinite;
+}
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+.marquee-track li {
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+
+@keyframes packet {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+@keyframes blink {
+  50% { opacity: 0; }
+}
+@keyframes scan {
+  0% { top: -26%; }
+  55%, 100% { top: 100%; }
+}
+@keyframes marquee {
+  to { transform: translateX(calc(-50% - 5px)); }
+}
+
+@media (max-width: 1020px) {
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .span-2, .span-3 { grid-column: span 1; }
+  .span-6 { grid-column: span 2; }
+}
+@media (max-width: 760px) {
+  .bento { grid-template-columns: 1fr; }
+  .span-2, .span-3, .span-6 { grid-column: span 1; }
+  .feature-tools { flex-direction: column; align-items: stretch; }
+  .tools-copy { flex-basis: auto; }
+  .endpoint-row small { display: none; }
+  .endpoint-row { grid-template-columns: 40px 1fr 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage .win { animation: none; }
+  .lane-up em,
+  .qr-scan,
+  .caret,
+  .marquee-track { animation: none; }
+  html.js-motion .statement .w { opacity: 1; transition: none; }
+}

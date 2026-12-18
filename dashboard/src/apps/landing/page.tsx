@@ -154,6 +154,18 @@ function AccentLine({ parts }: { readonly parts: { readonly before: string; read
   );
 }
 
+/** Splits a sentence into words that light up one after another when their block is revealed. */
+function Words({ text, from }: { readonly text: string; readonly from: number }) {
+  const words = text.split(" ");
+  return (
+    <>
+      {words.map((word, index) => (
+        <span key={`${word}-${index}`} className="w" style={{ "--w": from + index } as CSSProperties}>{word}{index < words.length - 1 ? " " : ""}</span>
+      ))}
+    </>
+  );
+}
+
 /** A slowly drifting colour field behind a glass pane. The field itself is decorative. */
 function Field({ tone, children, className }: { readonly tone: "sky" | "lagoon" | "ember"; readonly children: ReactNode; readonly className?: string }) {
   return (
@@ -350,7 +362,7 @@ function Quickstart({ t, model }: { readonly t: LandingCopy; readonly model: str
   const snippet = agent.snippet(origin, model, t.stage.settings);
 
   return (
-    <div className="win" data-lg="" data-lg-band="22" data-lg-strength="30">
+    <div className="win" data-sheen="" data-lg="" data-lg-band="22" data-lg-strength="30">
       <div className="win-bar">
         <span className="win-lights" aria-hidden="true"><i /><i /><i /></span>
         <span className="win-title">{host} <b>/</b> quickstart</span>
@@ -391,17 +403,68 @@ function Quickstart({ t, model }: { readonly t: LandingCopy; readonly model: str
   );
 }
 
+/** Deterministic QR-like pattern: three finder squares and seeded data cells. Decorative only. */
+const QR_CELLS = (() => {
+  const size = 21;
+  const cells: Array<{ readonly x: number; readonly y: number }> = [];
+  const finder = (x: number, y: number): boolean => {
+    for (const [fx, fy] of [[0, 0], [14, 0], [0, 14]] as const) {
+      const dx = x - fx;
+      const dy = y - fy;
+      if (dx >= 0 && dx < 7 && dy >= 0 && dy < 7) return dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
+    }
+    return false;
+  };
+  const inFinder = (x: number, y: number): boolean => (x < 8 && y < 8) || (x > 12 && y < 8) || (x < 8 && y > 12);
+  let seed = 29;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      seed = (seed * 9301 + 49297) % 233280;
+      if (inFinder(x, y) ? finder(x, y) : seed / 233280 > 0.52) cells.push({ x, y });
+    }
+  }
+  return cells;
+})();
+
+/** Types the streaming sample out while it is on screen, then starts over. Readable in full to assistive tech. */
+function StreamLine({ text }: { readonly text: string }) {
+  const node = useRef<HTMLParagraphElement | null>(null);
+  const [shown, setShown] = useState(text.length);
+  useEffect(() => {
+    const element = node.current;
+    if (element === null || typeof IntersectionObserver !== "function" || prefersReducedMotion()) return;
+    let visible = false;
+    let count = 0;
+    let timer = 0;
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.some((entry) => entry.isIntersecting);
+    });
+    observer.observe(element);
+    const tick = (): void => {
+      if (visible && document.visibilityState === "visible") {
+        count = count >= text.length + 40 ? 0 : count + 2;
+        setShown(Math.min(count, text.length));
+      }
+      timer = window.setTimeout(tick, 45);
+    };
+    setShown(0);
+    tick();
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [text]);
+  return (
+    <p className="stream-line" ref={node} aria-label={text}>
+      <span aria-hidden="true">{text.slice(0, shown)}</span>
+      <span className={shown < text.length ? "caret is-typing" : "caret"} aria-hidden="true" />
+    </p>
+  );
+}
+
 function Features({ t, botUrl }: { readonly t: LandingCopy; readonly botUrl: string | null }) {
   const f = t.features;
   const handle = botUrl?.match(/t\.me\/([\w_]+)/)?.[1];
-  const items: ReadonlyArray<{ readonly title: string; readonly body: string; readonly icon: ReactNode; readonly tone: string; readonly value: readonly string[]; readonly struck?: number }> = [
-    { title: f.compat.title, body: f.compat.body, icon: <Cpu size={18} aria-hidden="true" />, tone: "blue", value: ["/v1/chat/completions", "/v1/responses", "/v1/messages"] },
-    { title: f.failover.title, body: f.failover.body, icon: <GitBranch size={18} aria-hidden="true" />, tone: "teal", value: ["A · 503", "B · 200"], struck: 0 },
-    { title: f.stream.title, body: f.stream.body, icon: <Zap size={18} aria-hidden="true" />, tone: "sun", value: ['"stream": true'] },
-    { title: f.qris.title, body: f.qris.body, icon: <QrCode size={18} aria-hidden="true" />, tone: "ember", value: ["QRIS"] },
-    { title: f.telegram.title, body: f.telegram.body, icon: <Send size={18} aria-hidden="true" />, tone: "sky", value: [handle === undefined ? "Telegram" : `@${handle}`] },
-    { title: f.tools.title, body: f.tools.body, icon: <Terminal size={18} aria-hidden="true" />, tone: "violet", value: ["Claude Code", "Cline", "OpenCode"] },
-  ];
   return (
     <section className="section" id="fitur">
       <header className="section-head">
@@ -409,17 +472,70 @@ function Features({ t, botUrl }: { readonly t: LandingCopy; readonly botUrl: str
         <h2>{f.title}</h2>
         <p className="lede">{f.body}</p>
       </header>
-      <ul className="features">
-        {items.map((item, index) => (
-          <li key={item.title} className="feature" data-reveal="" style={{ "--i": index } as CSSProperties}>
-            <span className={`feature-icon tone-${item.tone}`}>{item.icon}</span>
-            <h3>{item.title}</h3>
-            <p>{item.body}</p>
-            <span className="feature-values">
-              {item.value.map((value, row) => <code key={value} className={item.struck === row ? "is-struck" : undefined}>{value}</code>)}
-            </span>
-          </li>
-        ))}
+      <ul className="bento">
+        <li className="feature span-3" data-reveal="" data-sheen="" style={{ "--i": 0 } as CSSProperties}>
+          <span className="feature-icon tone-blue"><Cpu size={18} aria-hidden="true" /></span>
+          <h3>{f.compat.title}</h3>
+          <p>{f.compat.body}</p>
+          <div className="viz viz-endpoints" aria-hidden="true">
+            {[["POST", "/v1/chat/completions", "OpenAI Chat"], ["POST", "/v1/responses", "OpenAI Responses"], ["POST", "/v1/messages", "Anthropic"]].map(([verb, path, wire], index) => (
+              <span key={path} className="endpoint-row" style={{ "--d": index } as CSSProperties}>
+                <b>{verb}</b><code>{path}</code><small>{wire}</small><Check size={13} />
+              </span>
+            ))}
+          </div>
+        </li>
+        <li className="feature span-3" data-reveal="" data-sheen="" style={{ "--i": 1 } as CSSProperties}>
+          <span className="feature-icon tone-teal"><GitBranch size={18} aria-hidden="true" /></span>
+          <h3>{f.failover.title}</h3>
+          <p>{f.failover.body}</p>
+          <div className="viz viz-lanes" aria-hidden="true">
+            <span className="lane lane-down"><b>A</b><i /><code>503</code></span>
+            <span className="lane lane-up"><b>B</b><i><em /></i><code>200</code></span>
+            <span className="lane lane-idle"><b>C</b><i /><code>—</code></span>
+          </div>
+        </li>
+        <li className="feature span-2" data-reveal="" data-sheen="" style={{ "--i": 2 } as CSSProperties}>
+          <span className="feature-icon tone-sun"><Zap size={18} aria-hidden="true" /></span>
+          <h3>{f.stream.title}</h3>
+          <p>{f.stream.body}</p>
+          <div className="viz viz-stream"><StreamLine text={f.stream.sample} /></div>
+        </li>
+        <li className="feature span-2" data-reveal="" data-sheen="" style={{ "--i": 3 } as CSSProperties}>
+          <span className="feature-icon tone-ember"><QrCode size={18} aria-hidden="true" /></span>
+          <h3>{f.qris.title}</h3>
+          <p>{f.qris.body}</p>
+          <div className="viz viz-qr" aria-hidden="true">
+            <svg viewBox="0 0 21 21" shapeRendering="crispEdges">
+              {QR_CELLS.map((cell) => <rect key={`${cell.x}-${cell.y}`} x={cell.x} y={cell.y} width="1" height="1" />)}
+            </svg>
+            <i className="qr-scan" />
+          </div>
+        </li>
+        <li className="feature span-2" data-reveal="" data-sheen="" style={{ "--i": 4 } as CSSProperties}>
+          <span className="feature-icon tone-sky"><Send size={18} aria-hidden="true" /></span>
+          <h3>{f.telegram.title}</h3>
+          <p>{f.telegram.body}</p>
+          <div className="viz viz-chat" aria-hidden="true">
+            <span className="bubble bubble-in"><Check size={12} />{f.telegram.paid}</span>
+            <span className="bubble bubble-in">{f.telegram.key}<code>omp-••••••••••••</code></span>
+            <small>{handle === undefined ? "Telegram" : `@${handle}`}</small>
+          </div>
+        </li>
+        <li className="feature span-6 feature-tools" data-reveal="" data-sheen="" style={{ "--i": 5 } as CSSProperties}>
+          <div className="tools-copy">
+            <span className="feature-icon tone-violet"><Terminal size={18} aria-hidden="true" /></span>
+            <div>
+              <h3>{f.tools.title}</h3>
+              <p>{f.tools.body}</p>
+            </div>
+          </div>
+          <div className="marquee" aria-label={f.tools.title}>
+            <ul className="marquee-track">
+              {[...TOOLS, ...TOOLS].map((tool, index) => <li key={`${tool}-${index}`} aria-hidden={index >= TOOLS.length ? "true" : undefined}>{tool}</li>)}
+            </ul>
+          </div>
+        </li>
       </ul>
     </section>
   );
@@ -447,7 +563,7 @@ function Catalog({ t, state, retry }: { readonly t: LandingCopy; readonly state:
   return (
     <section className="section section-framed" id="model">
       <Field tone="lagoon">
-        <div className="pane" data-lg="" data-lg-band="18" data-lg-strength="22">
+        <div className="pane" data-sheen="" data-lg="" data-lg-band="18" data-lg-strength="22">
           <div className="pane-head">
             <div>
               <span className="kicker"><span className="live-dot" aria-hidden="true" />{t.kicker.catalog}</span>
@@ -511,7 +627,7 @@ function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly sto
   return (
     <section className="section section-framed" id="harga">
       <Field tone="ember">
-        <div className="pane" data-lg="" data-lg-band="18" data-lg-strength="22">
+        <div className="pane" data-sheen="" data-lg="" data-lg-band="18" data-lg-strength="22">
           <div className="pane-head">
             <div>
               <span className="kicker">{t.kicker.pricing}</span>
@@ -522,7 +638,7 @@ function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly sto
           <div className="plans">
             {store.packages.length === 0 && [0, 1, 2].map((index) => <div key={index} className="plan is-skeleton" />)}
             {store.packages.map((plan, index) => (
-              <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-reveal="" style={{ "--i": index } as CSSProperties}>
+              <article key={plan.id} className={plan.recommended ? "plan is-recommended" : "plan"} data-reveal="" data-sheen="" style={{ "--i": index } as CSSProperties}>
                 <header className="plan-head">
                   <h3>{plan.name}</h3>
                   {plan.recommended && <span className="badge"><Sparkles size={12} aria-hidden="true" />{t.pricing.recommended}</span>}
@@ -767,13 +883,13 @@ export function LandingPage() {
         <section className="statement" data-reveal="">
           <p>
             <span className="glyph tone-blue"><KeyRound size={22} aria-hidden="true" /></span>
-            {t.statement[0]}{" "}
+            <Words text={t.statement[0]} from={0} />{" "}
             <span className="glyph tone-ember"><QrCode size={22} aria-hidden="true" /></span>
-            {t.statement[1]}{" "}
+            <Words text={t.statement[1]} from={8} />{" "}
             <span className="glyph tone-sky"><Send size={22} aria-hidden="true" /></span>
-            {t.statement[2]}{" "}
+            <Words text={t.statement[2]} from={12} />{" "}
             <span className="glyph tone-teal"><ShieldCheck size={22} aria-hidden="true" /></span>
-            <span className="statement-soft">{t.statement[3]}</span>
+            <span className="statement-soft"><Words text={t.statement[3]} from={17} /></span>
           </p>
         </section>
 
