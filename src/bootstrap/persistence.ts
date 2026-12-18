@@ -11,6 +11,7 @@ import type { RuntimeConfig } from "../runtime/runtime.js";
 import { createQuotaRuntime } from "./quota.js";
 import { createPublicPorts } from "./public-ports.js";
 import { rebrandingFor } from "../proxy/routing/rebranding.js";
+import { loadProviderSwitch } from "../proxy/routing/provider-switch.js";
 import { createConsoleServices } from "./console-wiring.js";
 import { migrateLegacyApiKeySecrets } from "../console/services/api-keys.js";
 import { clientIpForBan } from "../api/guard.js";
@@ -51,6 +52,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     if (!health.ok) throw new Error(`postgres not ready: ${health.error ?? "ping failed"}`);
     await runMigrations(pool);
     await rebrandingFor(pool).load();
+    await loadProviderSwitch(pool);
     await migrateLegacyApiKeySecrets(pool);
   })();
 

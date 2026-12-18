@@ -1,6 +1,7 @@
 import { accountFetcher } from "./account-proxy.js";
 import { withEgressFetcher } from "../../proxy/transport/egress.js";
 import { providerRoutingFor } from "../../proxy/routing/provider-routing.js";
+import { isProviderOff } from "../../proxy/routing/provider-switch.js";
 import { assertPublicUrlAtDispatch } from "../../proxy/transport/network.js";
 import type { PostgresPool } from "../../persistence/pool.js";
 import type { CompatibilityProfile, AnthropicCompatibilityProfile, CompatibilityRequestRule } from "../../proxy/types/provider.js";
@@ -176,7 +177,7 @@ export function createProvidersService(
             media: adapter.models.list.filter((model) => model.capabilities.images).length,
             websearch: adapter.models.list.filter((model) => model.capabilities.search === true).length,
           },
-          enabled: true,
+          enabled: !isProviderOff(adapter.metadata.id),
           configured: count > 0,
           connections: count,
           models: adapter.models.list.map((model) => ({
@@ -200,6 +201,7 @@ export function createProvidersService(
         source: "custom" as const,
         ...row,
         routing: routing.get(String(row.slug)),
+        enabled: !isProviderOff(String(row.slug)),
         id: row.id,
         slug: row.slug,
         name: row.name,

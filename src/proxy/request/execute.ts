@@ -20,6 +20,7 @@ import { applyCompression } from "../../compression/apply-compression.js";
 import type { TokenSaverConfig } from "../../compression/token-saver.js";
 import { currentOverheadReport, markOverhead } from "../../runtime/overhead.js";
 import { isRouteAllowed } from "../../api/guard.js";
+import { isProviderOff } from "../routing/provider-switch.js";
 import { isRetryableError } from "../transport/errors.js";
 import { admissionRejection, createInternalFailure } from "../errors.js";
 import { findCacheBreakpoint } from "../translate/cache.js";
@@ -181,8 +182,23 @@ export async function executeProxyRequest(
         : { namespace: "trusted_identity", value: input.authorization.trustedIdentity ?? "anonymous" };
     const disableRemoteMapping = (apiKey as unknown as { disableRemoteMapping?: boolean })?.disableRemoteMapping === true;
     const routePlan = await dependencies.resolveRoutes(currentRequest, affinity, client, disableRemoteMapping);
-    const candidates = routePlan.candidates.filter((candidate) => isRouteAllowed(candidate.providerId, candidate.modelId, input.authorization as unknown as Parameters<typeof isRouteAllowed>[2], routePlan.requestedModel));
+    const allowedCandidates = routePlan.candidates.filter((candidate) => isRouteAllowed(candidate.providerId, candidate.modelId, input.authorization as unknown as Parameters<typeof isRouteAllowed>[2], routePlan.requestedModel));
+    // The provider switch is read only here, when the plan is built, so requests already upstream keep running.
+    const candidates = allowedCandidates.filter((candidate) => !isProviderOff(candidate.providerId));
     resolvedPlan = { ...routePlan, candidates } as ProxyRoutePlan;
+    if (candidates.length === 0 && allowedCandidates.length > 0) {
+      throw {
+        statusCode: 503,
+        kind: "provider_unavailable",
+        retryable: false,
+        routeScope: null,
+        source: deriveErrorSource("provider_unavailable", null),
+        safeMessage: `The provider behind "${routePlan.requestedModel}" is switched off for now. Try another model from GET /v1/models.`,
+        retryAt: null,
+        failureCode: null,
+        upstream: null,
+      } satisfies InternalFailure;
+    }
     if (resolvedPlan.candidates.length === 0) {
       const unsupported = routePlan.unsupportedReason !== undefined;
       // Routes existed but the key's model/provider ACL removed every one: say so instead of

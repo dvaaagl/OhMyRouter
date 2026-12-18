@@ -64,6 +64,9 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
   const rebranding = deps.services.rebranding;
   router.get("/console/api/rebranding", async () => (rebranding === undefined ? unavailable() : jsonResponse(await rebranding.get())));
   router.put("/console/api/rebranding", async ({ body }) => (rebranding === undefined ? unavailable() : toResponse(await rebranding.save(body))));
+  const providerSwitch = deps.services.providerSwitch;
+  router.get("/console/api/provider-switch", async () => (providerSwitch === undefined ? unavailable() : jsonResponse(await providerSwitch.get())));
+  router.put("/console/api/provider-switch", async ({ body }) => (providerSwitch === undefined ? unavailable() : toResponse(await providerSwitch.set(body))));
   const routing = deps.pool === undefined ? null : providerRoutingFor(deps.pool);
   router.get("/console/api/routing/settings", () => (routing === null ? unavailable() : jsonResponse({ roundRobinAll: routing.roundRobinAll })));
   router.put("/console/api/routing/settings", async ({ body }) => {

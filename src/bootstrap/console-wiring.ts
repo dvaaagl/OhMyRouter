@@ -30,6 +30,7 @@ import { createCoolifyService } from "../console/services/coolify.js";
 import { createPersonaService } from "../console/services/persona.js";
 import { refreshPrivacySnapshot } from "../runtime/privacy.js";
 import { refreshPersonaSnapshot } from "../persona/snapshot.js";
+import { disabledProviders, setProviderEnabled } from "../proxy/routing/provider-switch.js";
 
 export interface ConsoleWiringDependencies {
   readonly pool: PostgresPool;
@@ -71,6 +72,18 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
       deps.onRouteMutation();
     }),
     relayDeploy: createRelayDeployService(deps.pool, deps.onRouteMutation),
+    providerSwitch: {
+      get: async () => ({ disabled: disabledProviders() }),
+      set: async (body: unknown) => {
+        const input = typeof body === "object" && body !== null ? (body as { providerId?: unknown; enabled?: unknown }) : {};
+        if (typeof input.providerId !== "string" || input.providerId === "") return { ok: false, status: 400, message: "providerId is required" };
+        if (typeof input.enabled !== "boolean") return { ok: false, status: 400, message: "enabled must be true or false" };
+        if (deps.registry.get(input.providerId) === undefined) return { ok: false, status: 404, message: `provider ${input.providerId} not found` };
+        const state = await setProviderEnabled(deps.pool, input.providerId, input.enabled);
+        deps.onRouteMutation();
+        return { ok: true, status: 200, data: { providerId: input.providerId, enabled: input.enabled, disabled: state.disabled } };
+      },
+    },
     providerProxy: createProviderProxyService(deps.pool, deps.onRouteMutation),
     rebranding: {
       get: async () => ({ ...rebrandingFor(deps.pool).get(), hidden: await deps.hiddenRebrands(), catalog: (await deps.rawCatalog()).map((model) => ({ id: model.id, provider: model.provider })) }),

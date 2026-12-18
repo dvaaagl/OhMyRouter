@@ -1,5 +1,11 @@
 import type { ModelCatalogEntry, PublicCatalogEntry, PublicCatalogPort, PublicDependencies } from "../api/v1.js";
 import { rebrandingFor, type RebrandEntry } from "../proxy/routing/rebranding.js";
+import { disabledProviders, isProviderOff } from "../proxy/routing/provider-switch.js";
+
+/** Drops rows of switched-off providers. Returns the same frozen list when every provider is on, so caches keep their identity. */
+function withoutSwitchedOff<T>(rows: readonly T[], providerOf: (row: T) => string): readonly T[] {
+  return disabledProviders().length === 0 ? rows : Object.freeze(rows.filter((row) => !isProviderOff(providerOf(row))));
+}
 import { createApiKeysServices, parseStringArray } from "../console/services/api-keys.js";
 import { isRouteAllowed, type RouteAcl } from "../api/guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -96,7 +102,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
     const hidden: RebrandEntry[] = [];
     const servable = (target: string): boolean => {
       const provider = target.slice(0, target.indexOf("/"));
-      return (active.has(provider) || registry.get(provider)?.metadata.credentialKind === "none") && !disabled.has(target);
+      return (active.has(provider) || registry.get(provider)?.metadata.credentialKind === "none") && !disabled.has(target) && !isProviderOff(provider);
     };
     // A name stays listed while its target or any of its fallbacks can answer.
     for (const entry of rebranding.get().entries) {
@@ -129,7 +135,8 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
 
   const publicCatalog: PublicCatalogPort = {
     async list() {
-      if (!rebranding.isActive()) return rawCatalog();
+      // Switched-off providers are filtered here, not in rawCatalog, so the admin rebrand picker still lists them.
+      if (!rebranding.isActive()) return withoutSwitchedOff(await rawCatalog(), (entry) => entry.provider);
       const [visible, stored] = await Promise.all([sortedVisible(), storedContexts()]);
       return visible.map((entry) => ({ id: entry.id, provider: brandOf(), name: entry.name || null, contextTokens: contextOf(entry, stored) }));
     },
@@ -181,7 +188,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
           };
         });
       }
-      const all = await rawModels();
+      const all = withoutSwitchedOff(await rawModels(), (row) => row.owned_by);
       return acl === null ? all : all.filter((row) => rawAllowed(row, acl));
     },
   };

@@ -19,6 +19,7 @@ import { Input, Label } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
 import { ConfirmDialog } from "../../components/shared";
 import { useProviders } from "../../components/model-picker";
+import { ProviderPowerSwitch } from "./provider-power-switch";
 
 interface ProviderInfo {
   id: string;
@@ -36,6 +37,8 @@ interface ProviderInfo {
   connections: number;
   supportsOAuth: boolean;
   supportsApiKey: boolean;
+  /** False while the provider is switched off. */
+  enabled: boolean;
 }
 
 const FOUNDING_IDS = new Set(["inferhub"]);
@@ -62,6 +65,8 @@ interface CustomProviderRecord {
   timeoutSeconds: number;
   autoFetchModels: boolean;
   customHeaders: Record<string, string>;
+  /** False while the provider is switched off. */
+  enabled?: boolean;
 }
 
 const COMPAT_DEFAULTS: Record<"openai-compatible" | "anthropic-compatible", { namePh: string; prefixPh: string }> = {
@@ -275,7 +280,7 @@ function CustomProvidersSection() {
                 <button type="button" title={`Select ${cp.name}`} aria-label={`Select ${cp.name}`} className="absolute left-2 top-2 z-10 hidden shrink-0 text-[var(--text-3)] hover:text-[var(--accent)] group-hover:block data-[selected=true]:block" data-selected={selectedIds.has(cp.id)} onClick={() => toggleSelected(cp.id)}>
                   {selectedIds.has(cp.id) ? <CheckSquare size={15} className="text-[var(--accent)]" /> : <Square size={15} />}
                 </button>
-                <Link to={`/providers/custom/${cp.id}`} className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+                <Link to={`/providers/custom/${cp.id}`} className={`block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${cp.enabled === false ? "opacity-50" : ""}`}>
                   <div className="flex items-center gap-2.5">
                     <ProviderIcon icon={cp.slug} name={cp.name} size={32} />
                     <div className="min-w-0">
@@ -295,6 +300,10 @@ function CustomProvidersSection() {
                     </div>
                   </div>
                 </Link>
+                <div className="mt-2.5 flex items-center justify-between border-t border-[var(--inner-border)] pt-2">
+                  <span className="text-[11px] text-[var(--text-3)]">{cp.enabled === false ? "Switched off" : "Taking requests"}</span>
+                  <ProviderPowerSwitch providerId={cp.slug} name={cp.name} enabled={cp.enabled !== false} />
+                </div>
                 <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100">
                   <Button variant="ghost" size="icon" title={`Delete ${cp.name}`} aria-label={`Delete ${cp.name}`} onClick={() => setDeleteTarget(cp)} className="size-7">
                     <Trash2 size={13} />
@@ -351,7 +360,7 @@ const ProviderCard = memo(function ProviderCard({ provider }: { provider: Provid
           Friend
         </div>
       )}
-      <Link to={`/providers/${provider.id}`} className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+      <Link to={`/providers/${provider.id}`} className={`block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${provider.enabled ? "" : "opacity-50"}`}>
         <div className="flex items-center gap-2.5">
           <ProviderIcon icon={provider.icon} name={provider.name} size={32} />
           <div className="min-w-0">
@@ -372,6 +381,10 @@ const ProviderCard = memo(function ProviderCard({ provider }: { provider: Provid
           </div>
         </div>
       </Link>
+      <div className="mt-2.5 flex items-center justify-between border-t border-[var(--inner-border)] pt-2">
+        <span className="text-[11px] text-[var(--text-3)]">{provider.enabled ? "Taking requests" : "Switched off"}</span>
+        <ProviderPowerSwitch providerId={provider.id} name={provider.name} enabled={provider.enabled} />
+      </div>
 
       </Card>
   );
@@ -391,6 +404,7 @@ export function ProvidersPage() {
     connections: provider.connections,
     supportsOAuth: provider.credentialKinds?.includes("oauth") ?? provider.credentialKind === "oauth",
     supportsApiKey: provider.credentialKinds?.includes("api_key") ?? provider.credentialKind === "api_key",
+    enabled: provider.enabled !== false,
   }));
   const registryLoading = isLoading || (isFetching && items.length === 0);
   // All-in-one: no capability filter, show every provider together

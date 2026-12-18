@@ -284,6 +284,8 @@ export interface ConsolePorts {
     credential?(id: string): Promise<unknown>;
   };
   readonly rebranding?: { get(): Promise<unknown>; save(body: unknown): Promise<ConsoleServiceResult> };
+  /** Provider on/off switch. Off providers get no new requests; requests already upstream finish. */
+  readonly providerSwitch?: { get(): Promise<{ readonly disabled: readonly string[] }>; set(body: unknown): Promise<ConsoleServiceResult> };
   readonly relayDeploy?: ReturnType<typeof import("../console/services/relay-deploy.js").createRelayDeployService>;
   readonly customers?: ReturnType<typeof import("../console/services/customers.js").createCustomersService>;
   /** Fair use, suspension and abuse policy; the same service the Telegram bot uses. */
