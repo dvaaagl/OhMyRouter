@@ -3,7 +3,10 @@
 import type { AbuseRepository, UsageDelta } from "../../persistence/repositories/abuse.js";
 import {
   DEFAULT_ABUSE_POLICY,
+  NetworkWindow,
   RejectWindow,
+  decideNetworkAbuse,
+  networkOf,
   crossedWarning,
   decideQuota,
   decideRejectAbuse,
@@ -47,6 +50,11 @@ interface KeyState {
   loading: boolean;
   loadedAt: number;
   readonly rejects: RejectWindow;
+  /** Networks and active hours over 24 hours, for shared or resold keys. */
+  readonly networks: NetworkWindow;
+  /** Owner is on the exempt list: never suspended automatically. */
+  exempt: boolean;
+  historyLoaded: boolean;
   lastSeen: number;
 }
 
@@ -71,6 +79,8 @@ export interface AbuseMonitorOptions {
   readonly onEvent?: (event: AbuseEvent) => void;
   /** Drops the key from the 30 s auth cache so a suspension or unban applies at once. */
   readonly onKeyChanged?: (apiKeyId: string) => void;
+  /** Recent client addresses of a key, so a restart does not forget who used it today. */
+  readonly history?: (apiKeyId: string, sinceMs: number) => Promise<ReadonlyArray<{ readonly ip: string | null; readonly at: number }>>;
 }
 
 /** Tracks fair-use and abuse per key; one instance per process. */
@@ -138,11 +148,36 @@ export class AbuseMonitor {
       return { action: "allow" };
     }
     const today = jakartaDay(now);
-    const decision = decideQuota({ budget: state.budget, used: this.used(apiKeyId, state), today, graceDay: state.graceDay, autoSuspend: this.policy.autoSuspend, now });
+    const decision = decideQuota({ budget: state.budget, used: this.used(apiKeyId, state), today, graceDay: state.graceDay, autoSuspend: this.policy.autoSuspend && !state.exempt, now });
     if (decision.action === "allow") return decision;
     if (decision.action === "throttle") return decision;
     this.suspend(apiKeyId, state, "fair_use", `${this.used(apiKeyId, state)} / ${state.budget ?? 0} token (bobot) hari ini`);
     return { action: "suspended" };
+  }
+
+  /**
+   * Records where a request came from and suspends at once when the key is clearly used by
+   * several people: many networks at the same time, many networks in a day, or round-the-clock
+   * traffic from several networks. Such suspensions can only be lifted by an admin.
+   *
+   * @param apiKeyId Key id.
+   * @param ip Client address.
+   * @returns True when the key is (now) suspended.
+   */
+  public observe(apiKeyId: string, ip: string | null): boolean {
+    const now = this.now();
+    const state = this.stateFor(apiKeyId, now);
+    if (state.suspended) return true;
+    const network = networkOf(ip);
+    if (network === null) return false;
+    state.networks.add(network, now);
+    state.networks.prune(now);
+    if (!state.loaded || !state.historyLoaded || state.exempt) return false;
+    if (state.graceDay === jakartaDay(now)) return false;
+    const detail = decideNetworkAbuse(state.networks, this.policy, now);
+    if (detail === null) return false;
+    this.suspend(apiKeyId, state, "reseller", detail);
+    return state.suspended;
   }
 
   /**
@@ -156,7 +191,7 @@ export class AbuseMonitor {
     const state = this.stateFor(apiKeyId, now);
     state.rejects.add(kind, now, this.policy.windowMs);
     this.addPending(state.day, apiKeyId, { weighted: 0, input: 0, output: 0, cached: 0, requests: 0, rejected: 1 });
-    if (state.suspended || !state.loaded) return;
+    if (state.suspended || !state.loaded || state.exempt) return;
     const today = jakartaDay(now);
     if (state.graceDay === today) return;
     const reason = decideRejectAbuse(state.rejects, this.policy, now);
@@ -356,7 +391,7 @@ export class AbuseMonitor {
     }
     if (state === undefined) {
       if (this.states.size >= MAX_STATES) this.evict(now);
-      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, tokenQuota: null, tokenBase: 0, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), lastSeen: now };
+      state = { day: today, base: 0, budget: null, suspended: false, graceDay: null, tokenQuota: null, tokenBase: 0, loaded: false, loading: false, loadedAt: 0, rejects: new RejectWindow(), networks: new NetworkWindow(), exempt: false, historyLoaded: this.options.history === undefined, lastSeen: now };
       this.states.set(apiKeyId, state);
     }
     state.lastSeen = now;
@@ -376,7 +411,9 @@ export class AbuseMonitor {
           state.graceDay = loaded.graceDay;
           state.tokenQuota = loaded.tokenQuota ?? null;
           state.tokenBase = loaded.tokenUsed ?? 0;
+          state.exempt = loaded.exempt === true;
         }
+        if (!state.historyLoaded) this.loadHistory(apiKeyId, state, Math.max(this.now() - 24 * 3_600_000, loaded?.unbannedAt ?? 0));
         state.loaded = true;
         // A read that completed before a flush began cannot contain that flush.
         state.loadedAt = ++this.seq;
@@ -385,8 +422,25 @@ export class AbuseMonitor {
       .finally(() => { state.loading = false; });
   }
 
+  private loadHistory(apiKeyId: string, state: KeyState, since: number): void {
+    if (this.options.history === undefined) {
+      state.historyLoaded = true;
+      return;
+    }
+    void this.options.history(apiKeyId, since)
+      .then((rows) => {
+        for (const row of rows) {
+          const network = networkOf(row.ip);
+          if (network !== null && Number.isFinite(row.at) && row.at > since) state.networks.add(network, row.at);
+        }
+        state.networks.prune(this.now());
+      })
+      .catch((error: unknown) => console.warn(`[abuse] history load failed for ${apiKeyId}: ${String(error)}`))
+      .finally(() => { state.historyLoaded = true; });
+  }
+
   private suspend(apiKeyId: string, state: KeyState, reason: SuspendReason, detail: string): void {
-    if (state.suspended) return;
+    if (state.suspended || state.exempt) return;
     // Refuse at once in this process; the database write follows.
     state.suspended = true;
     void this.options.repo.suspend(apiKeyId, { reason, detail, actor: "auto" })

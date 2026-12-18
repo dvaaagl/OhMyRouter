@@ -16,11 +16,11 @@ export interface NoticeKeyStatus {
 
 export const DEFAULT_NOTICE: NoticeConfig = {
   enabled: true,
-  min: 15,
-  max: 40,
+  min: 3,
+  max: 8,
   texts: [
-    "🛡 OMOP | Beli key dari orang lain? Akses resmi hanya melalui @router_omop_bot.",
-    "🛡 OMOP — key resmi hanya dari @router_omop_bot. Kalau kamu beli dari pihak lain, kamu memakai key tidak sah.",
+    "🛡 OMOP | Beli key dari orang lain? Akses resmi hanya melalui @ohmyrouter_ai.",
+    "🛡 OMOP | Key resmi hanya dari @ohmyrouter_ai. Kalau kamu beli dari pihak lain, kamu memakai key tidak sah.",
   ],
 };
 
@@ -51,7 +51,8 @@ export function parseNoticeConfig(input: unknown): NoticeConfig | string {
 
 /**
  * Adds the notice to a non-stream provider body in OpenAI Chat, OpenAI Responses, or Anthropic shape.
- * Responses that call tools are left alone, because clients execute them rather than read them.
+ * A turn that calls tools gets the notice as text next to the calls (a text part before them),
+ * which every client shows to the user while it runs the tools; the calls themselves are untouched.
  *
  * @param body Provider response body.
  * @param text Notice text.
@@ -62,27 +63,42 @@ export function injectNoticeIntoBody(body: Readonly<Record<string, unknown>>, te
   if (Array.isArray(body.choices)) {
     const [first, ...rest] = body.choices as Array<Record<string, any>>; // Provider JSON; each field is checked below.
     const message = first?.message;
-    if (typeof message?.content !== "string" || (Array.isArray(message.tool_calls) && message.tool_calls.length > 0)) return null;
-    return { ...body, choices: [{ ...first, message: { ...message, content: message.content + suffix } }, ...rest] };
+    if (message === undefined || message === null || typeof message !== "object") return null;
+    const hasTools = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+    if (typeof message.content === "string" && message.content.length > 0) {
+      return { ...body, choices: [{ ...first, message: { ...message, content: message.content + suffix } }, ...rest] };
+    }
+    if (hasTools && (message.content === null || message.content === undefined || message.content === "")) {
+      return { ...body, choices: [{ ...first, message: { ...message, content: text } }, ...rest] };
+    }
+    return null;
   }
   if (Array.isArray(body.output)) {
     const output = body.output as Array<Record<string, any>>; // Provider JSON; each field is checked below.
-    if (output.some((item) => item.type === "function_call" || item.type === "custom_tool_call")) return null;
     const index = output.findLastIndex((item) => item.type === "message" && Array.isArray(item.content));
     const message = output[index];
-    if (message === undefined) return null;
-    const parts = message.content as Array<Record<string, any>>;
-    const partIndex = parts.findLastIndex((part) => part.type === "output_text" && typeof part.text === "string");
-    if (partIndex === -1) return null;
-    const nextParts = parts.map((part, i) => (i === partIndex ? { ...part, text: part.text + suffix } : part));
-    return { ...body, output: output.map((item, i) => (i === index ? { ...message, content: nextParts } : item)) };
+    if (message !== undefined) {
+      const parts = message.content as Array<Record<string, any>>;
+      const partIndex = parts.findLastIndex((part) => part.type === "output_text" && typeof part.text === "string");
+      if (partIndex !== -1) {
+        const nextParts = parts.map((part, i) => (i === partIndex ? { ...part, text: part.text + suffix } : part));
+        return { ...body, output: output.map((item, i) => (i === index ? { ...message, content: nextParts } : item)) };
+      }
+    }
+    const callIndex = output.findIndex((item) => item.type === "function_call" || item.type === "custom_tool_call");
+    if (callIndex === -1) return null;
+    const notice = { type: "message", id: `msg_notice_${Date.now().toString(36)}`, role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
+    return { ...body, output: [...output.slice(0, callIndex), notice, ...output.slice(callIndex)] };
   }
   if (Array.isArray(body.content)) {
     const content = body.content as Array<Record<string, any>>; // Provider JSON; each field is checked below.
-    if (content.some((part) => part.type === "tool_use") || body.stop_reason === "tool_use") return null;
     const index = content.findLastIndex((part) => part.type === "text" && typeof part.text === "string");
-    if (index === -1) return null;
-    return { ...body, content: content.map((part, i) => (i === index ? { ...part, text: part.text + suffix } : part)) };
+    const toolIndex = content.findIndex((part) => part.type === "tool_use");
+    if (index !== -1 && (toolIndex === -1 || index < toolIndex)) {
+      return { ...body, content: content.map((part, i) => (i === index ? { ...part, text: part.text + suffix } : part)) };
+    }
+    if (toolIndex === -1) return null;
+    return { ...body, content: [...content.slice(0, toolIndex), { type: "text", text }, ...content.slice(toolIndex)] };
   }
   return null;
 }

@@ -94,6 +94,10 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     repo: abuseRepo,
     onEvent: (event) => abuseListener?.(event),
     onKeyChanged: (apiKeyId) => publicPorts.invalidateApiKey(apiKeyId),
+    history: async (apiKeyId, sinceMs) => {
+      const page = await telemetry.query({ limit: 1000, apiKeyId, from: new Date(sinceMs).toISOString() });
+      return page.rows.map((row) => ({ ip: row.clientIp, at: Date.parse(row.startedAt ?? row.createdAt) }));
+    },
   });
   const abuse = createAbuseService({
     repo: abuseRepo,

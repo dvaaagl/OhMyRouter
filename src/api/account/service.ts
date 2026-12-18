@@ -2,7 +2,7 @@ import { apiKeyHash } from "../../persistence/crypto.js";
 import type { PostgresPool } from "../../persistence/pool.js";
 import type { TelemetryPipeline } from "../../persistence/telemetry/pipeline.js";
 import type { TelemetryRow } from "../../persistence/telemetry/store/interface.js";
-import { jakartaDay } from "../../runtime/abuse/policy.js";
+import { ADMIN_ONLY_REASONS, jakartaDay } from "../../runtime/abuse/policy.js";
 import type { OwnedKey, StoreRepository } from "../../telegram/store.js";
 import type { BotKeyPort } from "../../telegram/context.js";
 import type { AbuseService } from "../../console/services/abuse.js";
@@ -280,7 +280,7 @@ export function createAccountService(deps: AccountServiceDeps) {
           state,
           suspendReason: row.suspended ? row.suspendReason : null,
           suspendDetail: row.suspended ? row.suspendDetail : null,
-          selfUnbanLeft: key === null ? 0 : Math.max(0, selfUnbanMax - row.selfUnbanCount),
+          selfUnbanLeft: key === null || ADMIN_ONLY_REASONS.has(row.suspendReason ?? "") ? 0 : Math.max(0, selfUnbanMax - row.selfUnbanCount),
         },
         period: key === null ? null : { expiresAt: new Date(key.expiresAt).toISOString(), expired },
         limits: { rpm: row.rateLimitRpm, concurrent: row.maxConcurrent, maxIps: row.maxIps, maxInputTokens: row.maxInputTokens },
@@ -481,6 +481,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       const max = deps.abuse.policy().selfUnbanMax;
       if (result.ok) return { ok: true, left: Math.max(0, max - result.selfUnbansUsed) };
       if (result.reason === "limit_reached") return { ok: false, code: "limit_reached", message: "No self-unbans left. Contact the admin." };
+      if (result.reason === "admin_only") return { ok: false, code: "admin_only", message: "Only the admin can unlock a key suspended for sharing or resale." };
       return { ok: false, code: result.reason, message: result.reason === "not_suspended" ? "The key is not suspended." : "Key not found." };
     },
 

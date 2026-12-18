@@ -1,5 +1,6 @@
 // Durable state for fair-use quotas and key suspension. Every write that a race could
 // corrupt (usage increments, suspend, unban, the self-unban counter) is one atomic statement.
+import { ADMIN_ONLY_REASONS } from "../../runtime/abuse/policy.js";
 import type { PostgresPool } from "../pool.js";
 
 type Row = Record<string, unknown>;
@@ -15,6 +16,10 @@ export interface KeyAbuseState {
   readonly tokenQuota: number | null;
   /** Weighted tokens spent so far, durable. */
   readonly tokenUsed: number;
+  /** Owned by someone on the `abuse_exempt_users` list: never suspended automatically. */
+  readonly exempt?: boolean;
+  /** Last unban, epoch ms: traffic before it does not count toward sharing again. */
+  readonly unbannedAt?: number | null;
 }
 
 /** A token-metered key with its balance. */
@@ -56,7 +61,7 @@ export interface UsageDelta {
 /** Outcome of an unban attempt. */
 export type UnbanResult =
   | { readonly ok: true; readonly selfUnbansUsed: number }
-  | { readonly ok: false; readonly reason: "not_suspended" | "not_owner" | "limit_reached" | "not_found" };
+  | { readonly ok: false; readonly reason: "not_suspended" | "not_owner" | "limit_reached" | "not_found" | "admin_only" };
 
 /** A suspended key, for admin lists. */
 export interface SuspendedKey {
@@ -132,11 +137,17 @@ export function createAbuseRepository(pool: PostgresPool) {
      * @returns The state, or null when the key does not exist.
      */
     async loadKeyState(apiKeyId: string, today: string): Promise<KeyAbuseState | null> {
-      const row = (await q`SELECT a.fair_use_daily_tokens, a.suspended_at, a.suspend_grace_day, a.token_quota, a.token_used, COALESCE(u.weighted_tokens, 0) AS used
+      const row = (await q`SELECT a.fair_use_daily_tokens, a.suspended_at, a.suspend_grace_day, a.token_quota, a.token_used, COALESCE(u.weighted_tokens, 0) AS used,
+        EXISTS (SELECT 1 FROM store_keys ek JOIN store_settings es ON es.key = 'abuse_exempt_users'
+          LEFT JOIN telegram_users eu ON eu.telegram_id = ek.telegram_id
+          WHERE ek.api_key_id = a.id AND ek.deleted_at IS NULL
+            AND (lower(eu.username) = ANY(regexp_split_to_array(lower(replace(es.value, '@', '')), '[\\s,]+'))
+              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+')))) AS exempt,
+        (SELECT max(created_at) FROM key_suspension_events ev WHERE ev.api_key_id = a.id AND ev.action = 'UNBAN') AS unbanned_at
         FROM api_keys a LEFT JOIN key_usage_daily u ON u.api_key_id = a.id AND u.day = ${today}::date
         WHERE a.id = ${apiKeyId}`)[0];
       if (row === undefined) return null;
-      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used), tokenQuota: intOrNull(row.token_quota), tokenUsed: int(row.token_used) };
+      return { budget: intOrNull(row.fair_use_daily_tokens), suspended: row.suspended_at !== null, graceDay: day(row.suspend_grace_day), usedToday: int(row.used), tokenQuota: intOrNull(row.token_quota), tokenUsed: int(row.token_used), exempt: row.exempt === true, unbannedAt: row.unbanned_at === null || row.unbanned_at === undefined ? null : new Date(row.unbanned_at as string).getTime() };
     },
 
     /**
@@ -265,8 +276,16 @@ export function createAbuseRepository(pool: PostgresPool) {
     async suspend(apiKeyId: string, input: { readonly reason: string; readonly detail: string; readonly actor: string }): Promise<boolean> {
       return (await pool.begin(async (tx) => {
         const t = tx as unknown as Query;
-        const rows = await t`UPDATE api_keys SET suspended_at = now(), suspend_reason = ${input.reason}, suspend_detail = ${input.detail}
-          WHERE id = ${apiKeyId} AND suspended_at IS NULL RETURNING id`;
+        // Automatic suspensions never touch keys of exempt owners (admins using their own keys).
+        const rows = input.actor === "auto"
+          ? await t`UPDATE api_keys a SET suspended_at = now(), suspend_reason = ${input.reason}, suspend_detail = ${input.detail}
+              WHERE a.id = ${apiKeyId} AND a.suspended_at IS NULL AND NOT EXISTS (SELECT 1 FROM store_keys ek JOIN store_settings es ON es.key = 'abuse_exempt_users'
+          LEFT JOIN telegram_users eu ON eu.telegram_id = ek.telegram_id
+          WHERE ek.api_key_id = a.id AND ek.deleted_at IS NULL
+            AND (lower(eu.username) = ANY(regexp_split_to_array(lower(replace(es.value, '@', '')), '[\\s,]+'))
+              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+')))) RETURNING a.id`
+          : await t`UPDATE api_keys SET suspended_at = now(), suspend_reason = ${input.reason}, suspend_detail = ${input.detail}
+              WHERE id = ${apiKeyId} AND suspended_at IS NULL RETURNING id`;
         if (rows.length === 0) return false;
         await t`INSERT INTO key_suspension_events (api_key_id, action, actor, reason, detail) VALUES (${apiKeyId}, 'SUSPEND', ${input.actor}, ${input.reason}, ${input.detail})`;
         return true;
@@ -285,10 +304,11 @@ export function createAbuseRepository(pool: PostgresPool) {
     async unban(apiKeyId: string, input: { readonly actor: "admin"; readonly adminId: string; readonly today: string } | { readonly actor: "self"; readonly telegramId: number; readonly selfMax: number; readonly today: string }): Promise<UnbanResult> {
       return (await pool.begin(async (tx) => {
         const t = tx as unknown as Query;
-        const current = (await t`SELECT a.suspended_at, a.self_unban_count, k.telegram_id FROM api_keys a LEFT JOIN store_keys k ON k.api_key_id = a.id AND k.deleted_at IS NULL WHERE a.id = ${apiKeyId} FOR UPDATE OF a`)[0];
+        const current = (await t`SELECT a.suspended_at, a.suspend_reason, a.self_unban_count, k.telegram_id FROM api_keys a LEFT JOIN store_keys k ON k.api_key_id = a.id AND k.deleted_at IS NULL WHERE a.id = ${apiKeyId} FOR UPDATE OF a`)[0];
         if (current === undefined) return { ok: false, reason: "not_found" } as const;
         if (current.suspended_at === null) return { ok: false, reason: "not_suspended" } as const;
         if (input.actor === "self") {
+          if (ADMIN_ONLY_REASONS.has(String(current.suspend_reason ?? ""))) return { ok: false, reason: "admin_only" } as const;
           if (current.telegram_id === null || int(current.telegram_id) !== input.telegramId) return { ok: false, reason: "not_owner" } as const;
           const rows = await t`UPDATE api_keys SET suspended_at = NULL, suspend_reason = NULL, suspend_detail = NULL, suspend_grace_day = ${input.today}::date, self_unban_count = self_unban_count + 1
             WHERE id = ${apiKeyId} AND suspended_at IS NOT NULL AND self_unban_count < ${input.selfMax} RETURNING self_unban_count`;

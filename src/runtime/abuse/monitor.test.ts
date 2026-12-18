@@ -222,3 +222,55 @@ describe("abuse monitor", () => {
     expect(monitor.check("k1").action).toBe("exhausted");
   });
 });
+
+describe("shared and resold keys", () => {
+  test("three networks inside the window suspend at once as resale", async () => {
+    const { monitor, db, events } = setup({ budget: null });
+    monitor.check("k1");
+    await tick();
+    expect(monitor.observe("k1", "203.0.113.5")).toBe(false);
+    expect(monitor.observe("k1", "203.0.113.77")).toBe(false); // same /24: same network
+    expect(monitor.observe("k1", "198.51.100.9")).toBe(false);
+    expect(monitor.observe("k1", "192.0.2.44")).toBe(true);
+    await tick();
+    expect(db.suspended).toEqual([{ id: "k1", reason: "reseller" }]);
+    expect(events[0]).toMatchObject({ type: "suspended", reason: "reseller" });
+  });
+
+  test("an exempt owner's key is never suspended automatically", async () => {
+    const { monitor, db } = setup({ budget: 10, usedToday: 50, exempt: true });
+    monitor.check("k1");
+    await tick();
+    expect(monitor.check("k1")).toEqual({ action: "throttle", retryAfterMs: expect.any(Number) });
+    for (const ip of ["203.0.113.5", "198.51.100.9", "192.0.2.44", "100.64.1.1"]) expect(monitor.observe("k1", ip)).toBe(false);
+    for (let i = 0; i < 500; i += 1) monitor.recordReject("k1", "rpm");
+    await tick();
+    expect(db.suspended).toEqual([]);
+  });
+
+  test("traffic from before the last unban does not count again", async () => {
+    const setupResult = setup({ budget: null, unbannedAt: Date.parse("2026-12-16T02:30:00Z") });
+    const history = async () => [
+      { ip: "203.0.113.5", at: Date.parse("2026-12-16T02:00:00Z") },
+      { ip: "198.51.100.9", at: Date.parse("2026-12-16T02:10:00Z") },
+    ];
+    const monitor = new AbuseMonitor({ repo: fakeRepo(setupResult.db), now: setupResult.getNow, history });
+    monitor.check("k1");
+    await tick();
+    await tick();
+    expect(monitor.observe("k1", "192.0.2.44")).toBe(false);
+  });
+
+  test("history from before a restart still counts", async () => {
+    const { db, getNow } = setup({ budget: null });
+    const history = async () => [
+      { ip: "203.0.113.5", at: getNow() - 60_000 },
+      { ip: "198.51.100.9", at: getNow() - 120_000 },
+    ];
+    const monitor = new AbuseMonitor({ repo: fakeRepo(db), now: getNow, history });
+    monitor.check("k1");
+    await tick();
+    await tick();
+    expect(monitor.observe("k1", "192.0.2.44")).toBe(true);
+  });
+});

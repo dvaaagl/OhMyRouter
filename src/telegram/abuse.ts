@@ -1,5 +1,6 @@
 // Telegram screens and notices for fair use and key suspension. Every action goes through the
 // shared AbuseService, so the web console sees exactly the same state.
+import { ADMIN_ONLY_REASONS } from "../runtime/abuse/policy.js";
 import type { InlineButton, Keyboard } from "./client.js";
 import { notifyAdmins, send, sendInLang, show, toast, type BotDeps, type Target } from "./context.js";
 import { t } from "./i18n.js";
@@ -17,6 +18,7 @@ export function reasonLabel(reason: string | null): string {
     case "fair_use": return t("Melebihi batas wajar pemakaian harian paket", "Over the plan's daily fair-use limit");
     case "hammering": return t("Request berlebihan, melebihi batas paralel/RPM paket", "Too many requests, over the plan's parallel/RPM limit");
     case "key_sharing": return t("Key dipakai di terlalu banyak IP (dibagikan)", "Key used from too many IPs (shared)");
+    case "reseller": return t("Key dibagikan atau dijual ulang (dipakai banyak orang)", "Key shared or resold (used by several people)");
     case "admin": return t("Ditangguhkan admin", "Suspended by the admin");
     default: return reason ?? "-";
   }
@@ -313,6 +315,10 @@ export async function buyerUnban(deps: BotDeps, target: Target, telegramId: numb
     ), [[back]]);
     return;
   }
+  if (result.reason === "admin_only") {
+    await show(deps, target, t(`${E.warn} <b>Hanya admin yang bisa membuka key ini</b>\n\nKey ditangguhkan karena dipakai bersama atau dijual ulang.`, `${E.warn} <b>Only the admin can unlock this key</b>\n\nThe key was suspended for being shared or resold.`), [[{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${apiKeyId}`, style: "primary" }], [back]]);
+    return;
+  }
   if (result.reason === "limit_reached") {
     await show(deps, target, t(`${E.warn} <b>Jatah unban mandiri habis</b> (${max}/${max})\n\nHubungi admin untuk membuka key ini.`, `${E.warn} <b>No self-unbans left</b> (${max}/${max})\n\nContact the admin to unlock this key.`), [[{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${apiKeyId}`, style: "primary" }], [back]]);
     return;
@@ -329,7 +335,7 @@ export async function buyerUnban(deps: BotDeps, target: Target, telegramId: numb
  */
 export function buyerSuspendBlock(key: { readonly apiKeyId: string; readonly suspended: boolean; readonly suspendReason: string | null; readonly suspendDetail: string | null; readonly selfUnbanCount: number }, selfUnbanMax: number): { readonly text: string; readonly row: InlineButton[] } | null {
   if (!key.suspended) return null;
-  const left = Math.max(0, selfUnbanMax - key.selfUnbanCount);
+  const left = ADMIN_ONLY_REASONS.has(key.suspendReason ?? "") ? 0 : Math.max(0, selfUnbanMax - key.selfUnbanCount);
   return {
     text: `🚫 <b>${t("Key ditangguhkan", "Key suspended")}</b>\n${esc(reasonLabel(key.suspendReason))}${key.suspendDetail === null ? "" : `\n<i>${esc(key.suspendDetail)}</i>`}\n${t("Unban mandiri: sisa", "Self-unbans left:")} <b>${left}/${selfUnbanMax}</b>`,
     row: left > 0
@@ -363,7 +369,9 @@ export async function notifyAbuseEvent(deps: BotDeps, event: AbuseEvent | AbuseN
     case "suspended_manual": {
       const reason = event.type === "suspended" ? event.reason : "admin";
       const detail = event.detail;
-      if (owner !== null) {
+      if (owner !== null && ADMIN_ONLY_REASONS.has(reason)) {
+        await sendInLang(deps, owner, () => [`🚫 <b>${t("Key ditangguhkan", "Key suspended")}</b>\n<code>${prefix}…</code>\n\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\n\n${t("Key resmi hanya untuk dipakai sendiri. Penangguhan ini hanya bisa dibuka admin.", "Official keys are for your own use only. Only the admin can lift this suspension.")}`, [[{ text: t("🆘 Hubungi admin", "🆘 Contact admin"), callback_data: `t:new:${event.apiKeyId}`, style: "primary" }]]] as const).catch(() => undefined);
+      } else if (owner !== null) {
         await sendInLang(deps, owner, () => [`🚫 <b>${t("Key ditangguhkan", "Key suspended")}</b>\n<code>${prefix}…</code>\n\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\n\n${left > 0 ? t(`Kamu bisa membuka blokir sendiri, sisa <b>${left}x</b>. Pakai sesuai batas paketmu supaya tidak ditangguhkan lagi.`, `You can unlock it yourself, <b>${left}</b> left. Stay within your plan's limits so it is not suspended again.`) : t("Jatah unban mandiri habis. Hubungi admin untuk membuka key ini.", "No self-unbans left. Contact the admin to unlock this key.")}`, buyerButtons()] as const).catch(() => undefined);
       }
       await notifyAdmins(deps, `🚨 <b>${event.type === "suspended" ? "Auto-ban" : "Suspend manual"}</b>\n<code>${prefix}…</code>${owner === null ? "" : ` · pembeli <code>${owner}</code>`}\n${esc(reasonLabel(reason))}\n<i>${esc(detail)}</i>\nUnban mandiri ${info.selfUnbanCount}/${info.selfUnbanMax}`, adminButtons);

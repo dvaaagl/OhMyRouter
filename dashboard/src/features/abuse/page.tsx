@@ -172,6 +172,7 @@ const REASONS: Record<string, string> = {
   fair_use: "Over the plan's daily fair use",
   hammering: "Hammering past the plan's RPM / parallel limit",
   key_sharing: "Key used from too many IPs",
+  reseller: "Shared or resold (many networks)",
   admin: "Suspended by an admin",
 };
 

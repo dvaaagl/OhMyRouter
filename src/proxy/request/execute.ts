@@ -432,18 +432,25 @@ export async function executeProxyRequest(
           let firstTokenRecorded = false;
           let sawText = false;
           let sawToolCall = false;
+          let noticeCounted = false;
           try {
             for await (const event of (output as unknown as ProviderOutput & { events: AsyncIterable<StreamEvent> }).events) {
-              if (event.type === "text_delta") sawText = true;
-              if (event.type === "tool_call_start") sawToolCall = true;
-              if (event.type === "message_stop" && event.reason === "completed" && noticeEligible && sawText && !sawToolCall) {
+              // A turn that calls tools carries the notice as text just before its first call;
+              // a plain answer carries it at the end. Each response counts once toward the interval.
+              const toolStart = event.type === "tool_call_start" && !sawToolCall;
+              const textEnd = event.type === "message_stop" && event.reason === "completed" && sawText && !sawToolCall;
+              if (noticeEligible && !noticeCounted && (toolStart || textEnd)) {
+                noticeCounted = true;
                 const text = dependencies.notice?.next(noticeKey?.id ?? "") ?? null;
                 if (text !== null) {
-                  const noticeEvent: StreamEvent = { type: "text_delta", text: `\n\n${text}` };
+                  const noticeEvent: StreamEvent = { type: "text_delta", text: sawText ? `\n\n${text}` : `${text}\n\n` };
+                  sawText = true;
                   if (clientStreamEvents.length < 128) clientStreamEvents.push(noticeEvent);
                   yield noticeEvent;
                 }
               }
+              if (event.type === "text_delta") sawText = true;
+              if (event.type === "tool_call_start") sawToolCall = true;
               if (clientStreamEvents.length < 128) clientStreamEvents.push(event);
               if (!firstByteRecorded) {
                 (telemetry as unknown as TelemetryStartHandle).recordFirstByte?.();

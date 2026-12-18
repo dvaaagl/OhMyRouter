@@ -62,3 +62,29 @@ describe("abuse policy", () => {
     expect(policy.selfUnbanMax).toBe(3);
   });
 });
+
+describe("networks", () => {
+  test("groups IPv4 by /24 and IPv6 by /48", async () => {
+    const { networkOf } = await import("./policy.js");
+    expect(networkOf("203.0.113.5")).toBe("203.0.113");
+    expect(networkOf("::ffff:203.0.113.9")).toBe("203.0.113");
+    expect(networkOf("2001:db8:abcd:12::1")).toBe("2001:db8:abcd");
+    expect(networkOf("2001:db8::1")).toBe("2001:db8:0");
+    expect(networkOf(null)).toBeNull();
+    expect(networkOf("not-an-ip")).toBeNull();
+  });
+
+  test("round-the-clock use needs several networks too", async () => {
+    const { NetworkWindow, decideNetworkAbuse, DEFAULT_ABUSE_POLICY } = await import("./policy.js");
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    const solo = new NetworkWindow();
+    for (let h = 0; h < 24; h += 1) solo.add("10.0.0", now - h * 3_600_000 + 1);
+    expect(decideNetworkAbuse(solo, DEFAULT_ABUSE_POLICY, now)).toBeNull();
+    const shared = new NetworkWindow();
+    const three = new NetworkWindow();
+    for (let h = 0; h < 24; h += 1) three.add(["10.0.0", "10.0.1", "10.0.2"][h % 3]!, now - h * 3_600_000 + 1);
+    expect(decideNetworkAbuse(three, DEFAULT_ABUSE_POLICY, now)).toBeNull();
+    for (let h = 0; h < 24; h += 1) shared.add(["10.0.0", "10.0.1", "10.0.2", "10.0.3"][h % 4]!, now - h * 3_600_000 + 1);
+    expect(decideNetworkAbuse(shared, DEFAULT_ABUSE_POLICY, now)).toContain("aktif");
+  });
+});

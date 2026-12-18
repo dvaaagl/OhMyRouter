@@ -3,7 +3,10 @@
 const JAKARTA_OFFSET_MS = 7 * 60 * 60 * 1_000;
 
 /** Why a key was suspended. */
-export type SuspendReason = "fair_use" | "hammering" | "key_sharing" | "admin";
+export type SuspendReason = "fair_use" | "hammering" | "key_sharing" | "reseller" | "admin";
+
+/** Reasons only an admin may lift: a buyer who shares or resells a key cannot unban it themselves. */
+export const ADMIN_ONLY_REASONS: ReadonlySet<string> = new Set(["key_sharing", "reseller"]);
 
 /** Admission rejection kinds the monitor counts. */
 export type RejectKind = "rpm" | "concurrency" | "ip_limit";
@@ -24,6 +27,14 @@ export interface AbusePolicy {
   readonly windowMs: number;
   /** How many times a buyer may lift a suspension themselves. */
   readonly selfUnbanMax: number;
+  /** Distinct networks (/24 IPv4, /48 IPv6) inside `sharingWindowMs` that mean the key is used by several people. */
+  readonly sharingNetworks: number;
+  /** Window for `sharingNetworks`. */
+  readonly sharingWindowMs: number;
+  /** Distinct networks in 24 hours that mean the key is passed around. */
+  readonly dailyNetworks: number;
+  /** Hours with traffic in the last 24 that, together with half the daily network limit (at least four), mean round-the-clock shared use. */
+  readonly nonstopHours: number;
 }
 
 /** Defaults used until an admin changes them. */
@@ -31,10 +42,14 @@ export const DEFAULT_ABUSE_POLICY: AbusePolicy = {
   autoSuspend: true,
   cachedWeight: 0.1,
   warnAt: 0.8,
-  hammerRejects: 300,
-  sharingRejects: 30,
+  hammerRejects: 120,
+  sharingRejects: 10,
   windowMs: 10 * 60_000,
   selfUnbanMax: 3,
+  sharingNetworks: 3,
+  sharingWindowMs: 15 * 60_000,
+  dailyNetworks: 8,
+  nonstopHours: 22,
 };
 
 /**
@@ -217,5 +232,114 @@ export function parseAbusePolicy(settings: Readonly<Record<string, string | unde
     sharingRejects: Math.floor(num("abuse_sharing_rejects", DEFAULT_ABUSE_POLICY.sharingRejects, 3, 100_000)),
     windowMs: Math.floor(num("abuse_window_minutes", DEFAULT_ABUSE_POLICY.windowMs / 60_000, 1, 1_440)) * 60_000,
     selfUnbanMax: Math.floor(num("abuse_self_unban_max", DEFAULT_ABUSE_POLICY.selfUnbanMax, 0, 100)),
+    sharingNetworks: Math.floor(num("abuse_sharing_networks", DEFAULT_ABUSE_POLICY.sharingNetworks, 2, 1_000)),
+    sharingWindowMs: Math.floor(num("abuse_sharing_window_minutes", DEFAULT_ABUSE_POLICY.sharingWindowMs / 60_000, 1, 1_440)) * 60_000,
+    dailyNetworks: Math.floor(num("abuse_daily_networks", DEFAULT_ABUSE_POLICY.dailyNetworks, 2, 10_000)),
+    nonstopHours: Math.floor(num("abuse_nonstop_hours", DEFAULT_ABUSE_POLICY.nonstopHours, 12, 25)),
   };
+}
+
+/**
+ * The network an address belongs to: /24 for IPv4, /48 for IPv6. One person's phone or laptop
+ * moves within a network far more often than across several at once.
+ *
+ * @param ip Client address.
+ * @returns A network label, or null for an unknown address.
+ */
+export function networkOf(ip: string | null): string | null {
+  if (ip === null) return null;
+  const clean = ip.trim().toLowerCase().replace(/^::ffff:/, "");
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(clean);
+  if (v4 !== null) return `${v4[1]}.${v4[2]}.${v4[3]}`;
+  if (!clean.includes(":")) return null;
+  const [head = ""] = clean.split("::");
+  const groups = head.split(":").filter((group) => group.length > 0);
+  while (groups.length < 3) groups.push("0");
+  return groups.slice(0, 3).join(":");
+}
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** Networks and active hours of one key over the last 24 hours. */
+export class NetworkWindow {
+  /** Last time each network was seen. */
+  private readonly networks = new Map<string, number>();
+  /** Hour buckets (epoch hours) with traffic. */
+  private readonly hours = new Set<number>();
+
+  /**
+   * Records traffic from a network.
+   *
+   * @param network Network label from `networkOf`.
+   * @param at Epoch milliseconds.
+   */
+  public add(network: string, at: number): void {
+    const last = this.networks.get(network) ?? 0;
+    if (at > last) {
+      this.networks.delete(network);
+      this.networks.set(network, at);
+    }
+    this.hours.add(Math.floor(at / HOUR_MS));
+    // Bound memory: past this many networks the decision is already made.
+    if (this.networks.size > 256) {
+      const oldest = this.networks.keys().next().value;
+      if (oldest !== undefined) this.networks.delete(oldest);
+    }
+  }
+
+  /** Drops what is older than 24 hours. */
+  public prune(now: number): void {
+    for (const [network, at] of this.networks) if (at <= now - DAY_MS) this.networks.delete(network);
+    const firstHour = Math.floor((now - DAY_MS) / HOUR_MS);
+    for (const hour of this.hours) if (hour <= firstHour) this.hours.delete(hour);
+  }
+
+  /**
+   * Networks seen within a window.
+   *
+   * @param now Epoch milliseconds.
+   * @param windowMs Window length.
+   * @returns Distinct networks.
+   */
+  public distinct(now: number, windowMs: number): number {
+    let count = 0;
+    for (const at of this.networks.values()) if (at > now - windowMs) count += 1;
+    return count;
+  }
+
+  /** @returns Hours with traffic in the last 24. */
+  public activeHours(now: number): number {
+    const firstHour = Math.floor((now - DAY_MS) / HOUR_MS);
+    let count = 0;
+    for (const hour of this.hours) if (hour > firstHour) count += 1;
+    return count;
+  }
+
+  /** Forgets everything, used after an admin unban. */
+  public clear(): void {
+    this.networks.clear();
+    this.hours.clear();
+  }
+}
+
+/**
+ * Decides whether a key's networks show it is shared or resold.
+ *
+ * @param window The key's network window.
+ * @param policy Current policy.
+ * @param now Epoch milliseconds.
+ * @returns Detail for the suspension, or null.
+ */
+export function decideNetworkAbuse(window: NetworkWindow, policy: AbusePolicy, now: number): string | null {
+  if (!policy.autoSuspend) return null;
+  const recent = window.distinct(now, policy.sharingWindowMs);
+  if (recent >= policy.sharingNetworks) {
+    return `dipakai dari ${recent} jaringan berbeda dalam ${Math.round(policy.sharingWindowMs / 60_000)} menit`;
+  }
+  const daily = window.distinct(now, DAY_MS);
+  if (daily >= policy.dailyNetworks) return `dipakai dari ${daily} jaringan berbeda dalam 24 jam`;
+  const hours = window.activeHours(now);
+  if (hours >= policy.nonstopHours && daily >= Math.max(4, Math.ceil(policy.dailyNetworks / 2))) return `aktif ${hours} dari 24 jam terakhir dari ${daily} jaringan berbeda`;
+  return null;
 }

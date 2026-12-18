@@ -31,6 +31,8 @@ export interface AdmissionAbuseHooks {
   check(apiKeyId: string): AbuseVerdict;
   recordReject(apiKeyId: string, kind: RejectKind): void;
   recordUsage(apiKeyId: string, usage: MeteredUsage | null): void;
+  /** Records the client address; true when the key is now suspended for shared use. */
+  observe?(apiKeyId: string, ip: string | null): boolean;
 }
 
 export interface AdmissionLease {
@@ -175,6 +177,7 @@ export class ApiKeyAdmission {
     this.evict(now);
     const verdict = this.abuse?.check(key.id) ?? { action: "allow" as const };
     if (verdict.action === "suspended") throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
+    if (this.abuse?.observe?.(key.id, clientIp) === true) throw admissionError("key_suspended", KEY_SUSPENDED_MESSAGE);
     if (verdict.action === "exhausted") throw admissionError("quota_exceeded", TOKENS_EXHAUSTED_MESSAGE);
     if (verdict.action === "throttle") {
       const hours = Math.max(1, Math.ceil(verdict.retryAfterMs / 3_600_000));
