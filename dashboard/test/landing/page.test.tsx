@@ -32,7 +32,7 @@ describe("LandingPage", () => {
     mockCatalog(okCatalog([{ id: "openai/gpt-x", provider: "openai", name: null, contextTokens: 256000 }]));
     render(<LandingPage />);
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Vibe coding,");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Satu router untuk");
     // The hero receipt also prints the first live model, so look inside the catalog itself.
     const catalog = within(document.getElementById("model") as HTMLElement);
     expect(await catalog.findByText("openai/gpt-x")).toBeInTheDocument();
@@ -75,7 +75,7 @@ describe("LandingPage", () => {
     mockCatalog(okCatalog([]));
     render(<LandingPage />);
     fireEvent.click(screen.getByRole("button", { name: "Ganti bahasa ke English" }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("zero downtime.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One router for");
     expect(document.documentElement.lang).toBe("en");
     fireEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement.dataset.theme).toBe("light");
