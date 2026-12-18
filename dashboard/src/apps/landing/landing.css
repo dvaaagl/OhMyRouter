@@ -413,7 +413,7 @@ html[data-scrolled] .site-header {
 
 /* ——— Hero ——— */
 .hero {
-  max-width: 980px;
+  max-width: 1160px;
   margin: 0 auto;
   padding: clamp(118px, 16vh, 168px) var(--gutter) 0;
   text-align: center;
@@ -463,7 +463,7 @@ html[data-scrolled] .site-header {
 }
 .hero-title {
   margin-top: 26px;
-  font: 800 clamp(46px, 8.6vw, 112px) / 0.94 var(--display);
+  font: 800 clamp(48px, 8.6vw, 112px) / 0.94 var(--display);
   font-stretch: 96%;
   letter-spacing: -0.05em;
   text-wrap: balance;
