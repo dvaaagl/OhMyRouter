@@ -16,7 +16,7 @@ export interface KeyAbuseState {
   readonly tokenQuota: number | null;
   /** Weighted tokens spent so far, durable. */
   readonly tokenUsed: number;
-  /** Owned by someone on the `abuse_exempt_users` list: never suspended automatically. */
+  /** Owned by someone on the `abuse_exempt_users` list, or listed in `abuse_exempt_keys`: never suspended automatically. */
   readonly exempt?: boolean;
   /** Last unban, epoch ms: traffic before it does not count toward sharing again. */
   readonly unbannedAt?: number | null;
@@ -145,7 +145,10 @@ export function createAbuseRepository(pool: PostgresPool) {
           LEFT JOIN telegram_users eu ON eu.telegram_id = ek.telegram_id
           WHERE ek.api_key_id = a.id AND ek.deleted_at IS NULL
             AND (lower(eu.username) = ANY(regexp_split_to_array(lower(replace(es.value, '@', '')), '[\\s,]+'))
-              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+')))) AS exempt,
+              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+'))))
+        -- Keys without a Telegram owner (made in the console) are exempted by id or prefix.
+            OR EXISTS (SELECT 1 FROM store_settings ks WHERE ks.key = 'abuse_exempt_keys'
+              AND (a.id = ANY(regexp_split_to_array(ks.value, '[\\s,]+')) OR a.key_prefix = ANY(regexp_split_to_array(ks.value, '[\\s,]+')))) AS exempt,
         (SELECT max(created_at) FROM key_suspension_events ev WHERE ev.api_key_id = a.id AND ev.action = 'UNBAN') AS unbanned_at,
         (SELECT tk.is_trial FROM store_keys tk WHERE tk.api_key_id = a.id AND tk.deleted_at IS NULL LIMIT 1) AS is_trial,
         (SELECT tk.telegram_id FROM store_keys tk WHERE tk.api_key_id = a.id AND tk.deleted_at IS NULL LIMIT 1) AS owner_telegram_id
@@ -288,7 +291,9 @@ export function createAbuseRepository(pool: PostgresPool) {
           LEFT JOIN telegram_users eu ON eu.telegram_id = ek.telegram_id
           WHERE ek.api_key_id = a.id AND ek.deleted_at IS NULL
             AND (lower(eu.username) = ANY(regexp_split_to_array(lower(replace(es.value, '@', '')), '[\\s,]+'))
-              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+')))) RETURNING a.id`
+              OR ek.telegram_id::text = ANY(regexp_split_to_array(replace(es.value, '@', ''), '[\\s,]+'))))
+              AND NOT EXISTS (SELECT 1 FROM store_settings ks WHERE ks.key = 'abuse_exempt_keys'
+                AND (a.id = ANY(regexp_split_to_array(ks.value, '[\\s,]+')) OR a.key_prefix = ANY(regexp_split_to_array(ks.value, '[\\s,]+')))) RETURNING a.id`
           : await t`UPDATE api_keys SET suspended_at = now(), suspend_reason = ${input.reason}, suspend_detail = ${input.detail}
               WHERE id = ${apiKeyId} AND suspended_at IS NULL RETURNING id`;
         if (rows.length === 0) return false;
