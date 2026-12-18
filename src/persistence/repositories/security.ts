@@ -115,7 +115,7 @@ export interface RateLimitCounter {
 }
 
 export interface RateLimitRepositoryShape {
-  touch(ip: string, scope: "open" | "console", limitPerMinute: number): Promise<{ count: number; remaining: number; windowStartedAt: string }>;
+  touch(ip: string, scope: "open" | "console" | "account" | "account-login", limitPerMinute: number): Promise<{ count: number; remaining: number; windowStartedAt: string }>;
   pruneStale(olderThanMs: number): Promise<number>;
 }
 

@@ -827,6 +827,7 @@ export function LandingPage() {
               </a>
             ))}
             {store.consoleLink === true && <a href="/console/login">{t.nav.console}</a>}
+            <a href="/account" className="nav-account">{t.nav.account}</a>
           </nav>
           <div className="site-actions">
             <button type="button" className="tool" aria-label={t.a11y.lang} onClick={() => setLang(lang === "id" ? "en" : "id")}>
@@ -952,6 +953,7 @@ export function LandingPage() {
           <a href="#beli">{t.nav.buy}</a>
           <a href="/llms.txt">llms.txt</a>
           {store.consoleLink === true && <a href="/console/login">{t.nav.console}</a>}
+          <a href="/account">{t.nav.account}</a>
         </nav>
         <p className="footer-rights">© {new Date().getFullYear()} {t.footer.rights} · OpenAI &amp; Anthropic compatible</p>
       </footer>

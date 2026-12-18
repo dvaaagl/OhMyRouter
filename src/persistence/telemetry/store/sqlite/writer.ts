@@ -46,6 +46,10 @@ function buildFilterClause(filter: UsageFilter, params: unknown[]): string {
     clause += " AND model = ?";
     params.push(filter.model);
   }
+  if (filter.apiKeyId) {
+    clause += " AND api_key_id = ?";
+    params.push(filter.apiKeyId);
+  }
   return clause;
 }
 
@@ -210,6 +214,14 @@ export class SqliteTelemetryStore implements TelemetryStore {
     if (filter.model) {
       where += " AND model = ?";
       params.push(filter.model);
+    }
+    if (filter.apiKeyId) {
+      where += " AND api_key_id = ?";
+      params.push(filter.apiKeyId);
+    }
+    if (filter.minStatus !== null && filter.minStatus !== undefined) {
+      where += " AND status >= ?";
+      params.push(filter.minStatus);
     }
     params.push(limit + 1);
     const rows = (this.db.query(`SELECT id, trace_id, endpoint, surface, provider, model, status, error_kind, error_provider_code, error_provider_type, error_upstream_request_id, error_retry_after_ms, client_ip, api_key_id, api_key_prefix, meta_json, input_tokens, output_tokens, cached_tokens, total_tokens, tffb_ms, tfft_ms, message_count, tool_count, image_count, started_at, finished_at, created_at, account_id, proxy_id, reasoning_tokens FROM request_events ${where} ORDER BY id DESC LIMIT ?`) as unknown as { all(...a: unknown[]): unknown[] }).all(...params) as Array<Record<string, unknown>>;

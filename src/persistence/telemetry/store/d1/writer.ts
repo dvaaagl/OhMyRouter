@@ -33,6 +33,7 @@ function d1FilterClause(filter: UsageFilter, params: unknown[]): string {
   if (filter.to) { clause += " AND created_at <= ?"; params.push(storedTime(filter.to)); }
   if (filter.provider) { clause += " AND provider = ?"; params.push(filter.provider); }
   if (filter.model) { clause += " AND model = ?"; params.push(filter.model); }
+  if (filter.apiKeyId) { clause += " AND api_key_id = ?"; params.push(filter.apiKeyId); }
   return clause;
 }
 
@@ -179,6 +180,14 @@ export class D1TelemetryStore implements TelemetryStore {
     if (filter.model) {
       conditions.push("model = ?");
       params.push(filter.model);
+    }
+    if (filter.apiKeyId) {
+      conditions.push("api_key_id = ?");
+      params.push(filter.apiKeyId);
+    }
+    if (filter.minStatus !== null && filter.minStatus !== undefined) {
+      conditions.push("status >= ?");
+      params.push(filter.minStatus);
     }
     if (filter.from) {
       conditions.push("created_at >= ?");

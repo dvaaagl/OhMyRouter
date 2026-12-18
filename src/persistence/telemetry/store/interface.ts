@@ -42,6 +42,10 @@ export interface TelemetryQuery {
   readonly to?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;
+  /** Only requests made with this API key. */
+  readonly apiKeyId?: string | null;
+  /** Only requests whose HTTP status is at least this (400 lists failures). */
+  readonly minStatus?: number | null;
 }
 
 export interface TelemetryRow {
@@ -140,6 +144,8 @@ export interface UsageFilter {
   readonly to?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;
+  /** Only requests made with this API key. */
+  readonly apiKeyId?: string | null;
 }
 
 export interface ChartBucket {

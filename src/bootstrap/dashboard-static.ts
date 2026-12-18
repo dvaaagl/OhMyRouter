@@ -85,6 +85,7 @@ function redirectResponse(location: string): Response {
  */
 function isApiPath(pathname: string): boolean {
   if (pathname.startsWith("/console/api/")) return true;
+  if (pathname.startsWith("/account/api/")) return true;
   // Share data endpoints sit under the same prefix as the share page.
   if (pathname.startsWith("/share/") && (pathname.endsWith("/data") || pathname.endsWith("/stream"))) {
     return true;
@@ -100,7 +101,7 @@ function isApiPath(pathname: string): boolean {
  *  2. API namespaces → `null` (let the router answer)
  *  3. an existing file under the dist root (favicon, `when_yah/`, `providers/`, …)
  *  4. `/` → `landing.html`
- *  5. SPA shells for `/console*` and `/share*`
+ *  5. SPA shells for `/console*`, `/share*` and `/account*`
  *
  * @param request Incoming HTTP request.
  * @param distRoot Dashboard Vite output directory; injectable for isolated tests.
@@ -123,7 +124,7 @@ export async function serveDashboardRequest(
 
   // The console and share shells are private surfaces and must never be indexed;
   // everything else in the dist root is public marketing content.
-  const indexable = !pathname.startsWith("/console") && !pathname.startsWith("/share");
+  const indexable = !pathname.startsWith("/console") && !pathname.startsWith("/share") && !pathname.startsWith("/account");
 
   // A real file on disk always wins. Vite's hashed `assets/` output is immutable,
   // everything copied from `public/` keeps its name and gets a short cache.
@@ -146,6 +147,9 @@ export async function serveDashboardRequest(
   }
   if (pathname === "/share" || pathname.startsWith("/share/")) {
     return fileResponse(resolve(distRoot, "share.html"), SHELL_CACHE, { request });
+  }
+  if (pathname === "/account" || pathname.startsWith("/account/")) {
+    return fileResponse(resolve(distRoot, "account.html"), SHELL_CACHE, { request });
   }
   return null;
 }

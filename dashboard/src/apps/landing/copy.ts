@@ -3,7 +3,7 @@ export type Lang = "id" | "en";
 
 /** All visible landing copy for one language. */
 export interface LandingCopy {
-  readonly nav: { readonly models: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string; readonly console: string };
+  readonly nav: { readonly models: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string; readonly console: string; readonly account: string };
   readonly buyTelegram: string;
   readonly buyUnset: string;
   readonly heroTitle: readonly [string, string];
@@ -76,7 +76,7 @@ export interface LandingCopy {
 
 export const COPY: Readonly<Record<Lang, LandingCopy>> = {
   id: {
-    nav: { models: "Model", pricing: "Harga", buy: "Cara beli", guide: "Panduan", faq: "FAQ", console: "Console" },
+    nav: { models: "Model", pricing: "Harga", buy: "Cara beli", guide: "Panduan", faq: "FAQ", console: "Console", account: "Masuk" },
     buyTelegram: "Beli via Telegram",
     buyUnset: "Kontak Telegram belum diatur",
     heroTitle: ["Satu router untuk", "semua agent coding."],
@@ -180,7 +180,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     a11y: { skip: "Langsung ke konten", menu: "Menu", toLight: "Ganti ke tema terang", toDark: "Ganti ke tema gelap", lang: "Ganti bahasa ke English" },
   },
   en: {
-    nav: { models: "Models", pricing: "Pricing", buy: "How to buy", guide: "Guide", faq: "FAQ", console: "Console" },
+    nav: { models: "Models", pricing: "Pricing", buy: "How to buy", guide: "Guide", faq: "FAQ", console: "Console", account: "Sign in" },
     buyTelegram: "Buy on Telegram",
     buyUnset: "Telegram contact not set yet",
     heroTitle: ["One router for", "every coding agent."],

@@ -15,6 +15,8 @@ const consoleBaseRedirect: Plugin = {
         // Serve landing at "/" and console at "/console/*" (SPA)
         if (pathname === "/") {
           request.url = "/landing.html";
+        } else if ((pathname === "/account" || pathname.startsWith("/account/")) && !pathname.startsWith("/account/api")) {
+          request.url = "/account.html";
         } else if (pathname.startsWith("/console/") || pathname === "/console") {
           // let Vite serve index.html (console) for /console/* — bypass via URL rewrite
           if (!pathname.startsWith("/console/api")) {
@@ -64,6 +66,10 @@ export default defineConfig({
         target: "http://127.0.0.1:12800",
         changeOrigin: false,
       },
+      "/account/api": {
+        target: "http://127.0.0.1:12800",
+        changeOrigin: false,
+      },
       "/v1": {
         target: "http://127.0.0.1:12800",
         changeOrigin: false,
@@ -93,6 +99,7 @@ export default defineConfig({
         landing: "landing.html",
         console: "index.html",
         share: "share.html",
+        account: "account.html",
       },
       output: {
         manualChunks: {

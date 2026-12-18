@@ -14,6 +14,10 @@ import type { ProviderRegistry } from "../providers/registry.js";
 import { createMontanaApiKeyPort } from "../api/montana-auth.js";
 import { serveDashboardRequest } from "./dashboard-static.js";
 import { createConsoleGate } from "../api/console-gate.js";
+import { createAccountRouter } from "../api/account/routes.js";
+import { accountSigningKey } from "../api/account/session.js";
+import type { AccountService } from "../api/account/service.js";
+import { resolveEncryptionKey } from "../persistence/crypto.js";
 
 export interface RouteRepositoryPort {
   readonly getRouteSnapshot: () => Promise<RouteSnapshot>;
@@ -42,6 +46,8 @@ export interface PersistencePorts {
   /** Admission-side abuse monitor; the proxy port plugs it into API-key admission. */
   readonly abuseMonitor?: import("../runtime/abuse/monitor.js").AbuseMonitor;
   readonly console: ConsoleDependencies["services"];
+  /** Customer portal: buyers sign in with their API key. Absent in tests that do not need it. */
+  readonly account?: AccountService;
   readonly coordination: {
     readonly kind: "redis" | "local";
     readonly degraded: () => boolean;
@@ -157,6 +163,19 @@ export function createApplication(options: CreateApplicationOptions): Applicatio
   });
   (shareGuard as unknown as { use: (p: unknown) => unknown }).use(shareRouter as unknown as Parameters<Elysia["use"]>[0]);
   (app as unknown as { use: (p: unknown) => unknown }).use(shareGuard as unknown as Parameters<Elysia["use"]>[0]);
+
+  if (persistence.account !== undefined) {
+    const accountRouter = createAccountRouter({
+      service: persistence.account,
+      signingKey: accountSigningKey(resolveEncryptionKey()),
+      guard: {
+        clientIp: clientIpForBan,
+        isBanned: (ip) => ipBanRepo.isBanned(ip),
+        touch: (ip, scope, limit) => rateLimitRepo.touch(ip, scope, limit),
+      },
+    });
+    (app as unknown as { use: (p: unknown) => unknown }).use(accountRouter as unknown as Parameters<Elysia["use"]>[0]);
+  }
 
   (app as unknown as { all: (p: string, fn: (ctx: unknown) => Promise<Response>) => unknown }).all("/*", async ({ request }: any /* Elysia ctx */) => {
     const dashboardResponse = await serveDashboardRequest(request as Request);

@@ -61,7 +61,16 @@ function canonicalSlug(provider: string, modelId: string): string {
   return modelId.startsWith(`${provider}/`) ? modelId : `${provider}/${modelId}`;
 }
 
-async function modelsForShare(pool: PostgresPool, row: ShareApiKeyRow, registry: ProviderRegistry): Promise<string[]> {
+/**
+ * Model ids a key may call: enabled models of providers with a live account, narrowed by the
+ * key's provider and model allow/deny lists. Shared by the share page and the customer portal.
+ *
+ * @param pool PostgreSQL pool.
+ * @param row The key's allow and deny lists.
+ * @param registry Provider registry.
+ * @returns Sorted `provider/model` ids.
+ */
+export async function modelsForShare(pool: PostgresPool, row: Pick<ShareApiKeyRow, "provider_allowlist" | "model_allowlist" | "model_denylist">, registry: ProviderRegistry): Promise<string[]> {
   const activeRows = (await pool`SELECT DISTINCT provider FROM provider_accounts WHERE active = true`) as unknown as Array<{ provider: string }>;
   const eligible = new Set(activeRows.map((account) => account.provider));
   for (const adapter of registry.list()) {

@@ -378,10 +378,12 @@ function createTelemetryPipelineSync(store: TelemetryStore, options: TelemetryPi
         to: filter.to ?? null,
         provider: filter.provider ?? null,
         model: filter.model ?? null,
+        apiKeyId: filter.apiKeyId ?? null,
+        minStatus: filter.minStatus ?? null,
       });
       const cached = await queryCache?.get<{ rows: TelemetryRow[]; nextCursor: number | null }>(key);
       if (cached) return cached;
-      const res = await store.query({ limit: filter.limit, cursor: filter.cursor ?? null, provider: filter.provider ?? null, model: filter.model ?? null, from: filter.from ?? null, to: filter.to ?? null });
+      const res = await store.query({ limit: filter.limit, cursor: filter.cursor ?? null, provider: filter.provider ?? null, model: filter.model ?? null, from: filter.from ?? null, to: filter.to ?? null, apiKeyId: filter.apiKeyId ?? null, minStatus: filter.minStatus ?? null });
       await queryCache?.set(key, res, 15000);
       return res;
     },

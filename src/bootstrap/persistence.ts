@@ -24,6 +24,9 @@ import { createProxyHealth } from "./proxy-health.js";
 import { createAbuseRepository } from "../persistence/repositories/abuse.js";
 import { AbuseMonitor, type AbuseEvent } from "../runtime/abuse/monitor.js";
 import { createAbuseService, type AbuseNotice } from "../console/services/abuse.js";
+import { createAccountService } from "../api/account/service.js";
+import { modelsForShare } from "../api/share.js";
+import { createStoreRepository } from "../telegram/store.js";
 
 // ── Real PostgreSQL-backed persistence factory ───────────────────────────────
 
@@ -134,6 +137,22 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     shop: telegram.shop,
   });
 
+  const botUsername = Bun.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || null;
+  const account = createAccountService({
+    pool,
+    keys: publicPorts.consoleApiKeys,
+    store: createStoreRepository(pool),
+    telemetry,
+    abuse,
+    modelsForKey: async (row) => {
+      const rebranded = await publicPorts.rebrandedModelsForKey(row.id).catch(() => null);
+      if (rebranded !== null) return { brand: rebranded.brand, models: rebranded.models };
+      return { brand: null, models: await modelsForShare(pool, { provider_allowlist: row.providerAllowlist, model_allowlist: row.modelAllowlist, model_denylist: row.modelDenylist }, registry) };
+    },
+    publicOrigin: Bun.env.PUBLIC_ORIGIN?.trim() || "http://127.0.0.1:12800",
+    botUrl: botUsername === null ? null : `https://t.me/${botUsername}`,
+  });
+
   const proxyHealth = createProxyHealth(pool, onRouteMutation, telegram.enabled ? (text) => telegram.notifyAdmins(text) : undefined, Bun.env);
 
   const readiness = async (): Promise<{ ok: boolean; reason?: string }> => {
@@ -178,6 +197,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     ipBan: ipBanRepo,
     rateLimit: rateLimitRepo,
     console: consoleServices,
+    account,
     coordination: coordinationPort,
     routeRepositories: { ...repositories, leaseCredential: quotaRuntime.leaseCredential },
     registry,
