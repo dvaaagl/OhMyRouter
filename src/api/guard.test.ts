@@ -76,17 +76,17 @@ describe("rate limit clamping (NaN/negative/Infinity)", () => {
     const guard = createRateLimitGuard({ session: mockSession as never, rateLimit: mockRateLimit as never, ipBan: undefined } as never);
     const req = new Request("http://example.com/console/api/test", { headers: { "x-real-ip": "1.1.1.1" } });
     await guard({ request: req, set: {} } as never);
-    expect(touches[0]?.limit).toBe(200);
+    expect(touches[0]?.limit).toBe(600);
 
     touches.length = 0;
     Bun.env.CONSOLE_RATE_LIMIT_PER_MIN = "-5";
     await guard({ request: req, set: {} } as never);
-    expect(touches[0]?.limit).toBe(200);
+    expect(touches[0]?.limit).toBe(600);
 
     touches.length = 0;
     Bun.env.CONSOLE_RATE_LIMIT_PER_MIN = "Infinity";
     await guard({ request: req, set: {} } as never);
-    expect(touches[0]?.limit).toBe(200);
+    expect(touches[0]?.limit).toBe(600);
 
     touches.length = 0;
     Bun.env.CONSOLE_RATE_LIMIT_PER_MIN = "999999";
@@ -176,4 +176,17 @@ describe("console cookie Secure behavior", () => {
     const c = buildConsoleSessionCookie("tok");
     expect(c).not.toContain("Secure");
   });
+});
+
+test("a signed-in admin over the console rate limit is slowed down, not IP-banned", async () => {
+  const bans: string[] = [];
+  const guard = createRateLimitGuard({
+    session: { verify: async () => ({ id: "s1" }) } as never,
+    rateLimit: { touch: async () => ({ count: 10_000, remaining: 0 }) } as never,
+    ipBan: { recordFailure: async (ip: string) => { bans.push(ip); }, isBanned: async () => false, unban: async () => true } as never,
+  } as never);
+  const set: { status?: number } = {};
+  const response = await guard({ request: new Request("http://example.com/console/api/probe", { headers: { "x-real-ip": "1.1.1.1" } }), set } as never);
+  expect((response as Response).status).toBe(429);
+  expect(bans).toHaveLength(0);
 });

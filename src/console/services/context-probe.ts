@@ -7,6 +7,11 @@
 // a full probe can outlast the 100 s proxy timeout in front of the console.
 
 import type { ProviderRegistry } from "../../providers/registry.js";
+import type { Surface } from "../../proxy/types/surface.js";
+import type { ProviderUsage } from "../../proxy/types/telemetry.js";
+import { resolveModelWireSurface } from "../../proxy/translate/policy.js";
+import { NetworkSelector } from "../../proxy/transport/network.js";
+import { accountRoute, loadProxyEntries } from "./account-proxy.js";
 import type { PostgresPool } from "../../persistence/pool.js";
 import { decryptWithKey, resolveEncryptionKey } from "../../persistence/crypto.js";
 
@@ -60,6 +65,7 @@ const DEFAULT_CEILING = 1_048_576;
 const MAX_SEARCH_STEPS = 7;
 const REQUEST_TIMEOUT_MS = 240_000;
 const MAX_RUNNING = 3;
+const RETRY_PAUSE_MS = 15_000;
 const JOB_TTL_MS = 60 * 60 * 1000;
 
 // A varied, ordinary vocabulary: about one token per word on common tokenizers, never compressed.
@@ -181,22 +187,91 @@ function formatTokens(value: number): string {
   return String(value);
 }
 
+/** The parts of a built-in provider adapter that a chat through it needs. */
+interface CallableAdapter {
+  readonly metadata: Parameters<typeof resolveModelWireSurface>[0];
+  readonly capabilities: Parameters<typeof resolveModelWireSurface>[1];
+  readonly models: { get(id: string): { capabilities: Parameters<typeof resolveModelWireSurface>[2] } | undefined };
+  resolveTarget(modelId: string, surface: Surface): unknown;
+  call(input: unknown): Promise<unknown>;
+  mapError(error: unknown): { statusCode: number | null; kind: string; safeMessage: string };
+}
+
+/**
+ * Gives a built-in provider the raw chat that context detection needs: one request through the
+ * provider's own adapter, on the same proxy route live traffic would take for that account. A
+ * failed answer keeps the upstream's own error text, which usually states the limit.
+ *
+ * @param adapter Provider adapter.
+ * @param providerId Provider slug.
+ * @param accountId Account whose credential is used.
+ * @param pool PostgreSQL pool, for the account's proxy route.
+ * @param network Proxy selector.
+ */
+export function adapterRawChat(adapter: CallableAdapter, providerId: string, accountId: string | null, pool: PostgresPool, network: NetworkSelector): RawChatAdapter {
+  return {
+    async rawChat(input) {
+      const surface = resolveModelWireSurface(adapter.metadata, adapter.capabilities, adapter.models.get(input.modelId)?.capabilities ?? null, "openai-responses" as Surface);
+      if (surface === null) return { status: 400, body: JSON.stringify({ error: { message: `No compatible surface for ${input.modelId}` } }), anthropic: false };
+      const target = adapter.resolveTarget(input.modelId, surface);
+      const preferredProxyId = await accountRoute(pool, providerId, accountId).catch(() => null);
+      const selected = await network.select({ providerId, affinityKey: `context:${providerId}`, preferredProxyId });
+      if (selected === null) return { status: 503, body: JSON.stringify({ error: { message: "No eligible proxy route for this provider." } }), anthropic: false };
+      let errorBody: Promise<string> | null = null;
+      const capture = {
+        request() {},
+        response() {},
+        // The upstream error text is read here: adapters keep only a sanitized summary of it.
+        observeResponse(response: Response): Response {
+          if (!response.ok && errorBody === null) errorBody = response.clone().text().catch(() => "");
+          return response;
+        },
+      };
+      const request = {
+        model: input.modelId,
+        messages: [{ role: "user", content: [{ type: "text", text: input.prompt }] }],
+        tools: [],
+        toolChoice: undefined,
+        stream: false,
+        maxTokens: input.maxTokens,
+        limits: { connectTimeoutMs: 60_000, firstByteTimeoutMs: REQUEST_TIMEOUT_MS, idleTimeoutMs: 120_000, totalTimeoutMs: REQUEST_TIMEOUT_MS },
+      };
+      try {
+        const result = (await adapter.call({ request, target, credential: input.credential, signal: input.signal, network: { ...selected.selection, proxyId: selected.proxyId }, capture })) as { mode: string; events?: AsyncIterable<unknown>; usage?: ProviderUsage | null; body?: { usage?: Record<string, unknown> } };
+        if (result.mode === "stream" && result.events !== undefined) for await (const _event of result.events) { /* drain */ }
+        const prompt = result.usage?.promptTokens ?? result.usage?.inputTokens ?? (typeof result.body?.usage?.prompt_tokens === "number" ? result.body.usage.prompt_tokens : typeof result.body?.usage?.input_tokens === "number" ? result.body.usage.input_tokens : null);
+        return { status: 200, body: JSON.stringify({ usage: prompt === null ? {} : { prompt_tokens: prompt } }), anthropic: false };
+      } catch (error) {
+        const mapped = adapter.mapError(error);
+        const raw = errorBody === null ? "" : await errorBody;
+        if (raw.trim() !== "") return { status: mapped.statusCode ?? 502, body: raw, anthropic: false };
+        // No HTTP error body (the upstream refused inside a stream): the adapter's own message is the upstream's text.
+        const upstream = error instanceof Error && error.message.length > 0 ? error.message : mapped.safeMessage;
+        const overflow = mapped.kind === "context_overflow";
+        const message = overflow ? `The prompt exceeds the model's context length. ${upstream}` : upstream;
+        return { status: overflow ? 400 : mapped.statusCode ?? 502, body: JSON.stringify({ error: { message } }), anthropic: false };
+      }
+    },
+  };
+}
+
 export function createContextProbeService(registry: ProviderRegistry, pool: PostgresPool): ContextProbeService {
   const jobs = new Map<string, ContextJob>();
+  const network = new NetworkSelector({ getProxies: async () => loadProxyEntries(pool).catch(() => []) });
 
   function prune(): void {
     const cutoff = Date.now() - JOB_TTL_MS;
     for (const [id, job] of jobs) if (job.finishedAt !== null && Date.parse(job.finishedAt) < cutoff) jobs.delete(id);
   }
 
-  async function credentialFor(provider: string): Promise<string | null> {
-    const rows = (await pool`SELECT credential_encrypted FROM provider_accounts WHERE provider = ${provider} AND active = true ORDER BY priority LIMIT 1`) as unknown as Array<{ credential_encrypted: string }>;
+  async function credentialFor(provider: string): Promise<{ id: string; credential: string } | null> {
+    const rows = (await pool`SELECT id, credential_encrypted FROM provider_accounts WHERE provider = ${provider} AND active = true ORDER BY priority LIMIT 1`) as unknown as Array<{ id: string; credential_encrypted: string }>;
     const row = rows[0];
     if (row === undefined) return null;
     try {
-      return decryptWithKey(row.credential_encrypted, resolveEncryptionKey());
+      return { id: row.id, credential: decryptWithKey(row.credential_encrypted, resolveEncryptionKey()) };
     } catch {
-      return row.credential_encrypted;
+      return { id: row.id, credential: row.credential_encrypted };
     }
   }
 
@@ -218,10 +293,13 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
       WHERE model_id = ${model} AND provider IN (${storageId}, ${provider})
       RETURNING model_id`) as unknown as unknown[];
     if (updated.length > 0) return true;
-    const metadata = { context, contextProbe: probe, categories: ["text"] };
+    // A built-in model keeps its catalog pricing and categories when its measured context is stored.
+    const known = (registry.get(provider) as { models?: { get(id: string): { displayName?: string; categories?: unknown; pricing?: unknown; context?: Record<string, unknown> } | undefined } } | undefined)?.models?.get(model);
+    const metadata = { context: { ...(known?.context ?? {}), ...context }, contextProbe: probe, categories: known?.categories ?? ["text"], ...(known?.pricing === undefined || known.pricing === null ? {} : { pricing: known.pricing }) };
+    const source = custom.length === 0 && known !== undefined ? "discovered" : "manual";
     await pool`
-      INSERT INTO provider_models (provider, model_id, enabled, source, metadata_json)
-      VALUES (${storageId}, ${model}, true, 'manual', ${metadata}::jsonb)
+      INSERT INTO provider_models (provider, model_id, enabled, source, display_name, metadata_json)
+      VALUES (${storageId}, ${model}, true, ${source}, ${known?.displayName ?? null}, ${metadata}::jsonb)
       ON CONFLICT (provider, model_id) DO NOTHING`;
     return true;
   }
@@ -230,10 +308,18 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
     const log = (text: string): void => { job.steps.push({ at: new Date().toISOString(), text }); };
     let billed = 0;
     const send = async (words: number, maxTokens: number, sentTokens: number): Promise<ContextVerdict> => {
-      const answer = await adapter.rawChat({ credential, modelId: job.model, prompt: fillerPrompt(words), maxTokens, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      const verdict = classifyContextAnswer(answer.status, answer.body, sentTokens);
-      if (verdict.kind === "ok") billed += verdict.promptTokens ?? sentTokens;
-      return verdict;
+      for (let attempt = 0; ; attempt += 1) {
+        const answer = await adapter.rawChat({ credential, modelId: job.model, prompt: fillerPrompt(words), maxTokens, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        const verdict = classifyContextAnswer(answer.status, answer.body, sentTokens);
+        if (verdict.kind === "ok") billed += verdict.promptTokens ?? sentTokens;
+        // A busy upstream (429, 5xx) gets one more try after a pause before the answer counts.
+        if (verdict.kind === "error" && (verdict.status === 429 || verdict.status >= 500) && attempt === 0) {
+          log(`Upstream busy (HTTP ${verdict.status}); retrying in ${RETRY_PAUSE_MS / 1000}s…`);
+          await Bun.sleep(RETRY_PAUSE_MS);
+          continue;
+        }
+        return verdict;
+      }
     };
 
     // 1. Calibrate tokens per word, and make sure the model answers at all.
@@ -295,7 +381,11 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
       const mid = Math.round((low + high) / 2);
       log(`Trying ~${formatTokens(mid)} tokens…`);
       const verdict = await send(wordsFor(mid), 16, mid);
-      if (verdict.kind === "error") throw new Error(`Probe at ${formatTokens(mid)} failed: HTTP ${verdict.status} · ${verdict.message}`);
+      if (verdict.kind === "error") {
+        // The range so far is still worth keeping when the upstream gives up mid-search.
+        log(`Stopped at ~${formatTokens(mid)}: HTTP ${verdict.status} · ${verdict.message}`);
+        break;
+      }
       if (verdict.kind === "overflow" && verdict.limit !== null) {
         log(`Upstream states the context limit: ${formatTokens(verdict.limit)}.`);
         await finish({ contextTokens: verdict.limit, rejectedAtTokens: null, exact: true, method: "upstream-error" });
@@ -318,21 +408,26 @@ export function createContextProbeService(registry: ProviderRegistry, pool: Post
       prune();
       const input = (body ?? {}) as Record<string, unknown>;
       const provider = typeof input.provider === "string" ? input.provider.trim() : "";
-      const model = typeof input.model === "string" ? input.model.trim() : "";
+      const rawModel = typeof input.model === "string" ? input.model.trim() : "";
+      const model = rawModel.startsWith(`${provider}/`) ? rawModel.slice(provider.length + 1) : rawModel;
       const ceiling = typeof input.ceiling === "number" && (CEILINGS as readonly number[]).includes(input.ceiling) ? input.ceiling : DEFAULT_CEILING;
       if (provider.length === 0 || model.length === 0) return { ok: false, status: 400, code: "invalid_request", message: "provider and model required" };
-      const adapter = registry.get(provider) as unknown as Partial<RawChatAdapter> | undefined;
-      if (adapter === undefined) return { ok: false, status: 404, code: "model_not_found", message: `provider ${provider} not found` };
-      if (typeof adapter.rawChat !== "function") return { ok: false, status: 400, code: "capability_unsupported", message: "Context detection works on custom providers only." };
+      const adapter = registry.get(provider) as unknown as (Partial<RawChatAdapter> & Partial<CallableAdapter>) | null | undefined;
+      if (adapter === undefined || adapter === null) return { ok: false, status: 404, code: "model_not_found", message: `provider ${provider} not found` };
+      if (typeof adapter.rawChat !== "function" && typeof adapter.call !== "function") return { ok: false, status: 400, code: "capability_unsupported", message: "This provider cannot run a context probe." };
       const running = [...jobs.values()].filter((job) => job.status === "running");
       const same = running.find((job) => job.provider === provider && job.model === model);
       if (same !== undefined) return { ok: true, status: 200, data: { jobId: same.id } };
       if (running.length >= MAX_RUNNING) return { ok: false, status: 429, code: "rate_limited", message: `Already detecting ${running.length} models; wait for one to finish.` };
-      const credential = await credentialFor(provider);
-      if (credential === null) return { ok: false, status: 400, code: "invalid_request", message: `no active account for provider ${provider}` };
+      // Public providers need no account; every other provider probes with its first active one.
+      const noAuth = (adapter as { metadata?: { credentialKind?: string } }).metadata?.credentialKind === "none";
+      const account = noAuth ? { id: null, credential: "" } : await credentialFor(provider);
+      if (account === null) return { ok: false, status: 400, code: "invalid_request", message: `no active account for provider ${provider}` };
+      const chat: RawChatAdapter = typeof adapter.rawChat === "function" ? (adapter as RawChatAdapter) : adapterRawChat(adapter as CallableAdapter, provider, account.id, pool, network);
+      const credential = account.credential;
       const job: ContextJob = { id: crypto.randomUUID(), provider, model, ceiling, status: "running", steps: [], result: null, error: null, startedAt: new Date().toISOString(), finishedAt: null };
       jobs.set(job.id, job);
-      void run(job, adapter as RawChatAdapter, credential).catch((error: unknown) => {
+      void run(job, chat, credential).catch((error: unknown) => {
         job.status = "error";
         job.error = error instanceof Error ? (error.name === "TimeoutError" ? "Upstream timed out (a long prompt may need more than 4 minutes)." : error.message) : String(error);
         job.finishedAt = new Date().toISOString();

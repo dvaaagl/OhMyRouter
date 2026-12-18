@@ -6,7 +6,7 @@
 import { ProviderProxyCard } from "./provider-proxy-card";
 import { AccountProxySelect } from "./account-proxy-select";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowUpDown, Bot, Brain, Cable, CheckCircle2, Copy, Download, ExternalLink, Eye, FileJson, FileUp, FlaskConical, Globe, Info, KeyRound, Loader2, LockOpen, Pencil, Plus, PowerOff, RefreshCw, Trash2, Users, AlertTriangle } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, Bot, Brain, Cable, CheckCircle2, Copy, Download, ExternalLink, Eye, FileJson, FileUp, FlaskConical, Globe, Info, KeyRound, Loader2, LockOpen, Pencil, Plus, PowerOff, RefreshCw, Ruler, Trash2, Users, AlertTriangle } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "../../lib/toast";
@@ -27,6 +27,7 @@ import {
 } from "../../lib/account-health";
 import { accountIdentity, formatModelPricing, type ModelPricing } from "./formatters";
 import { errorMessage } from "./detail-helpers";
+import { CONTEXT_CEILINGS, contextJobLine, useContextDetect } from "./context-detect";
 import { OAuthConnectActions, type OAuthFlowCapabilities } from "./oauth-connect-actions";
 import { useWindowedList } from "../../hooks/use-windowed-list";
 import { Skeleton } from "../../components/ui/badge";
@@ -360,9 +361,50 @@ function useModelTest(
     testMutation.mutate(modelIds);
   };
 
-  const isTesting = (modelId: string) => pendingModelIds.has(modelId);
+  const [allProgress, setAllProgress] = useState<{ done: number; total: number; passed: number } | null>(null);
+  const [allPending, setAllPending] = useState<ReadonlySet<string>>(new Set());
 
-  return { run, runMultiple, isTesting, pendingModelIds, isPending: testMutation.isPending, getResult: (modelId: string) => modelResults[modelId] ?? null };
+  /** Probes every given model, three at a time, and reports one summary instead of a toast per model. */
+  const runAll = async (modelIds: readonly string[]) => {
+    if (allProgress !== null || modelIds.length === 0) return;
+    if (needsAccount) {
+      toast.error("No stored accounts", {
+        description: "This provider needs a real credential to test against.",
+        action: { label: "Add account", onClick: onAddAccount },
+      });
+      return;
+    }
+    const queue = [...modelIds];
+    const failed: string[] = [];
+    let done = 0;
+    let passed = 0;
+    setAllProgress({ done, total: modelIds.length, passed });
+    const worker = async () => {
+      for (let modelId = queue.shift(); modelId !== undefined; modelId = queue.shift()) {
+        const current = modelId;
+        setAllPending((prev) => new Set(prev).add(current));
+        const result = await probeModel(providerId, current, "auto").catch((err) => ({ resolveOk: false, ok: false, latencyMs: 0, error: errorMessage(err) }) as TestResult);
+        setModelResults((prev) => ({ ...prev, [current]: { ok: result.ok, latencyMs: result.latencyMs, error: result.ok ? undefined : (result.error ?? "Unknown error") } }));
+        setAllPending((prev) => {
+          const next = new Set(prev);
+          next.delete(current);
+          return next;
+        });
+        done += 1;
+        if (result.ok) passed += 1;
+        else failed.push(current);
+        setAllProgress({ done, total: modelIds.length, passed });
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    setAllProgress(null);
+    if (failed.length === 0) toast.success(`All ${modelIds.length} models passed`);
+    else toast.error(`${passed}/${modelIds.length} models passed`, { description: `Failed: ${failed.join(", ")}` });
+  };
+
+  const isTesting = (modelId: string) => pendingModelIds.has(modelId) || allPending.has(modelId);
+
+  return { run, runMultiple, runAll, allProgress, isTesting, pendingModelIds, isPending: testMutation.isPending, getResult: (modelId: string) => modelResults[modelId] ?? null };
 }
 
 // Extra guidance shown under the credential field for providers whose raw
@@ -1311,12 +1353,14 @@ export function ProviderDetailPage() {
 
   // Declared unconditionally, ahead of the loading-state early return below
   // (rules of hooks) — falls back to safe empty values until `data` arrives.
-  const { run: runTest, isTesting: checkTesting, getResult: getTestResult } = useModelTest(
+  const { run: runTest, runAll: runAllTests, allProgress: testAllProgress, isTesting: checkTesting, getResult: getTestResult } = useModelTest(
     id ?? "",
     data?.authKind ?? "api-key",
     data?.accounts ?? [],
     () => setAccountModal({ open: true, existing: null }),
   );
+  const contextDetect = useContextDetect(id ?? "", () => void queryClient.invalidateQueries({ queryKey: qk.providers.detail(id) }));
+  const [detectAllOpen, setDetectAllOpen] = useState(false);
   const validateApiKeyMutation = useMutation({
     mutationFn: (accountId: string) => apiPost<{ valid: boolean; provider?: string; modelCount?: number }>(`/accounts/${encodeURIComponent(accountId)}/validate`, {}),
     onSuccess: (result) => {
@@ -1388,6 +1432,8 @@ export function ProviderDetailPage() {
     const qualified = `${data.prefix}/${model.id}`;
     const priceLabel = formatModelPricing(model.pricing);
     const testing = checkTesting(model.id);
+    const contextJob = contextDetect.jobs[model.id];
+    const detecting = contextDetect.isDetecting(model.id);
     return (
       <Card key={model.id} className={cn("flex h-full min-h-[168px] flex-col gap-1.5 rounded-xl p-2.5 transition-transform duration-150 hover:-translate-y-0.5 sm:min-h-[180px]", !model.enabled && "opacity-65")}>
           {/* Header: icon + qualified name + copy — fixed height */}
@@ -1429,6 +1475,11 @@ export function ProviderDetailPage() {
               {model.maxOutputTokens ? `${formatTokens(model.maxOutputTokens)} max out` : " · max out unknown"}
             </div>
             <div className="min-h-[16px] text-[9px] leading-4 text-[var(--text-2)]">{priceLabel ?? "Pricing unknown"}</div>
+            {contextJob && (
+              <div className={cn("text-[9px] leading-4", contextJob.status === "error" ? "text-[var(--red)]" : contextJob.status === "done" ? "text-[var(--green)]" : "text-[var(--text-3)]")}>
+                {contextJobLine(contextJob)}
+              </div>
+            )}
           </div>
           {/* Actions — pinned to bottom */}
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -1436,6 +1487,11 @@ export function ProviderDetailPage() {
               <Button variant="secondary" size="sm" className={cn("h-9 min-w-0 flex-1 gap-1.5 rounded-lg px-2.5 text-[11px] sm:h-9", getTestResult(model.id)?.ok && "bg-[var(--green-soft)] text-[var(--green)] hover:bg-[var(--green-soft)]", getTestResult(model.id) && !getTestResult(model.id)!.ok && "bg-[var(--red-soft)] text-[var(--red)] hover:bg-[var(--red-soft)]")} disabled={testing} onClick={() => runTest(model.id)}>
                 {testing ? <Loader2 size={14} className="animate-spin" /> : getTestResult(model.id) ? (getTestResult(model.id)!.ok ? <CheckCircle2 size={14} aria-hidden="true" /> : <AlertTriangle size={14} aria-hidden="true" />) : <FlaskConical size={14} aria-hidden="true" />}
                 <span className="truncate">{testing ? "Probing…" : getTestResult(model.id) ? (getTestResult(model.id)!.ok ? `pass · ${formatDuration(getTestResult(model.id)!.latencyMs)}` : "fail") : "Probe Model"}</span>
+              </Button>
+            )}
+            {model.enabled && (
+              <Button variant="ghost" size="sm" className="h-9 px-2" aria-label={`Detect max context of ${model.id}`} title="Detect max context and max output" disabled={detecting || contextDetect.allProgress !== null} onClick={() => void contextDetect.detect(model.id)}>
+                {detecting ? <Loader2 size={13} className="animate-spin" /> : <Ruler size={13} />}
               </Button>
             )}
             <button
@@ -1801,6 +1857,23 @@ export function ProviderDetailPage() {
                   <Trash2 size={13} /> Delete fetched
                 </Button>
               )}
+              <Button variant="secondary" size="sm" disabled={activeModels.length === 0 || testAllProgress !== null} onClick={() => void runAllTests(activeModels.map((model) => model.id))}>
+                {testAllProgress !== null ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
+                {testAllProgress !== null ? ` Testing ${testAllProgress.done}/${testAllProgress.total}` : " Test all"}
+              </Button>
+              <select
+                aria-label="Context probe ceiling"
+                title="Largest prompt the context probe may send"
+                className="h-8 rounded-lg border border-[var(--inner-border)] bg-[var(--input-bg)] px-1.5 text-[11px] text-[var(--text-1)]"
+                value={contextDetect.ceiling}
+                onChange={(event) => contextDetect.setCeiling(Number(event.target.value))}
+              >
+                {CONTEXT_CEILINGS.map((ceiling) => <option key={ceiling.value} value={ceiling.value}>probe ≤ {ceiling.label}</option>)}
+              </select>
+              <Button variant="secondary" size="sm" disabled={activeModels.length === 0 || contextDetect.allProgress !== null} onClick={() => setDetectAllOpen(true)}>
+                {contextDetect.allProgress !== null ? <Loader2 size={13} className="animate-spin" /> : <Ruler size={13} />}
+                {contextDetect.allProgress !== null ? ` Context ${contextDetect.allProgress.done}/${contextDetect.allProgress.total}` : " Detect context all"}
+              </Button>
               <Button variant="secondary" size="sm" disabled={modelMutation.isPending} onClick={() => modelMutation.mutate({ path: "/enabled", body: { enabled: false } })}>
                 <PowerOff size={13} /> Disable all
               </Button>
@@ -1904,6 +1977,14 @@ export function ProviderDetailPage() {
         message={`Delete ${selectedAccounts.size} selected account${selectedAccounts.size === 1 ? "" : "s"}? This cannot be undone.`}
         confirmLabel="Delete"
         danger
+      />
+      <ConfirmDialog
+        open={detectAllOpen}
+        onClose={() => setDetectAllOpen(false)}
+        onConfirm={() => { setDetectAllOpen(false); void contextDetect.detectAll(activeModels.map((model) => model.id)); }}
+        title="Detect context for every active model?"
+        message={`Each active model gets one oversized prompt (up to ${CONTEXT_CEILINGS.find((ceiling) => ceiling.value === contextDetect.ceiling)?.label ?? ""} tokens) through this provider's first active account. Most upstreams reject it and state their limit, which costs nothing. A model that accepts it uses that many prompt tokens of the account's quota, and one that rejects without a number is measured with a few smaller prompts. Models run one at a time; results are saved to the catalog.`}
+        confirmLabel="Detect all"
       />
       <ConfirmDialog
         open={deleteFetchedConfirmOpen}

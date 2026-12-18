@@ -109,6 +109,16 @@ function codexCredential(value: string): CodexCredential | null {
   return { accessToken, accountId: accountId ?? codexAccountId(accessToken) ?? undefined };
 }
 
+/** Turns a `response.failed` or `error` stream event into a typed failure, keeping Codex's message. */
+function codexStreamFailure(event: Record<string, unknown>): UpstreamError {
+  const response = isRecord(event.response) ? event.response : null;
+  const error = response !== null && isRecord(response.error) ? response.error : isRecord(event.error) ? event.error : event;
+  const code = typeof error.code === "string" ? error.code : "";
+  const message = typeof error.message === "string" && error.message.length > 0 ? error.message : "Codex refused the request.";
+  const overflow = /context_length|context_window|exceeds the context|too long|maximum context/i.test(`${code} ${message}`);
+  return new UpstreamError({ kind: overflow ? "context_overflow" : "provider_protocol_error", message, statusCode: overflow ? 400 : 502, routeScope: overflow ? null : "provider" });
+}
+
 async function readCodexNonStream(response: Response, coordinator: AbortCoordinator, request: ProviderRequest["request"]): Promise<ProviderOutput> {
   if (!response.body) throw new UpstreamError({ kind: "provider_protocol_error", message: "Codex returned an empty stream body", routeScope: "provider" });
   let completed: Record<string, unknown> | null = null;
@@ -136,6 +146,8 @@ async function readCodexNonStream(response: Response, coordinator: AbortCoordina
       }
     }
     if ((parsed.type === "response.completed" || parsed.type === "response.done") && isRecord(parsed.response)) completed = parsed.response;
+    // Codex reports a refused request (for example a prompt over the context window) inside the stream.
+    if (parsed.type === "response.failed" || parsed.type === "error") throw codexStreamFailure(parsed);
   }
   if (completed === null) throw new UpstreamError({ kind: "provider_protocol_error", message: "Codex stream ended without a completed response", routeScope: "provider" });
   const existingOutput = Array.isArray(completed.output) ? completed.output.filter(isRecord) : [];

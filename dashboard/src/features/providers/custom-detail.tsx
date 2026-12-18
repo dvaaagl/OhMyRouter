@@ -20,29 +20,7 @@ import { Switch } from "../../components/ui/switch";
 import { ConfirmDialog } from "../../components/shared";
 import { HeaderPairsEditor, headersToPairs, pairsToHeaders, type HeaderPair } from "../../components/header-pairs-editor";
 import { accountIdentity } from "./formatters";
-
-interface ContextJob {
-  id: string;
-  status: "running" | "done" | "error";
-  steps: Array<{ at: string; text: string }>;
-  error: string | null;
-  result: {
-    contextTokens: number | null;
-    rejectedAtTokens: number | null;
-    exact: boolean;
-    method: string;
-    maxOutputTokens: number | null;
-    billedPromptTokens: number;
-    saved: boolean;
-  } | null;
-}
-
-const CONTEXT_CEILINGS = [
-  { value: 262_144, label: "256K" },
-  { value: 1_048_576, label: "1M" },
-  { value: 2_097_152, label: "2M" },
-  { value: 4_194_304, label: "4M" },
-] as const;
+import { CONTEXT_CEILINGS, type ContextJob } from "./context-detect";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

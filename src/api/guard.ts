@@ -509,7 +509,8 @@ export function createRateLimitGuard(services: ConsolePorts) {
     if (session === null) return;
     const ip = clientIpForBan(request as Request);
     if (ip === null) return;
-    const limit = clampRateLimitEnv(Bun.env.CONSOLE_RATE_LIMIT_PER_MIN ?? 200, 200);
+    // Bulk console tools (Test all, Detect context all) and live pages poll often, so the cap is generous.
+    const limit = clampRateLimitEnv(Bun.env.CONSOLE_RATE_LIMIT_PER_MIN ?? 600, 600);
     let result: { count: number; remaining: number };
     if (services.rateLimit) {
       result = await services.rateLimit.touch(ip, "console", limit);
@@ -518,7 +519,7 @@ export function createRateLimitGuard(services: ConsolePorts) {
       result = localRateTouch(ip, "console", limit);
     }
     if (result.count > limit) {
-      await services.ipBan?.recordFailure(ip, { maxFailures: 1, banDurationMs: 60 * 60 * 1000, reason: "rate_limit_abuse" }).catch(() => undefined);
+      // A signed-in admin is only slowed down, never IP-banned: a ban would lock the owner out of their own console.
       return rateLimitResponse(request as Request, set, limit);
     }
     set.headers = { ...(set.headers ?? {}), "x-ratelimit-limit": String(limit), "x-ratelimit-remaining": String(result.remaining) };
