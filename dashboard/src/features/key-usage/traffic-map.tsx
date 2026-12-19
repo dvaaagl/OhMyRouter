@@ -29,29 +29,20 @@ const BINS_BY_WINDOW: Record<string, number> = { "1h": 30, "24h": 24, "7d": 42, 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const whole = new Intl.NumberFormat("en");
 
-/* Flow geometry, in SVG user units. The stage keeps the same aspect ratio, so HTML labels
-   placed in percent line up with the nodes. Three columns: keys, the router, providers. */
-const W = 1000;
-const H = 420;
-const CX = 500;
-const CY = H / 2;
-const PAD_Y = 30;
-const NODE_GAP = 14;
-const NODE_W = 10;
-const ROUTER_W = 18;
-const LX = 262;
-const RX = 728;
-/** Label rows never sit closer than this, so small neighbouring nodes keep readable names. */
-const LABEL_GAP = 34;
+/* Flow geometry, in CSS pixels. Keys and providers are real rows in two columns; the
+   connectors between them and the router core are drawn from the same row arithmetic. */
+const ROW_H = 50;
+const ROW_GAP = 8;
+const STAGE_PAD = 12;
+const CORE_H = 176;
 /** Categorical node colors: the theme accent first, then fixed hues that read on dark and light grounds. Red is kept for errors. */
 const PALETTE = ["var(--accent)", "#5b9cf5", "#2fbfa5", "#c08cf0", "#e0a04a", "#8a94ab"];
 
 type FlowState = "live" | "active" | "error" | "idle";
 type Side = "key" | "provider";
 interface FlowItem { readonly id: string; readonly name: string; readonly requests: number; readonly input: number; readonly output: number; readonly errors: number; readonly share: number; readonly live: number; readonly state: FlowState; readonly members: readonly string[] }
-/** A laid-out node: its extent on its column, its band width and where the band meets the router. */
-interface Band extends FlowItem { readonly y: number; readonly labelY: number; readonly y0: number; readonly height: number; readonly width: number; readonly routerY: number; readonly color: string }
-interface RouterBox { readonly y0: number; readonly height: number }
+/** A flow row with its display color. */
+interface Band extends FlowItem { readonly color: string }
 interface Focus { readonly side: Side; readonly id: string; readonly members: readonly string[] }
 
 /** Telemetry stores SQLite-style UTC timestamps without a zone; read them as UTC. */
@@ -122,71 +113,24 @@ function colorOf(item: FlowItem, index: number): string {
   return PALETTE[index % PALETTE.length] ?? "var(--accent)";
 }
 
-/** Spreads label rows so each keeps LABEL_GAP from the next, staying as close to its node as it can. */
-function relax(centers: readonly number[]): number[] {
-  const ys = [...centers];
-  for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i] ?? 0, (ys[i - 1] ?? 0) + LABEL_GAP);
-  const overflow = (ys[ys.length - 1] ?? 0) - (H - PAD_Y / 2);
-  if (overflow > 0) for (let i = ys.length - 1; i >= 0; i--) ys[i] = Math.min((ys[i] ?? 0) - (i === ys.length - 1 ? overflow : 0), (ys[i + 1] ?? Infinity) - LABEL_GAP);
-  return ys;
+function withColors(items: readonly FlowItem[]): Band[] {
+  return items.map((item, index) => ({ ...item, color: colorOf(item, index) }));
 }
 
-/** Node heights for one column at a value scale; nodes without traffic keep a thin stub. */
-function heights(items: readonly FlowItem[], scale: number): number[] {
-  return items.map((item) => (item.requests > 0 ? Math.max(4, item.requests * scale) : item.live > 0 ? 6 : 3));
+/** Vertical centre of row `index` in a column of `count` rows, on a stage `height` tall. */
+function rowY(index: number, count: number, height: number): number {
+  const stack = count * (ROW_H + ROW_GAP) - ROW_GAP;
+  return (height - stack) / 2 + index * (ROW_H + ROW_GAP) + ROW_H / 2;
 }
 
-/**
- * Sankey layout across the three columns: both sides share one value scale, nodes stack
- * centred with a fixed gap, and each band enters the router at its own slice of the pillar.
- */
-function layoutFlow(left: readonly FlowItem[], right: readonly FlowItem[]): { readonly keys: Band[]; readonly sinks: Band[]; readonly router: RouterBox } {
-  const avail = H - PAD_Y * 2;
-  const fit = (items: readonly FlowItem[]): number => {
-    const total = items.reduce((sum, item) => sum + item.requests, 0);
-    const room = avail - NODE_GAP * Math.max(0, items.length - 1) - items.length * 4;
-    return total > 0 ? Math.max(0, room) / total : 0;
-  };
-  const scale = Math.min(fit(left), fit(right)) || 0;
-  const column = (items: readonly FlowItem[]) => {
-    const hs = heights(items, scale);
-    const stack = hs.reduce((sum, h) => sum + h, 0) + NODE_GAP * Math.max(0, items.length - 1);
-    let cursor = CY - stack / 2;
-    return items.map((item, index) => {
-      const height = hs[index] ?? 0;
-      const y0 = cursor;
-      cursor += height + NODE_GAP;
-      return { item, index, y0, height, width: item.requests > 0 ? height : 0 };
-    });
-  };
-  const l = column(left);
-  const r = column(right);
-  const inL = l.reduce((sum, n) => sum + n.width, 0);
-  const inR = r.reduce((sum, n) => sum + n.width, 0);
-  const routerHeight = Math.max(48, inL, inR);
-  const router: RouterBox = { y0: CY - routerHeight / 2, height: routerHeight };
-  const bands = (nodes: typeof l, inTotal: number): Band[] => {
-    let slot = CY - inTotal / 2;
-    const labels = relax(nodes.map((n) => n.y0 + n.height / 2));
-    return nodes.map((n, index) => {
-      const routerY = slot + n.width / 2;
-      slot += n.width;
-      return { ...n.item, y: n.y0 + n.height / 2, labelY: labels[index] ?? n.y0 + n.height / 2, y0: n.y0, height: n.height, width: n.width, routerY, color: colorOf(n.item, n.index) };
-    });
-  };
-  return { keys: bands(l, inL), sinks: bands(r, inR), router };
+/** Where connector `index` of `count` meets the router core, spread over its middle. */
+function portY(index: number, count: number, height: number): number {
+  const top = (height - CORE_H) / 2;
+  return top + CORE_H * 0.2 + CORE_H * 0.6 * (count <= 1 ? 0.5 : index / (count - 1));
 }
 
-/** A filled band between two x positions, with cubic ease so it reads as a flow, not a wire. */
-function bandPath(x0: number, y0: number, x1: number, y1: number, width: number): string {
-  const half = width / 2;
-  const mx = (x0 + x1) / 2;
-  return `M ${x0} ${y0 - half} C ${mx} ${y0 - half} ${mx} ${y1 - half} ${x1} ${y1 - half} L ${x1} ${y1 + half} C ${mx} ${y1 + half} ${mx} ${y0 + half} ${x0} ${y0 + half} Z`;
-}
-
-function centerPath(x0: number, y0: number, x1: number, y1: number): string {
-  const mx = (x0 + x1) / 2;
-  return `M ${x0} ${y0} C ${mx} ${y0} ${mx} ${y1} ${x1} ${y1}`;
+function curve(y0: number, y1: number): string {
+  return `M 0 ${y0} C 55 ${y0} 45 ${y1} 100 ${y1}`;
 }
 
 function toItems(rows: readonly BreakdownRow[], live: ReadonlyMap<string, number>, recent: ReadonlySet<string>, nameOf: (id: string) => string, extra: readonly string[]): FlowItem[] {
@@ -294,7 +238,7 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
     return () => window.clearTimeout(id);
   }, [ripples]);
 
-  const { keys, sinks, router, routes } = useMemo(() => {
+  const { keys, sinks, routes } = useMemo(() => {
     const fresh = recentRows.filter((row) => now - parseTime(row.createdAt) < RECENT_MS);
     const liveProviders = new Map(live.byProvider.map((entry) => [entry.providerId, entry.active]));
     const recentProviders = new Set(fresh.flatMap((row) => (row.provider === null ? [] : [row.provider])));
@@ -305,11 +249,11 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
     // Which providers each key reached, and the reverse, from the recent sample.
     const pairs = new Set(recentRows.flatMap((row) => (row.apiKeyId === null || row.provider === null ? [] : [`${row.apiKeyId}\u0000${row.provider}`])));
     const configured = (providers.data?.items ?? []).filter((p) => p.source === "custom" || p.configured === true || (p.connections ?? 0) > 0).map((p) => p.id);
-    const flow = layoutFlow(
-      toItems(byKey.data?.rows ?? [], liveKeys, recentKeys, (id) => owners.get(id)?.label ?? id, []),
-      toItems(byProvider.data?.rows ?? [], liveProviders, recentProviders, providerName, configured),
-    );
-    return { ...flow, routes: pairs };
+    return {
+      keys: withColors(toItems(byKey.data?.rows ?? [], liveKeys, recentKeys, (id) => owners.get(id)?.label ?? id, [])),
+      sinks: withColors(toItems(byProvider.data?.rows ?? [], liveProviders, recentProviders, providerName, configured)),
+      routes: pairs,
+    };
   }, [recentRows, now, live.byProvider, providers.data, byKey.data, byProvider.data, providerName, owners]);
 
   /** Whether a band takes part in the focused route; everything does when nothing is focused. */
@@ -359,34 +303,56 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
       .slice(0, 50);
   }, [breakdown.data, dimension, filter, providerName, owners]);
 
-  const speed = (state: FlowState): number => (state === "live" ? 1.4 : 3.2);
-  const tip = hovered === null ? null : (hovered.side === "key" ? keys : sinks).find((band) => band.id === hovered.id) ?? null;
+  const speed = (state: FlowState): number => (state === "live" ? 1.1 : 2.6);
+  const okRate = totals !== undefined && totals.requests > 0 ? 100 - errorRate : null;
+  const stageH = Math.max(keys.length, sinks.length, 3) * (ROW_H + ROW_GAP) - ROW_GAP + STAGE_PAD * 2;
 
-  const labelFor = (side: Side, band: Band) => {
-    const isLeft = side === "key";
+  const nodeRow = (side: Side, band: Band) => {
     const pinnedHere = pinned !== null && pinned.side === side && pinned.id === band.id;
+    const errRate = band.requests > 0 ? band.errors / band.requests : 0;
     return (
       <button
         key={`${side}-${band.id}`}
         type="button"
-        className={cn("tm-label", isLeft ? "tm-label-left" : "tm-label-right", `is-${band.state}`, !lit(side, band) && "is-dim", pinnedHere && "is-pinned")}
-        style={isLeft ? { right: `${100 - ((LX - 10) / W) * 100}%`, top: `${(band.labelY / H) * 100}%`, "--node": band.color } as CSSProperties : { left: `${((RX + NODE_W + 10) / W) * 100}%`, top: `${(band.labelY / H) * 100}%`, "--node": band.color } as CSSProperties}
+        className={cn("tm-node-row", side === "provider" && "is-right", `is-${band.state}`, !lit(side, band) && "is-dim", pinnedHere && "is-pinned")}
+        style={{ "--node": band.color } as CSSProperties}
         onMouseEnter={() => setHovered(focusOf(side, band))}
         onMouseLeave={() => setHovered(null)}
         onFocus={() => setHovered(focusOf(side, band))}
         onBlur={() => setHovered(null)}
         onClick={() => togglePin(side, band)}
         aria-pressed={pinnedHere}
+        title={`${band.name}: ${whole.format(band.requests)} requests, ${compact.format(band.input)} in, ${compact.format(band.output)} out, ${whole.format(band.errors)} errors`}
       >
-        <span className="tm-label-name">{band.name}</span>
-        <span className="tm-label-meta">
-          {band.live > 0 && <b className="tm-live-text">{`${band.live} live · `}</b>}
-          {band.requests > 0 ? `${compact.format(band.requests)} · ${(band.share * 100).toFixed(band.share < 0.1 ? 1 : 0)}%` : band.live > 0 ? "" : isLeft ? "idle" : "no traffic"}
-          {band.requests >= 5 && band.errors / band.requests >= 0.05 && <b className="tm-bad">{` · ${Math.round((band.errors / band.requests) * 100)}% err`}</b>}
+        <span className="tm-node-top">
+          <span className="tm-node-name">{band.name}</span>
+          {band.live > 0 ? <span className="tm-node-live"><i />{band.live}</span> : band.requests >= 5 && errRate >= 0.05 ? <span className="tm-node-err">{Math.round(errRate * 100)}% err</span> : null}
         </span>
+        <span className="tm-node-meta">
+          {band.requests > 0 ? <><b>{compact.format(band.requests)}</b> req<span className="tm-node-share">{(band.share * 100).toFixed(band.share < 0.1 ? 1 : 0)}%</span></> : <span className="tm-dim">{side === "key" ? "idle" : "no traffic"}</span>}
+        </span>
+        <span className="tm-node-bar" aria-hidden={true}><i style={{ width: `${Math.max(band.requests > 0 ? 2 : 0, band.share * 100)}%` }} /></span>
       </button>
     );
   };
+
+  const wires = (side: Side, bands: readonly Band[]) => (
+    <svg className="tm-wires" viewBox={`0 0 100 ${stageH}`} preserveAspectRatio="none" style={{ height: stageH }} aria-hidden={true}>
+      {bands.map((band, index) => {
+        const rowAt = rowY(index, bands.length, stageH);
+        const portAt = portY(index, bands.length, stageH);
+        const d = side === "key" ? curve(rowAt, portAt) : curve(portAt, rowAt);
+        const errRate = band.requests > 0 ? band.errors / band.requests : 0;
+        const width = band.requests > 0 ? 1.25 + band.share * 9 : 1;
+        return (
+          <g key={band.id} className={cn("tm-wire", `is-${band.state}`, errRate >= 0.2 && "is-failing", !lit(side, band) && "is-dim", focus !== null && lit(side, band) && "is-lit")} style={{ "--node": errRate >= 0.2 ? "var(--red)" : band.color } as CSSProperties}>
+            <path d={d} className="tm-wire-base" style={{ strokeWidth: width }} />
+            {band.state !== "idle" && band.requests > 0 && <path d={d} pathLength={100} className="tm-wire-packet" style={{ strokeWidth: Math.max(2, width), animationDuration: `${speed(band.state)}s`, animationDirection: "normal" }} />}
+          </g>
+        );
+      })}
+    </svg>
+  );
 
   return (
     <div className="space-y-4">
@@ -424,87 +390,38 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
           </div>
 
           {shownView === "flow" ? (
-            <div className={cn("tm-stage", focus !== null && "has-focus")} onClick={(event) => { if (event.target === event.currentTarget) setPinned(null); }}>
-              <svg className="tm-svg" viewBox={`0 0 ${W} ${H}`} aria-hidden={true}>
-                <defs>
-                  {keys.map((band, i) => (
-                    <linearGradient key={`gk-${band.id}`} id={`tm-gk-${i}`} gradientUnits="userSpaceOnUse" x1={LX + NODE_W} y1="0" x2={CX - ROUTER_W / 2} y2="0">
-                      <stop offset="0%" stopColor={band.color} stopOpacity="0.62" />
-                      <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.30" />
-                    </linearGradient>
-                  ))}
-                  {sinks.map((band, i) => (
-                    <linearGradient key={`gp-${band.id}`} id={`tm-gp-${i}`} gradientUnits="userSpaceOnUse" x1={CX + ROUTER_W / 2} y1="0" x2={RX} y2="0">
-                      <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.30" />
-                      <stop offset="100%" stopColor={band.color} stopOpacity="0.62" />
-                    </linearGradient>
-                  ))}
-                  <filter id="tm-soft" x="-50%" y="-20%" width="200%" height="140%"><feGaussianBlur stdDeviation="10" /></filter>
-                </defs>
+            <div className={cn("tm-flow", focus !== null && "has-focus")} onClick={(event) => { if (event.target === event.currentTarget) setPinned(null); }}>
+              <span className="tm-flow-title">API keys</span>
+              <span />
+              <span className="tm-flow-title is-center">Router</span>
+              <span />
+              <span className="tm-flow-title is-end">Providers</span>
 
-                <g className="tm-grid-lines">
-                  <line x1={LX + NODE_W / 2} x2={LX + NODE_W / 2} y1={PAD_Y / 2} y2={H - PAD_Y / 2} />
-                  <line x1={RX + NODE_W / 2} x2={RX + NODE_W / 2} y1={PAD_Y / 2} y2={H - PAD_Y / 2} />
-                </g>
-
-                {([["key", keys], ["provider", sinks]] as const).map(([side, bands]) => bands.map((band, i) => {
-                  if (band.width <= 0) return null;
-                  const isKey = side === "key";
-                  const x0 = isKey ? LX + NODE_W : CX + ROUTER_W / 2;
-                  const x1 = isKey ? CX - ROUTER_W / 2 : RX;
-                  const y0 = isKey ? band.y : band.routerY;
-                  const y1 = isKey ? band.routerY : band.y;
-                  const errWidth = band.requests > 0 ? band.width * Math.min(1, band.errors / band.requests) : 0;
-                  const errOffset = band.width / 2 - errWidth / 2;
-                  return (
-                    <g key={`${side}-${band.id}`} className={cn("tm-band", `is-${band.state}`, !lit(side, band) && "is-dim", focus !== null && lit(side, band) && "is-lit")}>
-                      <path d={bandPath(x0, y0, x1, y1, band.width)} fill={`url(#tm-g${isKey ? "k" : "p"}-${i})`} className="tm-band-fill" />
-                      {errWidth >= 0.8 && <path d={bandPath(x0, y0 + errOffset, x1, y1 + errOffset, errWidth)} className="tm-band-err" />}
-                      {band.state !== "idle" && <path d={centerPath(x0, y0, x1, y1)} className="tm-band-flow" style={{ animationDuration: `${speed(band.state)}s`, strokeWidth: Math.min(2.5, Math.max(1, band.width * 0.14)) }} />}
-                      {band.state === "live" && Array.from({ length: Math.min(3, Math.max(1, band.live)) }, (_, k) => (
-                        <circle key={k} r={3} className="tm-drop" style={{ fill: `color-mix(in srgb, white 55%, ${band.color})` }}>
-                          <animateMotion dur={`${speed(band.state)}s`} begin={`${(k * speed(band.state)) / 3}s`} repeatCount="indefinite" path={centerPath(x0, y0, x1, y1)} />
-                        </circle>
-                      ))}
-                    </g>
-                  );
-                }))}
-
-                {([["key", keys, LX], ["provider", sinks, RX]] as const).map(([side, bands, x]) => bands.map((band) => (
-                  <rect key={`n-${side}-${band.id}`} x={x} y={band.y0} width={NODE_W} height={Math.max(2, band.height)} rx={Math.min(4, band.height / 2)}
-                    className={cn("tm-node", `is-${band.state}`, !lit(side, band) && "is-dim")} style={{ fill: band.requests > 0 || band.live > 0 ? band.color : undefined }} />
-                )))}
-
-                <rect x={CX - ROUTER_W / 2 - 6} y={router.y0 - 6} width={ROUTER_W + 12} height={router.height + 12} rx={12} className={cn("tm-router-glow", live.inFlight > 0 && "is-on")} filter="url(#tm-soft)" />
-                {ripples.length > 0 && <rect key={ripples[ripples.length - 1]} x={CX - ROUTER_W / 2} y={router.y0} width={ROUTER_W} height={router.height} rx={7} className="tm-router-pulse" />}
-                <rect x={CX - ROUTER_W / 2} y={router.y0} width={ROUTER_W} height={router.height} rx={7} className="tm-router" />
-              </svg>
-
-              <div className="tm-router-label" style={{ left: `${(CX / W) * 100}%`, top: `${((router.y0 - 10) / H) * 100}%` }}>Router</div>
-              <div className={cn("tm-router-chip", live.inFlight > 0 && "is-on")} style={{ left: `${(CX / W) * 100}%`, top: `${((router.y0 + router.height + 12) / H) * 100}%` }}>
-                <i aria-hidden={true} />
-                <strong>{whole.format(Math.round(tLive ?? 0))}</strong> in flight
-                <span>· {tRequests === undefined ? "…" : compact.format(tRequests)} req</span>
+              <div className="tm-col" style={{ height: stageH }}>
+                {keys.length === 0 ? <span className="tm-side-empty">No key traffic in {window_}</span> : keys.map((band) => nodeRow("key", band))}
               </div>
-
-              <span className="tm-col-title" style={{ left: "2%" }}>API keys</span>
-              <span className="tm-col-title tm-col-title-end" style={{ right: "2%" }}>Providers</span>
-              {keys.length === 0 && <span className="tm-side-empty" style={{ left: "2%", top: "50%" }}>No key traffic in {window_}</span>}
-              {keys.map((band) => labelFor("key", band))}
-              {sinks.map((band) => labelFor("provider", band))}
-
-              {tip !== null && (
-                <div className={cn("tm-tip", hovered?.side === "key" ? "tm-tip-left" : "tm-tip-right")} style={hovered?.side === "key" ? { left: `${(LX / W) * 100 + 1.5}%`, top: `${(keys.find((b) => b.id === tip.id)?.labelY ?? CY) / H * 100}%` } : { right: `${100 - (RX / W) * 100 + 1.5}%`, top: `${(sinks.find((b) => b.id === tip.id)?.labelY ?? CY) / H * 100}%` }}>
-                  <strong>{tip.name}</strong>
-                  <dl>
-                    <dt>Requests</dt><dd>{whole.format(tip.requests)}</dd>
-                    <dt>Input</dt><dd>{compact.format(tip.input)}</dd>
-                    <dt>Output</dt><dd>{compact.format(tip.output)}</dd>
-                    <dt>Errors</dt><dd className={tip.errors > 0 && tip.errors / Math.max(1, tip.requests) > 0.2 ? "tm-bad" : undefined}>{whole.format(tip.errors)}{tip.requests > 0 ? ` · ${((tip.errors / tip.requests) * 100).toFixed(1)}%` : ""}</dd>
-                    {tip.live > 0 && <><dt>Live</dt><dd className="tm-live-text">{tip.live}</dd></>}
-                  </dl>
+              {wires("key", keys)}
+              <div className="tm-col" style={{ height: stageH }}>
+                <div className={cn("tm-core", live.inFlight > 0 && "is-on")} style={{ height: CORE_H }}>
+                  <svg className="tm-core-ring" viewBox="0 0 120 120" aria-hidden={true}>
+                    <circle cx="60" cy="60" r="52" className="tm-core-track" />
+                    <circle cx="60" cy="60" r="52" className="tm-core-ok" pathLength={100} style={{ strokeDasharray: `${okRate ?? 0} 100` }} />
+                    <circle cx="60" cy="60" r="52" className="tm-core-orbit" />
+                  </svg>
+                  <div className="tm-core-body">
+                    <strong>{whole.format(Math.round(tLive ?? 0))}</strong>
+                    <span>in flight</span>
+                  </div>
+                  <div className="tm-core-foot">
+                    <span><b>{tRequests === undefined ? "…" : compact.format(tRequests)}</b> req</span>
+                    <span className={cn(okRate !== null && okRate < 90 && "tm-bad")}><b>{okRate === null ? "—" : `${okRate.toFixed(1)}%`}</b> ok</span>
+                  </div>
                 </div>
-              )}
+              </div>
+              {wires("provider", sinks)}
+              <div className="tm-col" style={{ height: stageH }}>
+                {sinks.map((band) => nodeRow("provider", band))}
+              </div>
             </div>
           ) : (
             <div className="tm-lists">
