@@ -1,4 +1,4 @@
-/* Key Usage traffic analytics: a liquid flow from keys, through the router orb, to providers.
+/* Key Usage traffic analytics: a Sankey flow from keys, through the router pillar, to providers.
    Every color comes from the active palette (accent, accent-2, text, glass rim), so each theme
    and light/dark mode carry through. Motion is SVG/CSS only and stops under reduced motion. */
 
@@ -117,30 +117,6 @@
 .tm-drop { fill: color-mix(in srgb, white 70%, var(--accent)); filter: drop-shadow(0 0 5px var(--accent)); }
 .tm-drop-back { fill: var(--accent-2, var(--accent)); opacity: 0.85; filter: none; }
 
-/* The orb: a glass sphere with liquid that rises with load. */
-.tm-orb-glow { opacity: 0.55; transition: opacity 600ms; }
-.tm-orb-glow.is-on { opacity: 1; animation: tm-glow 2.6s ease-in-out infinite; }
-.tm-orb-shell { fill: color-mix(in srgb, var(--page-bg, #000) 92%, var(--accent)); }
-.tm-orb-rim { fill: none; stroke: color-mix(in srgb, var(--accent) 50%, color-mix(in srgb, var(--text-1) 30%, transparent)); stroke-width: 1.5; }
-.tm-orb-spec { fill: white; opacity: 0.16; }
-.tm-liquid { transition: transform 1.4s cubic-bezier(0.22, 1, 0.36, 1); }
-.tm-wave { transform-box: view-box; }
-.tm-wave-front { fill: color-mix(in srgb, var(--accent) 62%, transparent); animation: tm-wave-a 5s linear infinite; }
-.tm-wave-back { fill: color-mix(in srgb, var(--accent-2, var(--accent)) 38%, transparent); animation: tm-wave-b 8s linear infinite; }
-
-.tm-orb-label {
-  position: absolute;
-  z-index: 2;
-  display: grid;
-  justify-items: center;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  text-align: center;
-  text-shadow: 0 1px 10px color-mix(in srgb, var(--page-bg, #000) 70%, transparent);
-}
-.tm-orb-label strong { font-size: clamp(1.4rem, 2.6vw, 2.1rem); font-weight: 800; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.tm-orb-label span { margin-top: 0.15rem; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--text-1) 85%, transparent); }
-.tm-orb-label em { margin-top: 0.3rem; font-size: 10.5px; font-style: normal; font-weight: 600; color: color-mix(in srgb, var(--text-1) 72%, transparent); font-variant-numeric: tabular-nums; }
 
 .tm-col-title {
   position: absolute;
@@ -297,16 +273,6 @@
 .tm-tip dt { color: var(--text-3); }
 .tm-tip dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.tm-ripple {
-  fill: none;
-  stroke: color-mix(in srgb, white 70%, var(--accent));
-  stroke-width: 1.5;
-  opacity: 0;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: tm-ripple 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
 /* ── Throughput timeline ─────────────────────────────────────────────── */
 .tm-timeline { margin: 0 0.9rem 0.9rem; padding-top: 0.7rem; border-top: 1px solid color-mix(in srgb, var(--text-1) 7%, transparent); }
 .tm-timeline-head { display: flex; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.45rem; font-size: 11px; color: var(--text-3); }
@@ -343,17 +309,9 @@
 .tm-list-row { display: block; width: 100%; border-radius: 10px; padding: 0.35rem 0.45rem; margin: -0.35rem -0.45rem; text-align: left; transition: background-color 160ms; box-sizing: content-box; }
 .tm-list-row:hover { background: color-mix(in srgb, var(--text-1) 4%, transparent); }
 .tm-list-row.is-pinned { background: var(--accent-soft); }
-
-@keyframes tm-ripple {
-  0% { opacity: 0.9; transform: scale(0.4); }
-  100% { opacity: 0; transform: scale(4.5); }
-}
 @keyframes tm-tip-in { from { opacity: 0; transform: translateY(calc(-50% + 4px)); } }
 @keyframes tm-shimmer { to { background-position: -200% 0; } }
 @keyframes tm-stream { to { stroke-dashoffset: -32; } }
-@keyframes tm-wave-a { to { transform: translateX(-120px); } }
-@keyframes tm-wave-b { to { transform: translateX(-150px); } }
-@keyframes tm-glow { 50% { opacity: 0.7; } }
 @keyframes tm-ping {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent); }
   100% { box-shadow: 0 0 0 7px transparent; }
@@ -365,8 +323,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tm-drop { display: none; }
-  .tm-ripple, .tm-tip, .tm-meter i, .tm-band-flow, .tm-wave-front, .tm-wave-back, .tm-orb-glow, .tm-pulse i, .tm-feed-row { animation: none !important; }
-  .tm-liquid { transition: none; }
+  .tm-tip, .tm-meter i, .tm-band-flow, .tm-router-glow, .tm-router-pulse, .tm-pulse i, .tm-feed-row { animation: none !important; }
 }
 
 @media (max-width: 760px) {
@@ -379,4 +336,85 @@
 @media (max-width: 1000px) {
   .tm-label-name { font-size: 11.5px; }
   .tm-label-meta { font-size: 10.5px; }
+}
+
+/* ── Sankey nodes and the router pillar ──────────────────────────────── */
+.tm-grid-lines line { stroke: color-mix(in srgb, var(--text-1) 6%, transparent); stroke-dasharray: 2 5; }
+.tm-node { fill: color-mix(in srgb, var(--text-1) 22%, transparent); transition: opacity 240ms; }
+.tm-node.is-dim { opacity: 0.25; }
+.tm-node.is-live { filter: drop-shadow(0 0 6px var(--green)); }
+.tm-band-err { fill: var(--red); opacity: 0.5; transition: opacity 240ms; }
+.tm-band.is-dim .tm-band-err { opacity: 0.08; }
+.tm-band.is-dim .tm-band-fill { opacity: 0.1; }
+.tm-band.is-lit .tm-band-fill { opacity: 1; }
+.tm-router {
+  fill: color-mix(in srgb, var(--accent) 82%, white);
+  stroke: color-mix(in srgb, white 45%, var(--accent));
+  stroke-width: 1;
+}
+.tm-router-glow { fill: var(--accent); opacity: 0.35; transition: opacity 600ms; }
+.tm-router-glow.is-on { opacity: 0.7; animation: tm-glow 2.6s ease-in-out infinite; }
+.tm-router-pulse {
+  fill: none;
+  stroke: color-mix(in srgb, white 60%, var(--accent));
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tm-router-pulse 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.tm-router-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  pointer-events: none;
+}
+.tm-router-chip {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transform: translateX(-50%);
+  padding: 0.22rem 0.6rem;
+  border: 1px solid var(--inner-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--page-bg, #000) 70%, transparent);
+  backdrop-filter: blur(8px);
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.tm-router-chip strong { color: var(--text-1); font-size: 12px; }
+.tm-router-chip span { color: var(--text-3); }
+.tm-router-chip i { width: 6px; height: 6px; border-radius: 999px; background: var(--text-3); }
+.tm-router-chip.is-on i { background: var(--green); animation: tm-ping 1.6s ease-out infinite; }
+.tm-label-name::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 0.4rem;
+  border-radius: 2px;
+  background: var(--node, var(--text-3));
+  vertical-align: 1px;
+}
+.tm-label-right .tm-label-name::before { margin-right: 0.4rem; }
+
+/* ── Throughput: gridlines, axis, peak ───────────────────────────────── */
+.tm-bars { position: relative; }
+.tm-bars-grid { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+.tm-bars-grid i { display: block; border-top: 1px dashed color-mix(in srgb, var(--text-1) 7%, transparent); }
+.tm-bar { position: relative; z-index: 1; }
+.tm-bar.is-peak i { opacity: 1; background: linear-gradient(180deg, color-mix(in srgb, white 30%, var(--accent)), var(--accent)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
+.tm-axis { display: flex; justify-content: space-between; margin-top: 0.35rem; font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+@keyframes tm-glow { 50% { opacity: 0.45; } }
+@keyframes tm-router-pulse {
+  0% { opacity: 0.9; transform: scale(1, 1); }
+  100% { opacity: 0; transform: scale(2.6, 1.08); }
 }
