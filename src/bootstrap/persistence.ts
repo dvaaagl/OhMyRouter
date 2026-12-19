@@ -1,3 +1,4 @@
+import { contextLimitsFor } from "../proxy/routing/context-limits.js";
 import { createPostgresPool, ping, closePool } from "../persistence/pool.js";
 import { setAdminNotifier } from "../runtime/admin-alerts.js";
 import { runMigrations, getMigrationStatus } from "../persistence/migrate.js";
@@ -55,6 +56,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     if (!health.ok) throw new Error(`postgres not ready: ${health.error ?? "ping failed"}`);
     await runMigrations(pool);
     await rebrandingFor(pool).load();
+    await contextLimitsFor(pool).load();
     await loadProviderSwitch(pool);
     await migrateLegacyApiKeySecrets(pool);
   })();

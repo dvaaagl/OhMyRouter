@@ -30,6 +30,7 @@ import { createCommitGate, createReleaseGate, isCommitEvent, recoverCall, writeE
 import { clientIdentityForProfile, detectClientFormat, normalizeRequest } from "../translate/cross-surface.js";
 import { resolveCliModelMapping } from "../routing/mapping.js";
 import { estimateRequestTokens, exceedsContextWindow } from "../../runtime/key.js";
+import { contextExceededMessage, fitsContext } from "../routing/context-limits.js";
 import { runtimeMemoryLimits } from "../../runtime/limits.js";
 import { translateSurfaceStream } from "../translate/stream.js";
 import { mapWithConcurrency } from "../../runtime/runtime.js";
@@ -184,7 +185,22 @@ export async function executeProxyRequest(
     const routePlan = await dependencies.resolveRoutes(currentRequest, affinity, client, disableRemoteMapping);
     const allowedCandidates = routePlan.candidates.filter((candidate) => isRouteAllowed(candidate.providerId, candidate.modelId, input.authorization as unknown as Parameters<typeof isRouteAllowed>[2], routePlan.requestedModel));
     // The provider switch is read only here, when the plan is built, so requests already upstream keep running.
-    const candidates = allowedCandidates.filter((candidate) => !isProviderOff(candidate.providerId));
+    const switchedOn = allowedCandidates.filter((candidate) => !isProviderOff(candidate.providerId));
+    // Admin-set context windows: a route that cannot hold this request is skipped, and when none can,
+    // the client gets a clear context error instead of an upstream failure.
+    const limitOf = dependencies.contextLimits;
+    const wantedOutput = Math.max(0, currentRequest.maxOutputTokens ?? 0);
+    const candidates = limitOf === undefined ? switchedOn : switchedOn.filter((candidate) => fitsContext(limitOf(candidate.providerId, candidate.modelId), admissionEstimate, wantedOutput));
+    if (limitOf !== undefined && candidates.length === 0 && switchedOn.length > 0) {
+      const largest = Math.max(...switchedOn.map((candidate) => limitOf(candidate.providerId, candidate.modelId).contextTokens ?? 0));
+      throw createInternalFailure({
+        kind: "invalid_request",
+        statusCode: 400,
+        retryable: false,
+        routeScope: null,
+        safeMessage: contextExceededMessage(routePlan.requestedModel ?? currentRequest.model, largest, admissionEstimate, wantedOutput),
+      });
+    }
     resolvedPlan = { ...routePlan, candidates } as ProxyRoutePlan;
     if (candidates.length === 0 && allowedCandidates.length > 0) {
       throw {

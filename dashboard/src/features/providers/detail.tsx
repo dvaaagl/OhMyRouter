@@ -3,6 +3,7 @@
  * accounts CRUD (REQ-11, REQ-20).
  */
 
+import { ContextLimitsCard } from "./context-limits-card";
 import { ProviderProxyCard } from "./provider-proxy-card";
 import { AccountProxySelect } from "./account-proxy-select";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1607,6 +1608,7 @@ export function ProviderDetailPage() {
       ) : null}
 
       <ProviderProxyCard providerId={id ?? ""} />
+      <ContextLimitsCard provider={data.id} models={data.models.map((model) => model.id)} />
 
       <Card className="space-y-4">
         <CardHeader title="Accounts" icon={Cable} sub={`${pagedAccounts.length} account${pagedAccounts.length === 1 ? "" : "s"}`}>

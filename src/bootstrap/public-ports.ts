@@ -1,5 +1,6 @@
 import type { ModelCatalogEntry, PublicCatalogEntry, PublicCatalogPort, PublicDependencies } from "../api/v1.js";
 import { rebrandingFor, type RebrandEntry } from "../proxy/routing/rebranding.js";
+import { contextLimitsFor } from "../proxy/routing/context-limits.js";
 import { disabledProviders, isProviderOff } from "../proxy/routing/provider-switch.js";
 
 /** Drops rows of switched-off providers. Returns the same frozen list when every provider is on, so caches keep their identity. */
@@ -40,6 +41,7 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
   const MODEL_CACHE_TTL_MS = 30_000;
   let modelCache: { readonly data: ReadonlyArray<{ readonly id: string; readonly object: "model"; readonly owned_by: string }>; readonly expiresAt: number } | null = null;
   let modelCacheGeneration = 0;
+  const limits = contextLimitsFor(pool);
   let modelPending: Promise<ReadonlyArray<{ readonly id: string; readonly object: "model"; readonly owned_by: string }>> | null = null;
 
   /** Invalidate the model cache immediately (called on provider/model mutation). */
@@ -65,8 +67,11 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
       const activeProviders = new Set(accountRows.map((row) => row.provider));
       const disabled = new Set(modelRows.filter((row) => !row.enabled).map((row) => `${row.provider}/${row.model_id}`));
       const entries = new Map<string, PublicCatalogEntry>();
-      const add = (provider: string, modelId: string, name: string | null, contextTokens: number | null): void => {
+      const stored = new Map(modelRows.filter((row) => row.context !== null).map((row) => [`${row.provider}/${row.model_id}`, Number(row.context)]));
+      const add = (provider: string, modelId: string, name: string | null, catalogContext: number | null): void => {
         if (!activeProviders.has(provider) || disabled.has(`${provider}/${modelId}`)) return;
+        // An admin-set context wins, then a detected one, then the provider's catalog.
+        const contextTokens = limits.get(provider, modelId).contextTokens ?? stored.get(`${provider}/${modelId}`) ?? catalogContext;
         // Some providers' own ids contain "/" (e.g. "deepseek-ai/DeepSeek-V4.1-Flash"); they still need the provider in front to route.
         const id = modelId.startsWith(`${provider}/`) ? modelId : `${provider}/${modelId}`;
         if (!entries.has(id)) entries.set(id, { id, provider, name, contextTokens });
@@ -120,9 +125,17 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
     return new Map(rows.map((row) => [`${row.provider}/${row.model_id}`, Number(row.context)]));
   };
 
-  /** Advertised context, falling back to the target model's stored or catalog value. */
+  /** The admin-set limits of a rebrand's target model. */
+  const targetLimits = (entry: RebrandEntry) => {
+    const separator = entry.target.indexOf("/");
+    return separator > 0 ? limits.get(entry.target.slice(0, separator), entry.target.slice(separator + 1)) : { contextTokens: null, maxOutputTokens: null };
+  };
+
+  /** Advertised context: the rebrand's own value, then the target's admin-set, stored or catalog value. */
   const contextOf = (entry: RebrandEntry, stored: ReadonlyMap<string, number>): number | null => {
     if (entry.contextLength > 0) return entry.contextLength;
+    const set = targetLimits(entry).contextTokens;
+    if (set !== null) return set;
     const known = stored.get(entry.target);
     if (known !== undefined) return known;
     const separator = entry.target.indexOf("/");
@@ -183,13 +196,28 @@ export function createPublicPorts(pool: PostgresPool, registry: ProviderRegistry
             object: "model",
             owned_by: brandOf(),
             ...(context === null ? {} : { context_length: context }),
-            ...(entry.maxOutput > 0 ? { max_output_tokens: entry.maxOutput } : {}),
+            ...((): { max_output_tokens?: number } => {
+              const output = entry.maxOutput > 0 ? entry.maxOutput : targetLimits(entry).maxOutputTokens;
+              return output === null ? {} : { max_output_tokens: output };
+            })(),
             capabilities: { vision: entry.vision },
           };
         });
       }
       const all = withoutSwitchedOff(await rawModels(), (row) => row.owned_by);
-      return acl === null ? all : all.filter((row) => rawAllowed(row, acl));
+      const allowed = acl === null ? all : all.filter((row) => rawAllowed(row, acl));
+      // Admin-set limits are told to clients, so they compact before hitting the router's check.
+      // Without any, the shared cached (frozen) list goes out untouched.
+      if (limits.list().length === 0) return allowed;
+      return Object.freeze(allowed.map((row): ModelCatalogEntry => {
+        const separator = row.id.indexOf("/");
+        const set = limits.get(row.owned_by, separator > 0 && row.id.slice(0, separator) === row.owned_by ? row.id.slice(separator + 1) : row.id);
+        return {
+          ...row,
+          ...(set.contextTokens === null ? {} : { context_length: set.contextTokens }),
+          ...(set.maxOutputTokens === null ? {} : { max_output_tokens: set.maxOutputTokens }),
+        };
+      }));
     },
   };
 

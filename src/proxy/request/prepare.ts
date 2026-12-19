@@ -196,6 +196,8 @@ export interface ProxyRequestDependencies {
   readonly network: NetworkSelector;
   readonly telemetry?: TelemetryWriter;
   readonly resolveRoutes: (request: NewProxyRequest, affinity: AffinityKey, client: ClientIdentity, disableRemoteMapping?: boolean) => Promise<ProxyRoutePlan>;
+  /** Admin-set context window and output cap of a provider model; nulls where none is set. */
+  readonly contextLimits?: (providerId: string, modelId: string) => { readonly contextTokens: number | null; readonly maxOutputTokens: number | null };
   readonly accountCandidates: (providerId: string) => Promise<readonly AccountCandidate[]>;
   readonly getProviderRouting?: (providerId: string) => { readonly strategy: "priority" | "round-robin"; readonly stickyLimit: number; readonly useStickyLimit: boolean };
   readonly onRouteFailure?: (candidate: RouteCandidate, error: InternalFailure, selected: RouteAttemptSelection | null) => Promise<void>;

@@ -738,6 +738,15 @@ export const storeKeys = pgTable("store_keys", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
 
+/** Admin-set context windows and output caps; model_id "*" is the provider default. */
+export const modelContextLimits = pgTable("model_context_limits", {
+  provider: text("provider").notNull(),
+  modelId: text("model_id").notNull(),
+  contextTokens: integer("context_tokens"),
+  maxOutputTokens: integer("max_output_tokens"),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.provider, table.modelId] })]);
+
 export const storeSettings = pgTable("store_settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),

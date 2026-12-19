@@ -1,3 +1,4 @@
+import { contextLimitsFor } from "../proxy/routing/context-limits.js";
 import { PROVIDER_EGRESS } from "../proxy/policy/profiles.js";
 import { alertAdmins, alertedRecently } from "../runtime/admin-alerts.js";
 import { isCreditFailure } from "../runtime/rate-limit.js";
@@ -461,6 +462,7 @@ export async function createProxyPort(
           priority: account.priority,
         }));
     },
+    contextLimits: (providerId: string, modelId: string) => contextLimitsFor(pool).get(providerId, modelId),
     resolveRoutes: async (request: import("../proxy/types/request.js").ProxyRequest, affinity: import("../proxy/types/routing.js").AffinityKey, client: import("../proxy/types/request.js").ClientIdentity, disableRemoteMapping?: boolean) => {
       const source = await repositories.getRouteSnapshot();
       const persistedByProvider = new Map<string, Map<string, boolean>>();

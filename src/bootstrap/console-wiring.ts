@@ -1,3 +1,4 @@
+import { contextLimitsFor, parseContextLimit } from "../proxy/routing/context-limits.js";
 import type { ConsoleDependencies } from "../console/api.js";
 import { createAccountsService } from "../console/services/accounts.js";
 import { createAccountScanService } from "../console/services/account-scan.js";
@@ -85,6 +86,17 @@ export function createConsoleServices(deps: ConsoleWiringDependencies): ConsoleD
       },
     },
     providerProxy: createProviderProxyService(deps.pool, deps.onRouteMutation),
+    contextLimits: {
+      list: async (provider?: string) => ({ items: contextLimitsFor(deps.pool).list(provider) }),
+      save: async (body: unknown) => {
+        const parsed = parseContextLimit(body);
+        if (typeof parsed === "string") return { ok: false, status: 400, message: parsed };
+        await contextLimitsFor(deps.pool).save(parsed);
+        // /v1/models and the catalog advertise the new numbers at once.
+        deps.onRouteMutation();
+        return { ok: true, status: 200, data: parsed };
+      },
+    },
     rebranding: {
       get: async () => ({ ...rebrandingFor(deps.pool).get(), hidden: await deps.hiddenRebrands(), catalog: (await deps.rawCatalog()).map((model) => ({ id: model.id, provider: model.provider })) }),
       save: async (body: unknown) => {

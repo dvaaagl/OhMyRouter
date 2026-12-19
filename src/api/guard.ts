@@ -284,6 +284,8 @@ export interface ConsolePorts {
     credential?(id: string): Promise<unknown>;
   };
   readonly rebranding?: { get(): Promise<unknown>; save(body: unknown): Promise<ConsoleServiceResult> };
+  /** Admin-set context windows and output caps per provider model, with a provider default. */
+  readonly contextLimits?: { list(provider?: string): Promise<unknown>; save(body: unknown): Promise<ConsoleServiceResult> };
   /** Provider on/off switch. Off providers get no new requests; requests already upstream finish. */
   readonly providerSwitch?: { get(): Promise<{ readonly disabled: readonly string[] }>; set(body: unknown): Promise<ConsoleServiceResult> };
   readonly relayDeploy?: ReturnType<typeof import("../console/services/relay-deploy.js").createRelayDeployService>;

@@ -62,6 +62,9 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
     const job = relay?.status(params.id) ?? null;
     return job === null ? errorResponse(404, "model_not_found", "relay job not found") : jsonResponse(job);
   });
+  const contextLimits = deps.services.contextLimits;
+  router.get("/console/api/context-limits", async () => (contextLimits === undefined ? unavailable() : jsonResponse(await contextLimits.list())));
+  router.put("/console/api/context-limits", async ({ body }) => (contextLimits === undefined ? unavailable() : toResponse(await contextLimits.save(body))));
   const rebranding = deps.services.rebranding;
   router.get("/console/api/rebranding", async () => (rebranding === undefined ? unavailable() : jsonResponse(await rebranding.get())));
   router.put("/console/api/rebranding", async ({ body }) => (rebranding === undefined ? unavailable() : toResponse(await rebranding.save(body))));

@@ -8,6 +8,7 @@ import { toast } from "../../lib/toast";
 import { apiGet, apiPatch, apiDelete, apiPost } from "../../lib/api";
 import { AccountProxySelect } from "./account-proxy-select";
 import { ProviderProxyCard } from "./provider-proxy-card";
+import { ContextLimitsCard } from "./context-limits-card";
 import { formatTokens, formatDuration } from "../../lib/format";
 import { createAccountsInBatches, type AccountBatchItem } from "../../lib/account-batch";
 import { qk } from "../../lib/query-keys";
@@ -635,6 +636,7 @@ export function CustomProviderDetailPage() {
         )}
       </Card>
       <ProviderProxyCard providerId={id ?? ""} />
+      <ContextLimitsCard provider={data.slug} models={data.models.map((model) => model.id)} />
 
       <Card>
         <CardHeader title="Accounts" icon={Link2} sub={`${data.accounts.length} API key account${data.accounts.length === 1 ? "" : "s"} · keys participate in provider routing`}>
