@@ -2,7 +2,7 @@
 import type { InlineButton, Keyboard } from "./client.js";
 import { send, show, toast, type BotDeps, type Target } from "./context.js";
 import { bar, dateTime, DIV, E, esc, idr, requestLimitsLine, tokens } from "./format.js";
-import { closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, profitReport, replyTicket, trialSettings, type ProfitRow } from "./growth.js";
+import { closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, profitReport, replyTicket, trialResetAt, trialSettings, TRIAL_RESET_SETTING, type ProfitRow } from "./growth.js";
 import { referralSettings } from "./referral.js";
 import type { BotUser } from "./store.js";
 import { maintenanceKeys, readMaintenance, setMaintenance } from "./maintenance.js";
@@ -85,10 +85,21 @@ async function showProfit(deps: BotDeps, target: Target, days: number): Promise<
 }
 
 async function showTrial(deps: BotDeps, target: Target): Promise<void> {
-  const [settings, stats] = await Promise.all([trialSettings(deps), deps.shop.trialStats()]);
-  await show(deps, target, `${E.free} <b>Free trial</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>${E.infinity} Token unlimited selama <b>${settings.hours} jam</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} RPM · maks ${settings.maxIps} IP\n${requestLimitsLine(settings.maxInputTokens, settings.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n${E.lock} 1 ID Telegram hanya 1x klaim</blockquote>\n\nSudah klaim: <b>${stats.claimed}</b>\nSedang berjalan: <b>${stats.running}</b>\n\n<i>${E.info} Durasi dan batas diubah di web console, menu Growth.</i>`, [
+  const resetAt = await trialResetAt(deps);
+  const [settings, stats] = await Promise.all([trialSettings(deps), deps.shop.trialStats(resetAt)]);
+  const resetLine = resetAt === null ? "" : `\n${E.refresh} Reset terakhir: <b>${dateTime(resetAt)}</b> · dibuka lagi untuk <b>${stats.reopened}</b> pengguna`;
+  await show(deps, target, `${E.free} <b>Free trial</b>   ${settings.enabled ? "🟢 aktif" : "⚪️ mati"}\n\n<blockquote>${E.infinity} Token unlimited selama <b>${settings.hours} jam</b>\n${E.bolt} ${settings.parallel} paralel · ${settings.rpm} RPM · maks ${settings.maxIps} IP\n${requestLimitsLine(settings.maxInputTokens, settings.models) ?? "📥 Tanpa batas token per request · 🧠 Semua model"}\n${E.lock} 1 ID Telegram hanya 1x klaim</blockquote>\n\nSudah klaim: <b>${stats.claimed}</b>\nSedang berjalan: <b>${stats.running}</b>${resetLine}\n\n<i>${E.info} Durasi dan batas diubah di web console, menu Growth.</i>`, [
     [settings.enabled ? { text: "⏸ Matikan free trial", callback_data: "a:trt", style: "danger" } : { text: "▶️ Nyalakan free trial", callback_data: "a:trt", style: "success" }],
+    [{ text: "🔄 Reset klaim trial", callback_data: "a:trr", style: "primary" }],
     [ADMIN_HOME],
+  ]);
+}
+
+async function askTrialReset(deps: BotDeps, target: Target): Promise<void> {
+  const stats = await deps.shop.trialStats();
+  await show(deps, target, `${E.refresh} <b>Reset klaim free trial</b>\n\nSemua <b>${stats.claimed}</b> pengguna yang sudah pernah klaim bisa klaim lagi. Key trial lama mereka hidup kembali dengan durasi baru.\n\n<blockquote>${E.info} Pembeli paket tetap tidak bisa klaim. Riwayat corong dan laporan tidak berubah.</blockquote>\n\nLanjut reset?`, [
+    [{ text: "✅ Ya, reset semua", callback_data: "a:trrY", style: "success" }],
+    [{ text: "⬅️ Batal", callback_data: "a:tri" }],
   ]);
 }
 
@@ -152,6 +163,12 @@ export async function handleGrowthAdminCallback(deps: BotDeps, target: Target, a
       await showTrial(deps, target);
       return true;
     }
+    case "trr": await askTrialReset(deps, target); return true;
+    case "trrY":
+      await deps.store.setSetting(TRIAL_RESET_SETTING, new Date().toISOString());
+      await toast(deps, target, "Klaim trial direset, semua bisa klaim lagi");
+      await showTrial(deps, target);
+      return true;
     case "ref": await showReferrals(deps, target); return true;
     case "rft": {
       const settings = await referralSettings(deps);

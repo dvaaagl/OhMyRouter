@@ -87,6 +87,15 @@ async function deliver(deps: BotDeps, telegramId: number, compose: () => readonl
 
 // ── Free trial ──────────────────────────────────────────────────────────────
 
+/** Setting that holds the last admin trial reset: claims before it may be claimed again. */
+export const TRIAL_RESET_SETTING = "trial_reset_at";
+
+/** @param deps Bot dependencies. @returns When the admin last reopened the trial for everyone, or null. */
+export async function trialResetAt(deps: BotDeps): Promise<string | null> {
+  const value = await deps.store.getSetting(TRIAL_RESET_SETTING);
+  return value !== null && value !== undefined && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
 /** Why a trial cannot start. */
 export type TrialRefusal = "off" | "used" | "customer";
 
@@ -98,7 +107,8 @@ export type TrialRefusal = "off" | "used" | "customer";
  * @returns The terms when available, or why not.
  */
 export async function trialOffer(deps: BotDeps, telegramId: number): Promise<TrialSettings | TrialRefusal> {
-  const [settings, state] = await Promise.all([trialSettings(deps), deps.shop.trialState(telegramId)]);
+  const resetAt = await trialResetAt(deps);
+  const [settings, state] = await Promise.all([trialSettings(deps), deps.shop.trialState(telegramId, resetAt)]);
   if (state.used) return "used";
   if (state.customer) return "customer";
   return settings.enabled ? settings : "off";
@@ -116,7 +126,7 @@ export async function startTrial(deps: BotDeps, telegramId: number): Promise<{ r
   const offer = await trialOffer(deps, telegramId);
   if (typeof offer === "string") return offer;
   const keyId = `tg-trial-${telegramId}`;
-  if ((await deps.shop.claimTrial(telegramId, keyId)) === "used") return "used";
+  if ((await deps.shop.claimTrial(telegramId, keyId, await trialResetAt(deps))) === "used") return "used";
   let secret = (await deps.apiKeys.credential(keyId))?.key ?? null;
   if (secret === null) {
     secret = generateApiKeySecret();

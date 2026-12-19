@@ -110,11 +110,14 @@ export function createShopRepository(pool: PostgresPool) {
      *
      * @param telegramId Account.
      * @param apiKeyId Key the trial will create.
-     * @returns "new", "resume" when an earlier claim never got its key, or "used".
+     * @param resetAt Claims started before this admin reset may be claimed again.
+     * @returns "new", "resume" when an earlier claim never got its key or predates the reset, or "used".
      */
-    async claimTrial(telegramId: number, apiKeyId: string): Promise<"new" | "resume" | "used"> {
+    async claimTrial(telegramId: number, apiKeyId: string, resetAt: string | null = null): Promise<"new" | "resume" | "used"> {
       const inserted = await q`INSERT INTO trial_claims (telegram_id, api_key_id) VALUES (${telegramId}, ${apiKeyId}) ON CONFLICT (telegram_id) DO NOTHING RETURNING telegram_id`;
       if (inserted.length > 0) return "new";
+      // Re-arm a claim from before the reset; activateTrial's guard still lets only one press win.
+      if (resetAt !== null) await q`UPDATE trial_claims SET activated_at = NULL WHERE telegram_id = ${telegramId} AND activated_at IS NOT NULL AND activated_at <= ${resetAt}::timestamptz`;
       const row = (await q`SELECT activated_at FROM trial_claims WHERE telegram_id = ${telegramId}`)[0];
       return row?.activated_at === null ? "resume" : "used";
     },
@@ -123,23 +126,27 @@ export function createShopRepository(pool: PostgresPool) {
       return transaction(async (t) => {
         const claimed = await t`UPDATE trial_claims SET activated_at = now() WHERE telegram_id = ${telegramId} AND activated_at IS NULL RETURNING telegram_id`;
         if (claimed.length === 0) return false;
-        await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, expires_at, is_trial) VALUES (${apiKeyId}, ${telegramId}, ${name}, now() + make_interval(hours => ${hours}), true)`;
-        await t`UPDATE api_keys SET token_quota = NULL, fair_use_daily_tokens = NULL WHERE id = ${apiKeyId}`;
+        // A repeat trial after an admin reset revives the same key: same secret, a fresh clock.
+        const kept = await t`INSERT INTO store_keys (api_key_id, telegram_id, package_name, expires_at, is_trial) VALUES (${apiKeyId}, ${telegramId}, ${name}, now() + make_interval(hours => ${hours}), true)
+          ON CONFLICT (api_key_id) DO UPDATE SET package_name = EXCLUDED.package_name, expires_at = EXCLUDED.expires_at, warned_at = NULL, expired_at = NULL, deleted_at = NULL WHERE store_keys.is_trial RETURNING api_key_id`;
+        if (kept.length === 0) throw new Error(`trial key ${apiKeyId} already belongs to a paid plan`);
+        await t`UPDATE api_keys SET token_quota = NULL, fair_use_daily_tokens = NULL, revoked_at = NULL, active = true WHERE id = ${apiKeyId}`;
         return true;
       });
     },
-    /** Whether the account already used its trial, and whether it ever had a package. */
-    async trialState(telegramId: number): Promise<{ readonly used: boolean; readonly customer: boolean }> {
+    /** Whether the account already used its trial since the last reset, and whether it ever had a package. */
+    async trialState(telegramId: number, resetAt: string | null = null): Promise<{ readonly used: boolean; readonly customer: boolean }> {
       const row = (await q`SELECT
-        EXISTS (SELECT 1 FROM trial_claims WHERE telegram_id = ${telegramId} AND activated_at IS NOT NULL) AS used,
+        EXISTS (SELECT 1 FROM trial_claims WHERE telegram_id = ${telegramId} AND activated_at IS NOT NULL AND (${resetAt}::timestamptz IS NULL OR activated_at > ${resetAt}::timestamptz)) AS used,
         (EXISTS (SELECT 1 FROM store_orders WHERE telegram_id = ${telegramId} AND status = 'paid')
           OR EXISTS (SELECT 1 FROM store_keys WHERE telegram_id = ${telegramId} AND NOT is_trial)) AS customer`)[0] as Row;
       return { used: row.used === true, customer: row.customer === true };
     },
-    async trialStats(): Promise<{ readonly claimed: number; readonly running: number }> {
+    async trialStats(resetAt: string | null = null): Promise<{ readonly claimed: number; readonly running: number; readonly reopened: number }> {
       const row = (await q`SELECT (SELECT count(*) FROM trial_claims WHERE activated_at IS NOT NULL) AS claimed,
-        (SELECT count(*) FROM store_keys WHERE is_trial AND expired_at IS NULL AND deleted_at IS NULL AND expires_at > now()) AS running`)[0] as Row;
-      return { claimed: Number(row.claimed), running: Number(row.running) };
+        (SELECT count(*) FROM store_keys WHERE is_trial AND expired_at IS NULL AND deleted_at IS NULL AND expires_at > now()) AS running,
+        (SELECT count(*) FROM trial_claims WHERE ${resetAt}::timestamptz IS NOT NULL AND activated_at IS NOT NULL AND activated_at <= ${resetAt}::timestamptz) AS reopened`)[0] as Row;
+      return { claimed: Number(row.claimed), running: Number(row.running), reopened: Number(row.reopened) };
     },
 
     // ── Referrals ───────────────────────────────────────────────────────────
