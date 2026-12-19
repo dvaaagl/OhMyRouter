@@ -51,6 +51,58 @@ function LimitEditor({ provider, modelId, row, fallback }: { readonly provider: 
   );
 }
 
+interface RebrandEntry {
+  readonly id: string;
+  readonly target: string;
+  readonly contextLength: number;
+  readonly maxOutput: number;
+  readonly [field: string]: unknown;
+}
+
+interface RebrandConfig {
+  readonly enabled: boolean;
+  readonly brand: string;
+  readonly entries: readonly RebrandEntry[];
+}
+
+const REBRAND_KEY = ["rebranding"];
+const wholeOrZero = (value: string): number => (digits(value) === "" ? 0 : Number(digits(value)));
+
+/** One rebranded name that points at a model of this provider; saved into the rebranding settings. */
+function RebrandEditor({ entry, config }: { readonly entry: RebrandEntry; readonly config: RebrandConfig }) {
+  const queryClient = useQueryClient();
+  const [context, setContext] = useState(entry.contextLength > 0 ? String(entry.contextLength) : "");
+  const [output, setOutput] = useState(entry.maxOutput > 0 ? String(entry.maxOutput) : "");
+  useEffect(() => {
+    setContext(entry.contextLength > 0 ? String(entry.contextLength) : "");
+    setOutput(entry.maxOutput > 0 ? String(entry.maxOutput) : "");
+  }, [entry.contextLength, entry.maxOutput]);
+  const dirty = wholeOrZero(context) !== entry.contextLength || wholeOrZero(output) !== entry.maxOutput;
+  const save = useMutation({
+    mutationFn: () => apiPut("/rebranding", {
+      enabled: config.enabled,
+      brand: config.brand,
+      entries: config.entries.map((row) => (row.id === entry.id ? { ...row, contextLength: wholeOrZero(context), maxOutput: wholeOrZero(output) } : row)),
+    }),
+    onSuccess: () => {
+      toast.success(`${entry.id} saved — clients see it in /v1/models now`);
+      void queryClient.invalidateQueries({ queryKey: REBRAND_KEY });
+    },
+    onError: (error: unknown) => { toast.error(getErrorMessage(error)); },
+  });
+  return (
+    <form className="grid items-center gap-2 py-2 sm:grid-cols-[minmax(0,1fr)_150px_150px_auto]" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+      <span className="min-w-0 text-xs" title={`${entry.id} → ${entry.target}`}>
+        <span className="block truncate font-semibold">{entry.id}</span>
+        <span className="block truncate text-[11px] text-[var(--text-3)]">→ {entry.target}</span>
+      </span>
+      <Input aria-label={`Context for ${entry.id}`} inputMode="numeric" placeholder="Same as real model" value={context} onChange={(event) => setContext(event.target.value)} />
+      <Input aria-label={`Max output for ${entry.id}`} inputMode="numeric" placeholder="Same as real model" value={output} onChange={(event) => setOutput(event.target.value)} />
+      <Button type="submit" size="sm" variant={dirty ? "default" : "secondary"} disabled={!dirty || save.isPending}><Save size={12} /> Save</Button>
+    </form>
+  );
+}
+
 /**
  * Context window and max output per model of one provider, plus a default for all its models.
  * Values set here are advertised in /v1/models and enforced: bigger requests are refused before
@@ -64,6 +116,13 @@ export function ContextLimitsCard({ provider, models }: { readonly provider: str
   const needle = filter.trim().toLowerCase();
   const shown = [...new Set(models)].filter((model) => needle === "" || model.toLowerCase().includes(needle));
   const custom = [...rows.keys()].filter((model) => model !== DEFAULT && !models.includes(model));
+  const rebrand = useQuery({ queryKey: REBRAND_KEY, queryFn: () => apiGet<RebrandConfig>("/rebranding"), refetchOnWindowFocus: false });
+  const ownPrefix = `${provider.toLowerCase()}/`;
+  const lowerModels = new Set(models.map((model) => model.toLowerCase()));
+  const aliases = (rebrand.data?.entries ?? []).filter((entry) => {
+    const target = entry.target.toLowerCase();
+    return entry.id !== "" && (target.startsWith(ownPrefix) || lowerModels.has(target));
+  });
   return (
     <Card>
       <CardHeader
@@ -80,6 +139,15 @@ export function ContextLimitsCard({ provider, models }: { readonly provider: str
         <div className="divide-y divide-white/5">
           {[...shown, ...custom].map((model) => <LimitEditor key={model} provider={provider} modelId={model} row={rows.get(model)} fallback={fallback} />)}
         </div>
+        {aliases.length > 0 && rebrand.data !== undefined && (
+          <div className="mt-4">
+            <div className="text-xs font-semibold">Rebranded names</div>
+            <p className="mb-1 text-[11px] text-[var(--text-3)]">Names customers call that run on this provider. Their own value wins over the real model's{rebrand.data.enabled ? "" : " (rebranding is off, so these apply once it is on)"}.</p>
+            <div className="divide-y divide-white/5">
+              {aliases.map((entry) => <RebrandEditor key={entry.id} entry={entry} config={rebrand.data} />)}
+            </div>
+          </div>
+        )}
         {models.length === 0 && <p className="pt-2 text-xs text-[var(--text-3)]">No models listed yet; the provider default still applies to every model routed here.</p>}
       </div>
     </Card>

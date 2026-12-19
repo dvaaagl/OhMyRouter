@@ -122,8 +122,8 @@ export function RebrandingPage() {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-end gap-3">
-                <div className="w-36"><Label htmlFor={`rebrand-context-${index}`}>Context shown</Label><Input id={`rebrand-context-${index}`} type="number" min={0} placeholder="Auto" value={entry.contextLength || ""} onChange={(event) => update(index, { contextLength: Number(event.target.value) })} /></div>
-                <div className="w-36"><Label htmlFor={`rebrand-output-${index}`}>Max output shown</Label><Input id={`rebrand-output-${index}`} type="number" min={0} placeholder="Auto" value={entry.maxOutput || ""} onChange={(event) => update(index, { maxOutput: Number(event.target.value) })} /></div>
+                <div className="w-36"><Label htmlFor={`rebrand-context-${index}`}>Context</Label><Input id={`rebrand-context-${index}`} type="number" min={0} placeholder="Auto" value={entry.contextLength || ""} onChange={(event) => update(index, { contextLength: Number(event.target.value) })} /></div>
+                <div className="w-36"><Label htmlFor={`rebrand-output-${index}`}>Max output</Label><Input id={`rebrand-output-${index}`} type="number" min={0} placeholder="Auto" value={entry.maxOutput || ""} onChange={(event) => update(index, { maxOutput: Number(event.target.value) })} /></div>
                 <label className="flex h-10 items-center gap-2 text-sm"><input type="checkbox" checked={entry.vision} onChange={(event) => update(index, { vision: event.target.checked })} /> Vision</label>
                 <div className="min-w-[16rem] flex-1">
                   <Label htmlFor={`rebrand-fallbacks-${index}`}>Fallback models</Label>
@@ -146,7 +146,7 @@ export function RebrandingPage() {
             <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save settings"}</Button>
           </div>
           <datalist id="rebrand-active-models">{catalog.map((model) => <option key={model.id} value={model.id} />)}</datalist>
-          <p className="text-xs text-[var(--text-3)]">Context and max output are only what customers are told. The real model's limits still apply. Fallback models (up to 4) are tried in order when every key of the real model fails.</p>
+          <p className="text-xs text-[var(--text-3)]">Context and max output are shown in /v1/models and enforced: a bigger request gets a context-length error before the upstream is called. Empty = the real model's value. You can also edit these on the provider's page. Fallback models (up to 4) are tried in order when every key of the real model fails.</p>
         </div>
       </Card>
     </form>

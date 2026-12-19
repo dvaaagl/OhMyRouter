@@ -190,9 +190,9 @@ export async function executeProxyRequest(
     // the client gets a clear context error instead of an upstream failure.
     const limitOf = dependencies.contextLimits;
     const wantedOutput = Math.max(0, currentRequest.maxOutputTokens ?? 0);
-    const candidates = limitOf === undefined ? switchedOn : switchedOn.filter((candidate) => fitsContext(limitOf(candidate.providerId, candidate.modelId), admissionEstimate, wantedOutput));
+    const candidates = limitOf === undefined ? switchedOn : switchedOn.filter((candidate) => fitsContext(limitOf(candidate.providerId, candidate.modelId, currentRequest.model), admissionEstimate, wantedOutput));
     if (limitOf !== undefined && candidates.length === 0 && switchedOn.length > 0) {
-      const largest = Math.max(...switchedOn.map((candidate) => limitOf(candidate.providerId, candidate.modelId).contextTokens ?? 0));
+      const largest = Math.max(...switchedOn.map((candidate) => limitOf(candidate.providerId, candidate.modelId, currentRequest.model).contextTokens ?? 0));
       throw createInternalFailure({
         kind: "invalid_request",
         statusCode: 400,

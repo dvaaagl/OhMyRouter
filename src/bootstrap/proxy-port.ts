@@ -462,7 +462,13 @@ export async function createProxyPort(
           priority: account.priority,
         }));
     },
-    contextLimits: (providerId: string, modelId: string) => contextLimitsFor(pool).get(providerId, modelId),
+    contextLimits: (providerId: string, modelId: string, requestedModel: string) => {
+      const base = contextLimitsFor(pool).get(providerId, modelId);
+      // A rebranded name's own context and max output win over the real model's.
+      const entry = rebranding.isActive() ? rebranding.get().entries.find((row) => row.id === requestedModel) : undefined;
+      if (entry === undefined) return base;
+      return { contextTokens: entry.contextLength > 0 ? entry.contextLength : base.contextTokens, maxOutputTokens: entry.maxOutput > 0 ? entry.maxOutput : base.maxOutputTokens };
+    },
     resolveRoutes: async (request: import("../proxy/types/request.js").ProxyRequest, affinity: import("../proxy/types/routing.js").AffinityKey, client: import("../proxy/types/request.js").ClientIdentity, disableRemoteMapping?: boolean) => {
       const source = await repositories.getRouteSnapshot();
       const persistedByProvider = new Map<string, Map<string, boolean>>();
