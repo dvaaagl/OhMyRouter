@@ -41,6 +41,8 @@ export interface StorePromo {
   readonly expiresAt: string | null;
   readonly active: boolean;
   readonly isPublic: boolean;
+  /** Plans the code works on; null means every plan. */
+  readonly packageIds: readonly string[] | null;
 }
 
 /** Order lifecycle states. */
@@ -124,7 +126,7 @@ export interface OwnedKey {
 }
 
 /** Why a promo code cannot be used. */
-export type PromoRejection = "not_found" | "inactive" | "expired" | "used_up" | "already_used";
+export type PromoRejection = "not_found" | "inactive" | "expired" | "used_up" | "already_used" | "wrong_plan";
 
 /** Headline numbers for the admin dashboard. */
 export interface StoreStats {
@@ -187,6 +189,7 @@ function toPromo(row: Row): StorePromo {
     expiresAt: isoOrNull(row.expires_at),
     active: row.active === true,
     isPublic: row.is_public === true,
+    packageIds: Array.isArray(row.package_ids) && row.package_ids.length > 0 ? row.package_ids.map(String) : null,
   };
 }
 
@@ -284,11 +287,16 @@ export type StoreRepository = ReturnType<typeof createStoreRepository>;
 export function createStoreRepository(pool: PostgresPool) {
   const q = pool as unknown as (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Row[]>;
 
-  const promoRejection = async (code: string, telegramId: number): Promise<PromoRejection | StorePromo> => {
+  /**
+   * Checks a code for one buyer, and for one plan when given.
+   * Each Telegram ID may use a code once; orders that were rejected, cancelled or expired do not count.
+   */
+  const promoRejection = async (code: string, telegramId: number, packageId?: string): Promise<PromoRejection | StorePromo> => {
     const row = (await q`SELECT * FROM store_promos WHERE code = ${code}`)[0];
     if (row === undefined) return "not_found";
     const promo = toPromo(row);
     if (!promo.active) return "inactive";
+    if (packageId !== undefined && promo.packageIds !== null && !promo.packageIds.includes(packageId)) return "wrong_plan";
     if (promo.expiresAt !== null && Date.parse(promo.expiresAt) <= Date.now()) return "expired";
     if (promo.maxUses !== null && promo.used >= promo.maxUses) return "used_up";
     const prior = await q`SELECT 1 FROM store_orders WHERE telegram_id = ${telegramId} AND promo_code = ${code} AND status NOT IN ('rejected','cancelled','expired') LIMIT 1`;
@@ -408,10 +416,11 @@ export function createStoreRepository(pool: PostgresPool) {
       return rows.map(toPromo);
     },
     checkPromo: promoRejection,
-    async createPromo(input: { code: string; percent: number; maxUses: number | null; days: number | null; isPublic: boolean }): Promise<boolean> {
+    async createPromo(input: { code: string; percent: number; maxUses: number | null; days: number | null; isPublic: boolean; packageIds?: readonly string[] | null }): Promise<boolean> {
       const expires = input.days === null ? null : new Date(Date.now() + input.days * 86_400_000).toISOString();
-      const rows = await q`INSERT INTO store_promos (code, percent, max_uses, expires_at, is_public)
-        VALUES (${input.code}, ${input.percent}, ${input.maxUses}, ${expires}::timestamptz, ${input.isPublic})
+      const plans = input.packageIds === undefined || input.packageIds === null || input.packageIds.length === 0 ? null : pool.array([...input.packageIds], "TEXT");
+      const rows = await q`INSERT INTO store_promos (code, percent, max_uses, expires_at, is_public, package_ids)
+        VALUES (${input.code}, ${input.percent}, ${input.maxUses}, ${expires}::timestamptz, ${input.isPublic}, ${plans})
         ON CONFLICT (code) DO NOTHING RETURNING code`;
       return rows.length > 0;
     },
@@ -446,7 +455,7 @@ export function createStoreRepository(pool: PostgresPool) {
       let percent = 0;
       const code = input.promoCode ?? null;
       if (code !== null) {
-        const checked = await promoRejection(code, input.telegramId);
+        const checked = await promoRejection(code, input.telegramId, input.pkg.id);
         if (typeof checked === "string") return checked;
         const claimed = await q`UPDATE store_promos SET used = used + 1 WHERE code = ${code} AND active AND (max_uses IS NULL OR used < max_uses) AND (expires_at IS NULL OR expires_at > now()) RETURNING percent`;
         if (claimed[0] === undefined) return "used_up";
@@ -454,15 +463,28 @@ export function createStoreRepository(pool: PostgresPool) {
       }
       const free = input.free === true;
       const { discount, amount } = free ? { discount: input.pkg.priceIdr, amount: 0 } : applyDiscount(input.pkg.priceIdr, percent);
-      const status: OrderStatus = free ? "fulfilling" : "awaiting_payment";
+      // Nothing left to pay (an admin gift, or a 100% promo) skips payment: the key is delivered at once.
+      const status: OrderStatus = free || amount === 0 ? "fulfilling" : "awaiting_payment";
       // A package without its own RPM gets the store's default RPM, if one is set.
       const defaultRpm = Number((await q`SELECT value FROM store_settings WHERE key = 'default_rpm'`)[0]?.value ?? 0);
       // Reseller plans sell unlimited RPM, so the store default never applies to them.
       const rpm = input.pkg.rateLimitRpm ?? (input.pkg.resellerSlots === null && Number.isSafeInteger(defaultRpm) && defaultRpm > 0 ? defaultRpm : null);
       const isToken = input.pkg.kind === "token" && input.pkg.tokenQuota !== null;
-      const rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, max_input_tokens, model_allowlist, amount_idr, discount_idr, promo_code, renew_api_key_id, reseller_slots, status)
-        VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${input.pkg.maxInputTokens ?? null}, ${modelsJson(input.pkg.models)}::jsonb, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${input.pkg.resellerSlots}, ${status})
-        RETURNING *`;
+      let rows;
+      try {
+        rows = await q`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, rate_limit_rpm, max_ips, fair_use_daily_tokens, kind, token_quota, max_input_tokens, model_allowlist, amount_idr, discount_idr, promo_code, renew_api_key_id, reseller_slots, status)
+          VALUES (${newOrderId()}, ${input.telegramId}, ${input.pkg.id}, ${input.pkg.name}, ${input.pkg.activeDays}, ${input.pkg.maxConcurrent}, ${rpm}, ${input.pkg.maxIps}, ${isToken ? null : input.pkg.fairUseDailyTokens}, ${isToken ? "token" : "unlimited"}, ${isToken ? input.pkg.tokenQuota : null}, ${input.pkg.maxInputTokens ?? null}, ${modelsJson(input.pkg.models)}::jsonb, ${amount}, ${discount}, ${code}, ${input.renewApiKeyId ?? null}, ${input.pkg.resellerSlots}, ${status})
+          RETURNING *`;
+      } catch (error) {
+        // The once-per-buyer index caught a second order racing the first: give the use back.
+        const failure = error as { code?: unknown; errno?: unknown; message?: unknown } | null;
+        const raced = failure?.errno === "23505" || failure?.code === "23505" || String(failure?.message ?? "").includes("uq_store_orders_promo_once");
+        if (code !== null && raced) {
+          await releasePromo(code);
+          return "already_used";
+        }
+        throw error;
+      }
       return toOrder(rows[0] as Row);
     },
     /** Stores the gateway's invoice; the gateway's amount is what the buyer must pay exactly. */

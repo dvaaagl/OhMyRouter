@@ -227,7 +227,8 @@ async function showPackage(deps: BotDeps, target: Target, pkg: StorePackage): Pr
 
 async function showPromos(deps: BotDeps, target: Target): Promise<void> {
   const promos = await deps.store.listPromos(false);
-  await show(deps, target, `${E.promo} <b>Promo</b>\n<i>Kelola kode diskon buat pembeli.</i>\n\n${promos.length === 0 ? "Belum ada promo." : promos.map((promo) => `${promo.active ? "🟢" : "⚪️"} <code>${esc(promo.code)}</code> · <b>${promo.percent}%</b> · dipakai ${promo.used}${promo.maxUses === null ? "" : `/${promo.maxUses}`}${promo.expiresAt === null ? "" : `\n   ${E.clock} sampai ${dateTime(promo.expiresAt)}`}${promo.isPublic ? "" : " · 🤫 rahasia"}`).join(`\n${DIV}\n`)}`, [
+  const names = new Map((await deps.store.listPackages(true)).map((pkg) => [pkg.id, pkg.name] as const));
+  await show(deps, target, `${E.promo} <b>Promo</b>\n<i>Kelola kode diskon buat pembeli. Tiap pembeli hanya bisa memakai satu kode sekali. Promo 100% langsung mengirim key tanpa bayar.</i>\n\n${promos.length === 0 ? "Belum ada promo." : promos.map((promo) => `${promo.active ? "🟢" : "⚪️"} <code>${esc(promo.code)}</code> · <b>${promo.percent >= 100 ? "GRATIS" : `${promo.percent}%`}</b> · dipakai ${promo.used}${promo.maxUses === null ? "" : `/${promo.maxUses}`}${promo.isPublic ? "" : " · 🤫 rahasia"}\n   📦 ${promo.packageIds === null ? "Semua paket" : esc(promo.packageIds.map((id) => names.get(id) ?? id).join(", "))}${promo.expiresAt === null ? "" : `\n   ${E.clock} sampai ${dateTime(promo.expiresAt)}`}`).join(`\n${DIV}\n`)}`, [
     ...promos.slice(0, 10).map((promo): InlineButton[] => [{ text: `${promo.active ? "⏸ Matikan" : "▶️ Aktifkan"} ${promo.code}`, callback_data: `a:pmt:${promo.code}` }, { text: "📋 Salin", copy_text: { text: promo.code } }]),
     [{ text: "➕ Promo baru", callback_data: "a:pmn", style: "success" }],
     [ADMIN_HOME],
@@ -236,22 +237,33 @@ async function showPromos(deps: BotDeps, target: Target): Promise<void> {
 
 /** Promo wizard: each step picks one value with a button; the callback carries the choices so far. */
 async function promoWizard(deps: BotDeps, target: Target, admin: BotUser, args: readonly string[]): Promise<void> {
-  const [code, percent, uses, days, visibility] = args;
+  const [code, percent, plan, uses, days, visibility] = args;
   const back: InlineButton = { text: "⬅️ Batal", callback_data: "a:promos" };
   const header = `🎟 <b>Promo baru</b> <code>${esc(code)}</code>`;
+  const off = percent === "100" ? "GRATIS (100%)" : `${percent}%`;
   if (percent === undefined) {
-    return show(deps, target, `${header}\nLangkah 2 dari 5: besar diskon`, [[10, 20, 30, 50].map((value): InlineButton => ({ text: `${value}%`, callback_data: `a:pmw:${code}:${value}` })), [back]]);
+    return show(deps, target, `${header}\nLangkah 2 dari 6: besar diskon\n<i>100% = gratis, key langsung dikirim tanpa bayar.</i>`, [[10, 20, 30, 50].map((value): InlineButton => ({ text: `${value}%`, callback_data: `a:pmw:${code}:${value}` })), [{ text: "🎁 100% (gratis)", callback_data: `a:pmw:${code}:100`, style: "success" }], [back]]);
   }
+  const packages = await deps.store.listPackages(true);
+  const planName = plan === undefined || plan === "*" ? "Semua paket" : (packages.find((pkg) => pkg.id === plan)?.name ?? plan);
+  if (plan === undefined) {
+    return show(deps, target, `${header} · ${off}\nLangkah 3 dari 6: berlaku untuk paket apa?`, [
+      [{ text: "📦 Semua paket", callback_data: `a:pmw:${code}:${percent}:*`, style: "primary" }],
+      ...packages.slice(0, 20).map((pkg): InlineButton[] => [{ text: `${pkg.name} · ${idr(pkg.priceIdr)}`, callback_data: `a:pmw:${code}:${percent}:${pkg.id}` }]),
+      [back],
+    ]);
+  }
+  const head = `${header} · ${off} · ${esc(planName)}`;
   if (uses === undefined) {
-    return show(deps, target, `${header} · ${percent}%\nLangkah 3 dari 5: batas pemakaian`, [[10, 50, 100].map((value): InlineButton => ({ text: `${value}x`, callback_data: `a:pmw:${code}:${percent}:${value}` })).concat({ text: "Tanpa batas", callback_data: `a:pmw:${code}:${percent}:-` }), [back]]);
+    return show(deps, target, `${head}\nLangkah 4 dari 6: batas total pemakaian\n<i>Tiap pembeli tetap hanya bisa memakai sekali.</i>`, [[1, 10, 50, 100].map((value): InlineButton => ({ text: `${value}x`, callback_data: `a:pmw:${code}:${percent}:${plan}:${value}` })).concat({ text: "Tanpa batas", callback_data: `a:pmw:${code}:${percent}:${plan}:-` }), [back]]);
   }
   if (days === undefined) {
-    return show(deps, target, `${header} · ${percent}%\nLangkah 4 dari 5: durasi promo`, [[1, 3, 7, 30].map((value): InlineButton => ({ text: `${value} hari`, callback_data: `a:pmw:${code}:${percent}:${uses}:${value}` })), [{ text: "Tanpa batas waktu", callback_data: `a:pmw:${code}:${percent}:${uses}:-` }], [back]]);
+    return show(deps, target, `${head}\nLangkah 5 dari 6: durasi promo`, [[1, 3, 7, 30].map((value): InlineButton => ({ text: `${value} hari`, callback_data: `a:pmw:${code}:${percent}:${plan}:${uses}:${value}` })), [{ text: "Tanpa batas waktu", callback_data: `a:pmw:${code}:${percent}:${plan}:${uses}:-` }], [back]]);
   }
   if (visibility === undefined) {
-    return show(deps, target, `${header} · ${percent}%\nLangkah 5 dari 5: tampilkan di menu Promo?`, [[{ text: "📢 Publik", callback_data: `a:pmw:${code}:${percent}:${uses}:${days}:public`, style: "success" }, { text: "🤫 Rahasia", callback_data: `a:pmw:${code}:${percent}:${uses}:${days}:secret` }], [back]]);
+    return show(deps, target, `${head}\nLangkah 6 dari 6: tampilkan di menu Promo?`, [[{ text: "📢 Publik", callback_data: `a:pmw:${code}:${percent}:${plan}:${uses}:${days}:public`, style: "success" }, { text: "🤫 Rahasia", callback_data: `a:pmw:${code}:${percent}:${plan}:${uses}:${days}:secret` }], [back]]);
   }
-  const created = await deps.store.createPromo({ code: code ?? "", percent: Number(percent), maxUses: uses === "-" ? null : Number(uses), days: days === "-" ? null : Number(days), isPublic: visibility === "public" });
+  const created = await deps.store.createPromo({ code: code ?? "", percent: Number(percent), maxUses: uses === "-" ? null : Number(uses), days: days === "-" ? null : Number(days), isPublic: visibility === "public", packageIds: plan === "*" ? null : [plan] });
   await toast(deps, target, created ? `Promo ${code} dibuat` : "Kode sudah dipakai", !created);
   await deps.store.setState(admin.telegramId, null);
   return showPromos(deps, target);
@@ -439,7 +451,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
       await toast(deps, target, "Promo diperbarui");
       return showPromos(deps, target);
     case "pmn":
-      return prompt("promo_new", "🎟 <b>Promo baru</b>\nLangkah 1 dari 5: kirim kode promo, misalnya <code>MERDEKA</code>.", {}, "a:promos");
+      return prompt("promo_new", "🎟 <b>Promo baru</b>\nLangkah 1 dari 6: kirim kode promo, misalnya <code>MERDEKA</code>.", {}, "a:promos");
     case "pmw":
       return promoWizard(deps, target, admin, [a ?? "", ...(b === undefined ? [] : [b]), ...rest]);
     case "bc":

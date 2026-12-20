@@ -40,6 +40,15 @@ interface Promo {
   readonly expiresAt: string | null;
   readonly active: boolean;
   readonly isPublic: boolean;
+  /** Plans the code works on; null means every plan. */
+  readonly packageIds: readonly string[] | null;
+}
+
+interface PromoPlan {
+  readonly id: string;
+  readonly name: string;
+  readonly priceIdr: number;
+  readonly active: boolean;
 }
 
 const STATUS: Record<Status, { readonly label: string; readonly tone: "ok" | "err" | "warn" | "info" | "default" }> = {
@@ -176,12 +185,18 @@ function Orders() {
   );
 }
 
-const EMPTY_PROMO = { code: "", percent: "20", maxUses: "", days: "", isPublic: true };
+const EMPTY_PROMO: { code: string; percent: string; maxUses: string; days: string; isPublic: boolean; packageIds: string[] } = { code: "", percent: "20", maxUses: "", days: "", isPublic: true, packageIds: [] };
 
 function Promos() {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<typeof EMPTY_PROMO | null>(null);
-  const query = useQuery({ queryKey: PROMOS_KEY, queryFn: () => apiGet<{ items: Promo[] }>("/shop/promos") });
+  const query = useQuery({ queryKey: PROMOS_KEY, queryFn: () => apiGet<{ items: Promo[]; plans: PromoPlan[] }>("/shop/promos") });
+  const plans = query.data?.plans ?? [];
+  const planNames = (ids: readonly string[] | null): string => (ids === null ? "All plans" : ids.map((id) => plans.find((plan) => plan.id === id)?.name ?? id).join(", "));
+  const togglePlan = (id: string): void => {
+    if (draft === null) return;
+    setDraft({ ...draft, packageIds: draft.packageIds.includes(id) ? draft.packageIds.filter((known) => known !== id) : [...draft.packageIds, id] });
+  };
   const refresh = (): void => void queryClient.invalidateQueries({ queryKey: PROMOS_KEY });
   const onError = (error: unknown): void => { toast.error(getErrorMessage(error)); };
   const create = useMutation({
@@ -198,7 +213,7 @@ function Promos() {
   return (
     <>
       <Card>
-        <CardHeader title="Promos" sub="Discount codes buyers enter in the bot. Each buyer can use a code once." icon={TicketPercent}>
+        <CardHeader title="Promos" sub="Discount codes buyers enter in the bot. Each buyer can use a code once. A 100% code delivers the key at once, with no payment." icon={TicketPercent}>
           <Button size="sm" onClick={() => setDraft(EMPTY_PROMO)}><Plus size={12} /> New promo</Button>
         </CardHeader>
         {query.isError && <p className="text-sm text-[var(--red)]">{getErrorMessage(query.error)}</p>}
@@ -208,8 +223,8 @@ function Promos() {
             {query.data.items.map((promo) => (
               <li key={promo.code} className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm font-semibold">{promo.code}</span><span className="text-sm">{promo.percent}% off</span><Badge tone={!promo.active ? "default" : ended(promo) === null ? "ok" : "warn"}>{promo.active ? ended(promo) ?? "Active" : "Off"}</Badge>{!promo.isPublic && <Badge>Secret</Badge>}</div>
-                  <p className="mt-1 text-xs text-[var(--text-2)]">Used {promo.used}{promo.maxUses === null ? "" : ` of ${promo.maxUses}`}{promo.expiresAt === null ? " · no end date" : ` · until ${when(promo.expiresAt)}`}</p>
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm font-semibold">{promo.code}</span><span className="text-sm">{promo.percent >= 100 ? "Free (100%)" : `${promo.percent}% off`}</span><Badge tone={!promo.active ? "default" : ended(promo) === null ? "ok" : "warn"}>{promo.active ? ended(promo) ?? "Active" : "Off"}</Badge>{!promo.isPublic && <Badge>Secret</Badge>}</div>
+                  <p className="mt-1 text-xs text-[var(--text-2)]">{planNames(promo.packageIds)} · Used {promo.used}{promo.maxUses === null ? "" : ` of ${promo.maxUses}`}{promo.expiresAt === null ? " · no end date" : ` · until ${when(promo.expiresAt)}`}</p>
                 </div>
                 <Button size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(promo)}>{promo.active ? "Turn off" : "Turn on"}</Button>
               </li>
@@ -222,10 +237,23 @@ function Promos() {
           <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); create.mutate(draft); }}>
             <div><Label htmlFor="promo-code">Code</Label><Input id="promo-code" required minLength={2} maxLength={16} pattern="[A-Za-z0-9_\-]+" placeholder="HEMAT20" value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value.toUpperCase() })} /></div>
             <div className="grid gap-3 sm:grid-cols-3">
-              <div><Label htmlFor="promo-percent">Discount (%)</Label><Input id="promo-percent" required type="number" min={1} max={100} value={draft.percent} onChange={(event) => setDraft({ ...draft, percent: event.target.value })} /></div>
+              <div><Label htmlFor="promo-percent">Discount (%)</Label><Input id="promo-percent" required type="number" min={1} max={100} value={draft.percent} onChange={(event) => setDraft({ ...draft, percent: event.target.value })} />{draft.percent === "100" && <p className="mt-1 text-xs text-[var(--green)]">Free: the key is sent at once.</p>}</div>
               <div><Label htmlFor="promo-uses">Max uses</Label><Input id="promo-uses" type="number" min={1} placeholder="No limit" value={draft.maxUses} onChange={(event) => setDraft({ ...draft, maxUses: event.target.value })} /></div>
               <div><Label htmlFor="promo-days">Days</Label><Input id="promo-days" type="number" min={1} placeholder="No end" value={draft.days} onChange={(event) => setDraft({ ...draft, days: event.target.value })} /></div>
             </div>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Plans</legend>
+              <p className="text-xs text-[var(--text-2)]">{draft.packageIds.length === 0 ? "Works on every plan. Tick plans to limit the code to them." : `Works only on ${draft.packageIds.length} selected plan${draft.packageIds.length === 1 ? "" : "s"}.`}</p>
+              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                {plans.map((plan) => (
+                  <label key={plan.id} className="flex items-center gap-2 rounded-lg border border-[var(--inner-border)] px-2.5 py-1.5 text-sm">
+                    <input type="checkbox" checked={draft.packageIds.includes(plan.id)} onChange={() => togglePlan(plan.id)} />
+                    <span className="min-w-0 flex-1 truncate">{plan.name}</span>
+                    <span className="text-xs text-[var(--text-3)]">{idr(plan.priceIdr)}{plan.active ? "" : " · hidden"}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.isPublic} onChange={(event) => setDraft({ ...draft, isPublic: event.target.checked })} /> Show in the bot's Promo menu</label>
             <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button><Button type="submit" disabled={create.isPending}>Create promo</Button></div>
           </form>

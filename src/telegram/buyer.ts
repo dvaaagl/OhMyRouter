@@ -3,7 +3,7 @@ import { adminIds, isPublicUrl, notifyAdmins, send, sendPhotoScreen, show, showR
 import { L, langOf, t } from "./i18n.js";
 import { fallbackRows, richSections, type RichButton, type RichSection } from "./rich.js";
 import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, requestLimitsLine, tokens } from "./format.js";
-import { keyDeliveryButtons, keyDeliveryText } from "./orders.js";
+import { fulfilOrder, keyDeliveryButtons, keyDeliveryText } from "./orders.js";
 import { renderOnce, startAutoRefresh, stopLive, type Frame } from "./live.js";
 import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from "./store.js";
 import { buyerSuspendBlock, buyerUnban } from "./abuse.js";
@@ -30,6 +30,7 @@ function promoError(reason: PromoRejection): string {
     case "expired": return t("Kode promo sudah berakhir.", "This promo code has expired.");
     case "used_up": return t("Kuota kode promo sudah habis.", "This promo code is used up.");
     case "already_used": return t("Kamu sudah pernah memakai kode promo ini.", "You have already used this promo code.");
+    case "wrong_plan": return t("Kode promo ini tidak berlaku untuk paket ini. Cek paket yang bisa dipakai di menu Promo.", "This promo code does not work on this plan. See which plans it covers in the Promo menu.");
   }
 }
 
@@ -280,11 +281,13 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
   const note = (await deps.store.getSetting(`pkg_note:${pkgId}`))?.trim() ?? "";
   const modelCount = (await deps.catalog.list()).length;
   let priceLine = `${E.money} Total: <b>${idr(pkg.priceIdr)}</b>`;
+  let free = false;
   if (promoCode !== null) {
-    const promo = await deps.store.checkPromo(promoCode, telegramId);
+    const promo = await deps.store.checkPromo(promoCode, telegramId, pkg.id);
     if (typeof promo === "string") return show(deps, target, `${E.reject} ${promoError(promo)}`, [[backTo(self)]]);
     const { discount, amount } = applyDiscount(pkg.priceIdr, promo.percent);
-    priceLine = `${t("Harga", "Price")}: <s>${idr(pkg.priceIdr)}</s>\n${E.promo} Promo <code>${esc(promo.code)}</code>: −${idr(discount)}\n${E.money} Total: <b>${idr(amount)}</b>`;
+    free = amount === 0;
+    priceLine = `${t("Harga", "Price")}: <s>${idr(pkg.priceIdr)}</s>\n${E.promo} Promo <code>${esc(promo.code)}</code>: −${idr(discount)}\n${E.money} Total: <b>${free ? t("GRATIS", "FREE") : idr(amount)}</b>`;
   }
   const perks =
     `<b>${E.spark} ${t("Yang kamu dapat", "What you get")}</b>\n` +
@@ -295,9 +298,11 @@ async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKe
     `${E.ok} ${t("Jalan di Cursor, Cline, OpenCode, SDK resmi, dan tool lain", "Runs in Cursor, Cline, OpenCode, the official SDKs and other tools")}\n` +
     `${E.shield} ${t("Key bisa di-pause, diganti, atau diperpanjang kapan saja", "Pause, rotate or renew your key anytime")}`;
   const desc = note === "" ? "" : `\n\n<blockquote>${E.info} ${esc(note)}</blockquote>`;
-  const trust = `\n<i>${E.card} ${t("Bayar sekali lewat QRIS - tanpa langganan otomatis.", "Pay once with QRIS - no automatic subscription.")}</i>`;
+  const trust = free
+    ? `\n<i>${E.free} ${t("Gratis dari promo - key langsung dikirim begitu kamu klaim. Satu kode hanya bisa dipakai sekali per akun.", "Free with the promo - your key arrives as soon as you claim. Each account can use a code once.")}</i>`
+    : `\n<i>${E.card} ${t("Bayar sekali lewat QRIS - tanpa langganan otomatis.", "Pay once with QRIS - no automatic subscription.")}</i>`;
   await show(deps, target, `${E.order} <b>${t("Ringkasan pesanan", "Order summary")}</b>\n\n${packageCard(pkg, true)}${desc}\n\n${perks}\n\n${DIV}\n${priceLine}${trust}`, [
-    [{ text: t("💳 Bayar dengan QRIS", "💳 Pay with QRIS"), callback_data: `b:pay:${pkg.id}:${promoCode ?? "-"}:${renewKeyId ?? "-"}`, style: "success" }],
+    [{ text: free ? t("🎁 Klaim gratis", "🎁 Claim for free") : t("💳 Bayar dengan QRIS", "💳 Pay with QRIS"), callback_data: `b:pay:${pkg.id}:${promoCode ?? "-"}:${renewKeyId ?? "-"}`, style: "success" }],
     ...(promoCode === null ? [[{ text: t("🎟 Punya kode promo?", "🎟 Have a promo code?"), callback_data: `b:promo:${pkg.id}:${renewKeyId ?? "-"}` }]] : []),
     [{ text: t("⬅️ Pilih paket lain", "⬅️ Choose another plan"), callback_data: renewKeyId === null ? (pkg.resellerSlots === null ? "m:buy" : "rs:plans") : `k:renew:${renewKeyId}` }],
   ]);
@@ -347,9 +352,10 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
   }
   const qrisFileId = await deps.store.getSetting("qris_file_id");
   const saweria = deps.gateway === null ? (deps.saweria ?? null) : null;
-  if (deps.gateway === null && saweria === null && qrisFileId === null) {
-    return show(deps, target, t("💳 Pembayaran belum tersedia saat ini. Silakan coba lagi nanti atau hubungi bantuan.", "💳 Payments are not available right now. Please try again later or contact support."), [[{ text: t("🆘 Bantuan", "🆘 Help"), callback_data: "h:help" }], [home()]]);
-  }
+  const noPayments = deps.gateway === null && saweria === null && qrisFileId === null;
+  const paymentsDown = (): Promise<void> => show(deps, target, t("💳 Pembayaran belum tersedia saat ini. Silakan coba lagi nanti atau hubungi bantuan.", "💳 Payments are not available right now. Please try again later or contact support."), [[{ text: t("🆘 Bantuan", "🆘 Help"), callback_data: "h:help" }], [home()]]);
+  // A code-free order always needs a way to pay; a promo order is checked once its price is known.
+  if (noPayments && promoCode === null) return paymentsDown();
   const pkg = await deps.store.getPackage(pkgId);
   if (pkg === null || !pkg.active) return show(deps, target, t("Paket ini sudah tidak tersedia.", "This plan is no longer available."), [[home()]]);
   if (renewKeyId !== null) {
@@ -359,6 +365,22 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
   }
   const order = await deps.store.createOrder({ telegramId: user.telegramId, pkg, promoCode, renewApiKeyId: renewKeyId });
   if (typeof order === "string") return show(deps, target, `${E.reject} ${promoError(order)}`, [[backTo(`b:pkg:${pkg.id}`)]]);
+  if (order.status === "fulfilling") {
+    // A 100% promo: nothing to pay, so the key is made and sent right away.
+    await toast(deps, target, t("Promo diklaim, key sedang dikirim…", "Promo claimed, sending your key…"));
+    try {
+      await fulfilOrder(deps, order);
+    } catch (error) {
+      console.error(`[telegram] free promo fulfilment failed for ${order.id}: ${String(error)}`);
+      await notifyAdmins(deps, `⚠️ Pesanan promo gratis <code>${esc(order.id)}</code> gagal diproses otomatis. Cek di menu pesanan.`);
+      return show(deps, target, t("Key belum bisa dikirim. Admin sudah diberi tahu dan akan memprosesnya.", "The key could not be sent yet. The admin has been told and will process it."), [[ordersButton(), home()]]);
+    }
+    return;
+  }
+  if (noPayments) {
+    await deps.store.closeOrder(order.id, ["awaiting_payment"], "cancelled", null);
+    return paymentsDown();
+  }
   const cancelRow: InlineButton = { text: t("🚫 Batalkan", "🚫 Cancel"), callback_data: `o:cancel:${order.id}`, style: "danger" };
   const copyAmount: InlineButton = { text: t("📋 Salin nominal", "📋 Copy amount"), copy_text: { text: String(order.amountIdr) } };
   const checkStatus: InlineButton = { text: t("🔄 Cek status", "🔄 Check status"), callback_data: `o:show:${order.id}` };
@@ -768,7 +790,9 @@ async function showTraffic(deps: BotDeps, target: Target): Promise<void> {
 async function showPromos(deps: BotDeps, target: Target): Promise<void> {
   const promos = await deps.store.listPromos(true);
   if (promos.length === 0) return show(deps, target, `${E.promo} <b>Promo</b>\n\n${t("Belum ada promo yang berjalan.", "No promos are running.")}`, [[home()]]);
-  await show(deps, target, `${E.promo} <b>${t("Promo berjalan", "Running promos")}</b>\n<i>${t("Pakai kodenya saat memilih paket untuk dapat potongan harga.", "Use a code when choosing a plan to get a discount.")}</i>\n\n${promos.map((promo) => `${E.gem} <code>${esc(promo.code)}</code> - ${t("diskon", "discount")} <b>${promo.percent}%</b>${promo.expiresAt === null ? "" : `\n${E.clock} ${t("Berlaku sampai", "Valid until")} ${dateTime(promo.expiresAt)}`}`).join(`\n${DIV}\n`)}`, [
+  const names = new Map((await deps.store.listPackages(true)).map((pkg) => [pkg.id, pkg.name] as const));
+  const plansOf = (ids: readonly string[] | null): string => (ids === null ? t("semua paket", "every plan") : ids.map((id) => names.get(id) ?? id).join(", "));
+  await show(deps, target, `${E.promo} <b>${t("Promo berjalan", "Running promos")}</b>\n<i>${t("Pakai kodenya saat memilih paket. Satu kode hanya bisa dipakai sekali per akun.", "Use a code when choosing a plan. Each account can use a code once.")}</i>\n\n${promos.map((promo) => `${E.gem} <code>${esc(promo.code)}</code> - ${promo.percent >= 100 ? `<b>${t("GRATIS", "FREE")}</b>` : `${t("diskon", "discount")} <b>${promo.percent}%</b>`}\n${E.buy} ${t("Untuk", "For")} ${esc(plansOf(promo.packageIds))}${promo.expiresAt === null ? "" : `\n${E.clock} ${t("Berlaku sampai", "Valid until")} ${dateTime(promo.expiresAt)}`}`).join(`\n${DIV}\n`)}`, [
     ...promos.slice(0, 6).map((promo): InlineButton[] => [{ text: `📋 ${t("Salin", "Copy")} ${promo.code}`, copy_text: { text: promo.code } }]),
     [{ text: t("🛒 Beli paket", "🛒 Buy a plan"), callback_data: "m:buy", style: "success" }],
     [home()],

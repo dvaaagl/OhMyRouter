@@ -690,6 +690,8 @@ export const storePromos = pgTable("store_promos", {
   expiresAt: timestamp("expires_at", { withTimezone: true, mode: "string" }),
   active: boolean("active").notNull().default(true),
   isPublic: boolean("is_public").notNull().default(true),
+  /** Plans the code works on; null means every plan. */
+  packageIds: text("package_ids").array(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
 

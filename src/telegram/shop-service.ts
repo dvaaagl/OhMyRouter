@@ -75,7 +75,8 @@ export function createShopService(deps: BotDeps, enabled: boolean) {
     },
 
     async promos(): Promise<ConsoleServiceResult> {
-      return ok({ items: await deps.store.listPromos(false) });
+      const [items, packages] = await Promise.all([deps.store.listPromos(false), deps.store.listPackages(true)]);
+      return ok({ items, plans: packages.map((pkg) => ({ id: pkg.id, name: pkg.name, priceIdr: pkg.priceIdr, active: pkg.active })) });
     },
 
     async createPromo(body: unknown): Promise<ConsoleServiceResult> {
@@ -93,7 +94,17 @@ export function createShopService(deps: BotDeps, enabled: boolean) {
       if (!Number.isInteger(percent) || percent < 1 || percent > 100) return fail(400, "percent must be 1 to 100");
       if (maxUses === undefined) return fail(400, "maxUses must be a whole number above zero, or empty");
       if (days === undefined) return fail(400, "days must be 1 to 3650, or empty");
-      return (await deps.store.createPromo({ code, percent, maxUses, days, isPublic: v.isPublic !== false })) ? ok() : fail(409, "This code already exists");
+      // Empty or missing means every plan; otherwise each id must be a real plan.
+      const rawPlans = v.packageIds;
+      let packageIds: string[] | null = null;
+      if (rawPlans !== undefined && rawPlans !== null) {
+        if (!Array.isArray(rawPlans) || rawPlans.some((id) => typeof id !== "string")) return fail(400, "packageIds must be a list of plan ids");
+        const known = new Set((await deps.store.listPackages(true)).map((pkg) => pkg.id));
+        const wanted = [...new Set(rawPlans as string[])];
+        if (wanted.some((id) => !known.has(id))) return fail(400, "packageIds has a plan that does not exist");
+        packageIds = wanted.length === 0 ? null : wanted;
+      }
+      return (await deps.store.createPromo({ code, percent, maxUses, days, isPublic: v.isPublic !== false, packageIds })) ? ok() : fail(409, "This code already exists");
     },
 
     async setPromoActive(code: string, body: unknown): Promise<ConsoleServiceResult> {

@@ -260,6 +260,13 @@
       "when": 1794441600000,
       "tag": "037_context_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1794528000000,
+      "tag": "038_promo_plans",
+      "breakpoints": true
     }
   ]
 }

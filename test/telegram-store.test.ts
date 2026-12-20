@@ -214,6 +214,37 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     expect(Date.parse(renewed?.expiresAt ?? "")).toBeGreaterThan(Date.now());
   });
 
+  test("a 100% promo delivers the key at once, only on its plans, once per buyer", async () => {
+    await reset();
+    await store.createPromo({ code: "GRATIS", percent: 100, maxUses: null, days: null, isPublic: true, packageIds: ["starter"] });
+    await press(BUYER, "b:pay:reguler:GRATIS:-");
+    expect(JSON.stringify(sent)).toContain("tidak berlaku untuk paket ini");
+    expect(await store.openOrderOf(BUYER)).toBeNull();
+    sent.length = 0;
+    await press(BUYER, "b:pay:starter:GRATIS:-");
+    const orders = await store.ordersOf(BUYER, 5);
+    expect(orders).toHaveLength(1);
+    expect(orders[0]).toMatchObject({ status: "paid", amountIdr: 0, promoCode: "GRATIS" });
+    const keys = await store.keysOf(BUYER);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]?.packageName).toBe("Starter");
+    sent.length = 0;
+    await press(BUYER, "b:pay:starter:GRATIS:-");
+    expect(JSON.stringify(sent)).toContain("sudah pernah memakai");
+    expect(await store.ordersOf(BUYER, 5)).toHaveLength(1);
+    expect((await store.listPromos(false))[0]?.used).toBe(1);
+  });
+
+  test("the database refuses a second use of a code by one buyer", async () => {
+    await reset();
+    await store.createPromo({ code: "SEKALI", percent: 10, maxUses: null, days: null, isPublic: true });
+    const pkg = await store.getPackage("starter");
+    const first = await store.createOrder({ telegramId: BUYER, pkg: pkg!, promoCode: "SEKALI" });
+    expect(typeof first).toBe("object");
+    // Bypass the app check to prove the index holds on its own.
+    await expect(pool`INSERT INTO store_orders (id, telegram_id, package_id, package_name, active_days, max_concurrent, amount_idr, promo_code) VALUES ('OMRACE', ${BUYER}, 'starter', 'Starter', 14, 2, 4500, 'SEKALI')`).rejects.toThrow();
+  });
+
   test("promos discount, limit one use per buyer, and return uses on cancel", async () => {
     await reset();
     await store.createPromo({ code: "HEMAT", percent: 50, maxUses: 1, days: null, isPublic: true });
@@ -368,11 +399,12 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     await press(ADMIN, "a:pmn");
     await text(ADMIN, "kilat");
     await press(ADMIN, "a:pmw:KILAT:20");
-    await press(ADMIN, "a:pmw:KILAT:20:50");
-    await press(ADMIN, "a:pmw:KILAT:20:50:7");
-    await press(ADMIN, "a:pmw:KILAT:20:50:7:public");
+    await press(ADMIN, "a:pmw:KILAT:20:starter");
+    await press(ADMIN, "a:pmw:KILAT:20:starter:50");
+    await press(ADMIN, "a:pmw:KILAT:20:starter:50:7");
+    await press(ADMIN, "a:pmw:KILAT:20:starter:50:7:public");
     const promo = (await store.listPromos(false)).find((row) => row.code === "KILAT");
-    expect(promo).toMatchObject({ percent: 20, maxUses: 50, isPublic: true });
+    expect(promo).toMatchObject({ percent: 20, maxUses: 50, isPublic: true, packageIds: ["starter"] });
     await press(ADMIN, "a:pnew");
     for (const value of ["Ultra Max", "50.000", "30", "10", "0"]) await text(ADMIN, value);
     const created = (await store.listPackages(true)).find((pkg) => pkg.name === "Ultra Max");
