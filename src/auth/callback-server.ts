@@ -20,8 +20,7 @@ function callbackEndpointFor(providerId: string): CallbackEndpoint | null {
   switch (providerId) {
     case "codex":
       return { port: 1455, path: "/auth/callback" };
-    case "claude-code":
-      return { port: 54545, path: "/callback" };
+    // claude-code has no local callback: it uses the manual code page (see the Anthropic driver).
     case "antigravity":
       return { port: 51121, path: "/oauth-callback" };
     case "cline":

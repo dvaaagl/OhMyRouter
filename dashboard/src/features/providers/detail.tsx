@@ -837,6 +837,8 @@ function OAuthConnectDialog({
 }) {
   const waiting = statusError === null && (status?.status === "waiting-for-user" || status?.status === "exchanging-code");
   const isDeviceFlow = session.flow === "device";
+  // Claude shows a `code#state` string on its own page instead of redirecting back.
+  const isCodePaste = session.provider === "claude-code";
   const hasCallback = Boolean(callbackValue.trim());
   const statusMessage = statusError
     ?? (status?.status === "exchanging-code"
@@ -901,7 +903,7 @@ function OAuthConnectDialog({
 
         {!isDeviceFlow && (
           <div className="flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-3)] before:h-px before:flex-1 before:bg-[var(--inner-border)] after:h-px after:flex-1 after:bg-[var(--inner-border)]">
-            Or paste callback URL manually
+            {isCodePaste ? "Then paste the code Claude shows" : "Or paste callback URL manually"}
           </div>
         )}
         <section className="space-y-2">
@@ -933,14 +935,14 @@ function OAuthConnectDialog({
         {!isDeviceFlow && (
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-sm font-semibold">Step 2: Paste the callback URL here</div>
+              <div className="text-sm font-semibold">{isCodePaste ? "Step 2: Paste the authentication code here" : "Step 2: Paste the callback URL here"}</div>
               <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => void pasteCallback()}>Paste</Button>
             </div>
-            <p className="text-[11px] leading-4 text-[var(--text-3)]">After authorization, copy the full URL from your browser.</p>
+            <p className="text-[11px] leading-4 text-[var(--text-3)]">{isCodePaste ? "After you approve, Claude shows an authentication code. Copy all of it, including the part after #." : "After authorization, copy the full URL from your browser."}</p>
             <textarea
               value={callbackValue}
               onChange={(event) => onCallbackValueChange(event.target.value)}
-              placeholder={`${session.redirectUri ?? ""}?code=…`}
+              placeholder={isCodePaste ? "code#state" : `${session.redirectUri ?? ""}?code=…`}
               name="oauth-redirect-url"
               autoComplete="off"
               aria-label="Final redirect URL or authorization code"

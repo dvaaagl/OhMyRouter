@@ -89,6 +89,11 @@ export function parseOAuthCallbackValue(value: string): { readonly code?: string
   const trimmed = value.trim();
   if (trimmed.length === 0) return {};
   let query: string;
+  // The manual code page (Claude) shows `code#state`: no query string, no scheme.
+  if (!trimmed.includes("=") && !trimmed.includes("://") && /^[^#\s]+#[^#\s]+$/.test(trimmed)) {
+    const [code, state] = trimmed.split("#") as [string, string];
+    return { code, state };
+  }
   if (trimmed.startsWith("?") || trimmed.startsWith("&")) {
     query = trimmed.slice(1);
   } else if (trimmed.includes("=") && !trimmed.includes("://")) {

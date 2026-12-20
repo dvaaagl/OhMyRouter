@@ -34,6 +34,13 @@ export const ANTHROPIC_OAUTH_CALLBACK_PORT = 54545;
 
 export const ANTHROPIC_OAUTH_CALLBACK_PATH = "/callback";
 
+/**
+ * The only redirect the Claude Code client now accepts for a remote login: claude.ai sends the
+ * browser to this page, which shows a `code#state` string for the operator to paste back.
+ * Loopback redirects (127.0.0.1:54545) are rejected as "not supported by client".
+ */
+export const ANTHROPIC_OAUTH_MANUAL_REDIRECT_URI = "https://platform.claude.com/oauth/code/callback";
+
 export const ANTHROPIC_OAUTH_SCOPES = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
 export const ANTHROPIC_OAUTH_VERSION = "2023-06-01";
@@ -111,7 +118,7 @@ export class AnthropicOAuthDriver extends AuthorizationCodeDriver implements Aut
       code: "true",
       response_type: "code",
       client_id: ANTHROPIC_OAUTH_CLIENT_ID,
-      redirect_uri: input.redirectUri ?? `http://127.0.0.1:${ANTHROPIC_OAUTH_CALLBACK_PORT}${ANTHROPIC_OAUTH_CALLBACK_PATH}`,
+      redirect_uri: ANTHROPIC_OAUTH_MANUAL_REDIRECT_URI,
       scope: ANTHROPIC_OAUTH_SCOPES,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -130,7 +137,7 @@ export class AnthropicOAuthDriver extends AuthorizationCodeDriver implements Aut
         client_id: ANTHROPIC_OAUTH_CLIENT_ID,
         code,
         ...(state !== undefined && state.length > 0 ? { state } : {}),
-        redirect_uri: input.redirectUri ?? `http://127.0.0.1:${ANTHROPIC_OAUTH_CALLBACK_PORT}${ANTHROPIC_OAUTH_CALLBACK_PATH}`,
+        redirect_uri: ANTHROPIC_OAUTH_MANUAL_REDIRECT_URI,
         code_verifier: input.codeVerifier ?? "",
       },
       "claude-code",
