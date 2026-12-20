@@ -767,10 +767,75 @@ function OrdersView({ t, lang, me, onSignedOut }: { readonly t: AccountCopy; rea
 
 /* ——— Security ——— */
 
-function SecurityView({ t, lang, onSignedOut }: { readonly t: AccountCopy; readonly lang: AccountLang; readonly onSignedOut: () => void }) {
-  const { data } = useResource<AccountIps>(() => accountApi.ips(), [], onSignedOut);
+function SecurityView({ t, lang, canManage, onSignedOut }: { readonly t: AccountCopy; readonly lang: AccountLang; readonly canManage: boolean; readonly onSignedOut: () => void }) {
+  const { data, reload } = useResource<AccountIps>(() => accountApi.ips(), [], onSignedOut);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const unbind = async (ip: string | null) => {
+    if (!window.confirm(t.security.unbindConfirm(ip))) return;
+    setBusy(ip ?? "*");
+    setMessage(null);
+    try {
+      const result = await accountApi.unbindIp(ip);
+      setMessage({ tone: "ok", text: t.security.unbound(result.removed, result.left) });
+      reload();
+    } catch (cause) {
+      if (cause instanceof AccountApiError && cause.status === 401) onSignedOut();
+      else setMessage({ tone: "bad", text: cause instanceof Error ? cause.message : t.errors.generic });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const noUnbinds = data !== null && data.unbindsLeft === 0;
   return (
     <>
+      <section className="acct-card">
+        <header className="acct-card-head">
+          <div>
+            <h2>{t.security.activeTitle}</h2>
+            <p className="acct-muted">{data === null ? "" : t.security.activeLede(data.active.length, data.maxIps)}</p>
+          </div>
+          {canManage && data !== null && data.active.length > 1 && (
+            <button type="button" className="acct-chip" disabled={busy !== null || noUnbinds} onClick={() => void unbind(null)}>
+              <Unlock size={14} aria-hidden="true" /> {t.security.unbindAll}
+            </button>
+          )}
+        </header>
+        {data === null ? (
+          <div className="acct-skeleton" />
+        ) : data.active.length === 0 ? (
+          <p className="acct-empty">{t.security.activeEmpty}</p>
+        ) : (
+          <div className="acct-table-wrap">
+            <table className="acct-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t.security.ip}</th>
+                  <th scope="col">{t.security.lastSeen}</th>
+                  {canManage && <th scope="col" className="num"><span className="sr-only">{t.security.unbind}</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {data.active.map((row) => (
+                  <tr key={row.ip}>
+                    <td><code>{row.ip}</code></td>
+                    <td className="nowrap">{dateTime(row.lastSeen, lang)}</td>
+                    {canManage && (
+                      <td className="num">
+                        <button type="button" className="acct-chip is-quiet" disabled={busy !== null || noUnbinds} onClick={() => void unbind(row.ip)} aria-label={`${t.security.unbind} ${row.ip}`}>
+                          <Unlock size={14} aria-hidden="true" /> {t.security.unbind}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {canManage && data !== null && <p className="acct-muted">{t.security.unbindLeft(data.unbindsLeft, data.unbindDaily)}</p>}
+        {message !== null && <p className={`acct-flash is-${message.tone}`} role="status">{message.text}</p>}
+      </section>
       <section className="acct-card">
         <header className="acct-card-head">
           <div>
@@ -931,7 +996,7 @@ export function AccountPage() {
         {tab === "models" && <ModelsView t={t} onSignedOut={signedOut} />}
         {tab === "setup" && <SetupView t={t} me={me} onSignedOut={signedOut} />}
         {tab === "orders" && <OrdersView t={t} lang={lang} me={me} onSignedOut={signedOut} />}
-        {tab === "security" && <SecurityView t={t} lang={lang} onSignedOut={signedOut} />}
+        {tab === "security" && <SecurityView t={t} lang={lang} canManage={me.key.managed && me.status.state !== "expired"} onSignedOut={signedOut} />}
       </main>
     </div>
   );

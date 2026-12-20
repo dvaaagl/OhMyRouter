@@ -7,6 +7,7 @@ import type { OwnedKey, StoreRepository } from "../../telegram/store.js";
 import type { BotKeyPort } from "../../telegram/context.js";
 import type { AbuseService } from "../../console/services/abuse.js";
 import { keyFingerprint, type AccountSessionClaims } from "./session.js";
+import { keyIpTracker, SELF_UNBIND_DAILY } from "../../runtime/key-ips.js";
 
 type Row = Record<string, unknown>;
 type Query = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Row[]>;
@@ -358,6 +359,10 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       return {
         maxIps: row.maxIps,
+        // IPs holding a slot right now (seen in the last hour); these count against maxIps.
+        active: keyIpTracker.entries(row.id, now()).map((entry) => ({ ip: entry.ip, lastSeen: new Date(entry.lastSeen).toISOString() })),
+        unbindsLeft: keyIpTracker.selfUnbindsLeft(row.id, now()),
+        unbindDaily: SELF_UNBIND_DAILY,
         sampled: page.rows.length,
         rows: [...byIp.values()].sort((left, right) => right.lastSeen.localeCompare(left.lastSeen)).map((entry) => ({ ip: entry.ip, requests: entry.requests, lastSeen: entry.lastSeen, clients: [...entry.clients].slice(0, 4) })),
       };
@@ -466,6 +471,22 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (!allowed.ok) return allowed;
       await deps.store?.setKeyLabel(row.id, clean);
       return { ok: true };
+    },
+
+    /**
+     * Frees one active IP slot, or all of them, so the key can be used from a new address.
+     *
+     * @param row Logged-in key.
+     * @param ip The IP to free, or null for every IP.
+     * @returns How many IPs were freed and how many unbinds are left today.
+     */
+    async unbindIp(row: AccountKeyRow, ip: string | null): Promise<AccountActionResult<{ readonly removed: number; readonly left: number }>> {
+      const allowed = await manageable(row);
+      if (!allowed.ok) return allowed;
+      const result = keyIpTracker.selfUnbind(row.id, ip, now());
+      if (result.ok) return { ok: true, removed: result.removed, left: result.left };
+      if (result.reason === "limit_reached") return { ok: false, code: "limit_reached", message: `You can unbind IPs ${SELF_UNBIND_DAILY} times a day. Try again later.` };
+      return { ok: false, code: "not_active", message: "That IP is not holding a slot right now." };
     },
 
     /**

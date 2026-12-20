@@ -128,6 +128,14 @@ export interface AccountCopy {
     readonly empty: string;
     readonly leakTitle: string;
     readonly leakBody: string;
+    readonly activeTitle: string;
+    readonly activeLede: (used: number, max: number | null) => string;
+    readonly activeEmpty: string;
+    readonly unbind: string;
+    readonly unbindAll: string;
+    readonly unbindLeft: (left: number, daily: number) => string;
+    readonly unbindConfirm: (ip: string | null) => string;
+    readonly unbound: (removed: number, left: number) => string;
   };
   readonly errors: { readonly generic: string; readonly signedOut: string };
 }
@@ -272,6 +280,14 @@ const ID: AccountCopy = {
     empty: "Belum ada request dalam 7 hari.",
     leakTitle: "Ada IP yang tidak kamu kenal?",
     leakBody: "Rotasi key sekarang. Key lama langsung mati, jadi siapa pun yang memegangnya tidak bisa memakai kuota kamu lagi.",
+    activeTitle: "IP yang sedang terhubung",
+    activeLede: (used, max) => (max === null ? `${used} IP aktif dalam 1 jam terakhir. Key ini tanpa batas IP.` : `${used} dari ${max} slot IP terpakai. IP lepas sendiri setelah 1 jam tidak dipakai.`),
+    activeEmpty: "Tidak ada IP yang terhubung dalam 1 jam terakhir.",
+    unbind: "Unbind",
+    unbindAll: "Unbind semua",
+    unbindLeft: (left, daily) => `Sisa unbind hari ini: ${left} dari ${daily}.`,
+    unbindConfirm: (ip) => (ip === null ? "Lepas semua IP dari key ini? Aplikasi yang sedang jalan akan tersambung ulang otomatis di request berikutnya." : `Lepas IP ${ip} dari key ini?`),
+    unbound: (removed, left) => `${removed} IP dilepas. Sisa unbind hari ini: ${left}.`,
   },
   errors: { generic: "Ada yang gagal. Coba lagi sebentar.", signedOut: "Sesi berakhir. Masuk lagi pakai API key." },
 };
@@ -416,6 +432,14 @@ const EN: AccountCopy = {
     empty: "No requests in the last 7 days.",
     leakTitle: "An IP you don't recognise?",
     leakBody: "Rotate the key now. The old key stops at once, so whoever holds it can no longer spend your quota.",
+    activeTitle: "Connected IPs",
+    activeLede: (used, max) => (max === null ? `${used} IPs active in the last hour. This key has no IP limit.` : `${used} of ${max} IP slots in use. An IP frees itself after 1 hour unused.`),
+    activeEmpty: "No IP connected in the last hour.",
+    unbind: "Unbind",
+    unbindAll: "Unbind all",
+    unbindLeft: (left, daily) => `Unbinds left today: ${left} of ${daily}.`,
+    unbindConfirm: (ip) => (ip === null ? "Free every IP on this key? Running apps reconnect on their next request." : `Free IP ${ip} from this key?`),
+    unbound: (removed, left) => `${removed} IP freed. Unbinds left today: ${left}.`,
   },
   errors: { generic: "Something failed. Try again shortly.", signedOut: "Session ended. Sign in again with your API key." },
 };

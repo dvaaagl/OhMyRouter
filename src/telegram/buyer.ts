@@ -15,6 +15,7 @@ import { timeLeft } from "./reports.js";
 import { saweriaPageUrl } from "./saweria.js";
 import { brandQrisPng } from "./qris-frame.js";
 import { handleResellerCallback, handleSubKeyName, showSubKey } from "./reseller.js";
+import { keyIpTracker, SELF_UNBIND_DAILY } from "../runtime/key-ips.js";
 
 const home = (): InlineButton => ({ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" });
 const keysButton = (): InlineButton => ({ text: t("🔑 Key saya", "🔑 My keys"), callback_data: "k:list" });
@@ -464,6 +465,7 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
     "",
     `${E.stats} ${t("Pemakaian", "Usage")}: ${totals === null ? "-" : `<b>${tokens(totals.totalTokens)}</b> token · <b>${totals.totalRequests}</b> request`}`,
     `${E.clock} ${t("Terakhir dipakai", "Last used")} ${dateTime(key.lastUsedAt)}`,
+    `${E.globe} ${t("IP terhubung", "Connected IPs")}: <b>${keyIpTracker.entries(key.apiKeyId).length}</b>${key.maxIps === null ? "" : ` / ${key.maxIps}`}`,
   ];
   const id = key.apiKeyId;
   const balance = tokenBalanceOf(deps, key);
@@ -477,6 +479,7 @@ async function showKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
         [{ text: t("📊 Live pakai", "📊 Live usage"), callback_data: `k:live:${id}` }, { text: t("🧪 Tes key", "🧪 Test key"), callback_data: `k:test:${id}` }],
         [{ text: t("♻️ Ganti key", "♻️ Rotate key"), callback_data: `k:rot:${id}` }, key.active ? { text: t("⏸ Jeda", "⏸ Pause"), callback_data: `k:pause:${id}` } : { text: t("▶️ Aktifkan", "▶️ Resume"), callback_data: `k:resume:${id}`, style: "success" }],
         [{ text: t("✏️ Ubah nama", "✏️ Rename"), callback_data: `k:name:${id}` }, { text: t("📊 Link monitor", "📊 Monitor link"), callback_data: `k:mon:${id}` }],
+        [{ text: t("🌐 IP & Unbind", "🌐 IPs & Unbind"), callback_data: `k:ips:${id}` }],
         ...(key.resellerSlots === null ? [] : [[{ text: t("🤝 Panel reseller", "🤝 Reseller panel"), callback_data: `rs:panel:${id}`, style: "success" as const }]]),
       ]
     : [];
@@ -571,7 +574,53 @@ async function showTopModels(deps: BotDeps, target: Target): Promise<void> {
   ]);
 }
 
-async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, action: string, keyId: string): Promise<void> {
+/** Lists the IPs holding a slot on a key, with a button to free each one or all of them. */
+async function showKeyIps(deps: BotDeps, target: Target, key: OwnedKey, notice?: string): Promise<void> {
+  const id = key.apiKeyId;
+  const entries = keyIpTracker.entries(id);
+  const left = keyIpTracker.selfUnbindsLeft(id);
+  const ago = (at: number): string => {
+    const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
+    return minutes < 1 ? t("baru saja", "just now") : t(`${minutes} menit lalu`, `${minutes} min ago`);
+  };
+  const slots = key.maxIps === null ? t(`${entries.length} IP aktif · tanpa batas IP`, `${entries.length} active IPs · no IP limit`) : t(`<b>${entries.length}</b> dari <b>${key.maxIps}</b> slot IP terpakai`, `<b>${entries.length}</b> of <b>${key.maxIps}</b> IP slots in use`);
+  const list = entries.length === 0
+    ? `<i>${t("Tidak ada IP yang terhubung dalam 1 jam terakhir.", "No IP connected in the last hour.")}</i>`
+    : entries.map((entry, index) => `${index + 1}. <code>${esc(entry.ip)}</code> · ${ago(entry.lastSeen)}`).join("\n");
+  const text = [
+    ...(notice === undefined ? [] : [notice, ""]),
+    `${E.globe} <b>${t("IP yang terhubung", "Connected IPs")}</b>`,
+    `<code>${esc(key.keyPrefix)}…</code> · ${esc(key.label ?? key.packageName)}`,
+    DIV,
+    slots,
+    "",
+    list,
+    "",
+    `<i>${t(`IP lepas sendiri setelah 1 jam tidak dipakai. Unbind kalau kamu pindah jaringan dan slot penuh. Sisa unbind hari ini: ${left} dari ${SELF_UNBIND_DAILY}.`, `An IP frees itself after 1 hour unused. Unbind when you switch networks and the slots are full. Unbinds left today: ${left} of ${SELF_UNBIND_DAILY}.`)}</i>`,
+  ].join("\n");
+  const rows: InlineButton[][] = left === 0 ? [] : entries.slice(0, 8).map((entry, index): InlineButton[] => [{ text: `🔓 ${t("Unbind", "Unbind")} ${entry.ip}`, callback_data: `k:ipx:${id}:${index}` }]);
+  if (left > 0 && entries.length > 1) rows.push([{ text: t("🔓 Unbind semua", "🔓 Unbind all"), callback_data: `k:ipall:${id}`, style: "danger" }]);
+  rows.push([{ text: t("🔄 Muat ulang", "🔄 Refresh"), callback_data: `k:ips:${id}` }, backTo(`k:show:${id}`)]);
+  await show(deps, target, text, rows);
+}
+
+/** Frees one IP slot (by its position in the list the buyer saw) or all of them. */
+async function unbindKeyIp(deps: BotDeps, target: Target, key: OwnedKey, index: number | null): Promise<void> {
+  const entries = keyIpTracker.entries(key.apiKeyId);
+  const ip = index === null ? null : entries[index]?.ip;
+  if (ip === undefined) return showKeyIps(deps, target, key, `${E.warn} ${t("IP itu sudah tidak terhubung. Daftar sudah diperbarui.", "That IP is no longer connected. The list is refreshed.")}`);
+  const result = keyIpTracker.selfUnbind(key.apiKeyId, ip);
+  if (!result.ok) {
+    const why = result.reason === "limit_reached"
+      ? t(`Batas unbind hari ini sudah habis (${SELF_UNBIND_DAILY}x per 24 jam). Coba lagi nanti atau hubungi admin.`, `Today's unbind limit is used up (${SELF_UNBIND_DAILY} per 24 hours). Try later or contact the admin.`)
+      : t("IP itu sudah tidak terhubung.", "That IP is no longer connected.");
+    return showKeyIps(deps, target, key, `${E.warn} ${why}`);
+  }
+  await toast(deps, target, t(`${result.removed} IP dilepas`, `${result.removed} IP freed`));
+  return showKeyIps(deps, target, key, `${E.ok} ${t(`${result.removed} IP dilepas. Sisa unbind hari ini: ${result.left}.`, `${result.removed} IP freed. Unbinds left today: ${result.left}.`)}`);
+}
+
+async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, action: string, keyId: string, extra?: string): Promise<void> {
   const key = await deps.store.getKey(keyId);
   // Ownership is checked on every action; callback data is only a request.
   if (key === null || key.telegramId !== user.telegramId) return show(deps, target, t("Key tidak ditemukan.", "Key not found."), [[keysButton()]]);
@@ -600,6 +649,17 @@ async function handleKeyAction(deps: BotDeps, target: Target, user: BotUser, act
       return renderOnce(deps, target, (frame, live) => keyUsageFrame(deps, key, frame, live));
     case "test":
       return testKey(deps, target, key);
+    case "ips":
+      return showKeyIps(deps, target, key);
+    case "ipx": {
+      const index = Number(extra);
+      if (!Number.isInteger(index) || index < 0) return showKeyIps(deps, target, key);
+      return unbindKeyIp(deps, target, key, index);
+    }
+    case "ipall":
+      return show(deps, target, t("🔓 <b>Lepas semua IP?</b>\n\nAplikasi yang sedang jalan akan tersambung ulang otomatis di request berikutnya. Ini memakai 1 jatah unbind hari ini.", "🔓 <b>Free every IP?</b>\n\nRunning apps reconnect on their next request. This uses 1 of today's unbinds."), [[{ text: t("✅ Ya, unbind semua", "✅ Yes, unbind all"), callback_data: `k:ipallY:${keyId}`, style: "danger" }], [backTo(`k:ips:${keyId}`)]]);
+    case "ipallY":
+      return unbindKeyIp(deps, target, key, null);
     case "reveal": {
       const credential = await deps.apiKeys.credential(keyId);
       if (!credential?.key) return show(deps, target, t("Key tidak bisa ditampilkan. Gunakan Ganti key untuk membuat yang baru.", "The key cannot be shown. Use Rotate key to make a new one."), [[back]]);
@@ -816,7 +876,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
   }
   if (scope === "rs") return handleResellerCallback(deps, target, user, action, a, b, () => showPackages(deps, target, null, true));
   if (await handleGrowthBuyerCallback(deps, target, user, route, a)) return;
-  if (scope === "k" && action !== undefined && a !== undefined) return handleKeyAction(deps, target, user, action, a);
+  if (scope === "k" && action !== undefined && a !== undefined) return handleKeyAction(deps, target, user, action, a, b);
 }
 
 /**

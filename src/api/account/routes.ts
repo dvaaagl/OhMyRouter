@@ -172,6 +172,11 @@ export async function handleAccountRequest(options: AccountRouterOptions, reques
         return result(await service.rename(row, typeof body.name === "string" ? body.name : ""));
       case "/key/unban":
         return result(await service.unban(row));
+      case "/key/unbind-ip": {
+        const ip = typeof body.ip === "string" && body.ip.trim().length > 0 && body.ip.length <= 64 ? body.ip.trim() : null;
+        const unbound = await service.unbindIp(row, ip);
+        return result(unbound, !unbound.ok && unbound.code === "limit_reached" ? 429 : 409);
+      }
       case "/key/test":
         return result(await service.test(row, typeof body.model === "string" ? body.model : null), 502);
       default:

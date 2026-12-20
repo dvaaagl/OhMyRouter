@@ -59,6 +59,24 @@ function harness(overrides: Partial<Record<keyof AccountService, unknown>> = {})
 const cookieOf = (response: Response): string => (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 
 describe("customer portal API", () => {
+  test("unbinds one IP and maps the daily limit to 429", async () => {
+    const calls: Array<string | null> = [];
+    const h = harness({
+      unbindIp: async (_row: unknown, ip: string | null) => {
+        calls.push(ip);
+        return ip === "198.51.100.7" ? { ok: true, removed: 1, left: 4 } : { ok: false, code: "limit_reached", message: "limit" };
+      },
+    });
+    const login = await h.send("/login", { method: "POST", body: { key: "omr_valid_secret_123" } });
+    const cookie = cookieOf(login);
+    const one = await h.send("/key/unbind-ip", { method: "POST", cookie, origin: "http://router.test", body: { ip: "198.51.100.7" } });
+    expect(one.status).toBe(200);
+    expect(await one.json()).toEqual({ ok: true, removed: 1, left: 4 });
+    const all = await h.send("/key/unbind-ip", { method: "POST", cookie, origin: "http://router.test", body: {} });
+    expect(all.status).toBe(429);
+    expect(calls).toEqual(["198.51.100.7", null]);
+  });
+
   test("signs in with a valid key and serves the overview to that session", async () => {
     const h = harness();
     const login = await h.send("/login", { method: "POST", body: { key: "omr_valid_secret_123" } });

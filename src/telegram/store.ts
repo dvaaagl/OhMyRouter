@@ -99,6 +99,8 @@ export interface OwnedKey {
   readonly keyPrefix: string;
   readonly active: boolean;
   readonly maxConcurrent: number | null;
+  /** How many IPs may use the key at once, or null for no limit. */
+  readonly maxIps: number | null;
   readonly expiresAt: string;
   readonly expiredAt: string | null;
   readonly lastUsedAt: string | null;
@@ -246,6 +248,7 @@ function toKey(row: Row): OwnedKey {
     keyPrefix: String(row.key_prefix),
     active: row.active === true,
     maxConcurrent: numOrNull(row.max_concurrent_requests),
+    maxIps: numOrNull(row.max_ips),
     expiresAt: iso(row.expires_at),
     expiredAt: isoOrNull(row.expired_at),
     lastUsedAt: isoOrNull(row.last_used_at),
@@ -563,12 +566,12 @@ export function createStoreRepository(pool: PostgresPool) {
 
     // ── Keys ────────────────────────────────────────────────────────────────
     async keysOf(telegramId: number): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.telegram_id = ${telegramId} AND k.deleted_at IS NULL AND k.parent_api_key_id IS NULL ORDER BY k.expired_at NULLS FIRST, k.expires_at DESC LIMIT 20`).map(toKey);
     },
     /** A reseller key's sub-keys that were not deleted, newest first. */
     async subKeysOf(parentApiKeyId: string): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.parent_api_key_id = ${parentApiKeyId} AND k.deleted_at IS NULL ORDER BY k.created_at DESC LIMIT 200`).map(toKey);
     },
     /**
@@ -615,7 +618,7 @@ export function createStoreRepository(pool: PostgresPool) {
       return (await q`UPDATE store_keys SET deleted_at = now(), expired_at = COALESCE(expired_at, now()) WHERE parent_api_key_id = ${parentApiKeyId} AND deleted_at IS NULL RETURNING api_key_id`).map((row) => String(row.api_key_id));
     },
     async getKey(apiKeyId: string): Promise<OwnedKey | null> {
-      const row = (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+      const row = (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.api_key_id = ${apiKeyId} AND k.deleted_at IS NULL`)[0];
       return row === undefined ? null : toKey(row);
     },
@@ -647,7 +650,7 @@ export function createStoreRepository(pool: PostgresPool) {
 
     // ── Worker ──────────────────────────────────────────────────────────────
     async keysPastExpiry(): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND k.expires_at <= now() LIMIT 100`).map(toKey);
     },
     /** Returns false when the key was already marked, so only one worker pass tells the buyer. */
@@ -671,7 +674,7 @@ export function createStoreRepository(pool: PostgresPool) {
     },
     /** Running keys that end within the given days, soonest first. */
     async expiringKeys(withinDays: number, limit = 20): Promise<OwnedKey[]> {
-      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
+      return (await q`SELECT k.*, a.key_prefix, a.active, a.max_concurrent_requests, a.max_ips, a.last_used_at, a.suspended_at, a.suspend_reason, a.suspend_detail, a.self_unban_count, a.fair_use_daily_tokens, a.token_quota, a.token_used
         FROM store_keys k JOIN api_keys a ON a.id = k.api_key_id WHERE k.expired_at IS NULL AND k.deleted_at IS NULL AND NOT k.is_trial AND k.parent_api_key_id IS NULL AND k.expires_at > now()
         AND k.expires_at <= now() + make_interval(days => ${withinDays}) ORDER BY k.expires_at LIMIT ${limit}`).map(toKey);
     },

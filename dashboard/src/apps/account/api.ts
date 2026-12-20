@@ -51,6 +51,10 @@ export interface AccountOrders {
 /** `GET /account/api/ips`. */
 export interface AccountIps {
   readonly maxIps: number | null;
+  /** IPs holding a slot now (seen in the last hour). */
+  readonly active: ReadonlyArray<{ readonly ip: string; readonly lastSeen: string }>;
+  readonly unbindsLeft: number;
+  readonly unbindDaily: number;
   readonly sampled: number;
   readonly rows: ReadonlyArray<{ readonly ip: string; readonly requests: number; readonly lastSeen: string; readonly clients: readonly string[] }>;
 }
@@ -97,5 +101,6 @@ export const accountApi = {
   resume: () => call<{ ok: true }>("/key/resume", { method: "POST" }),
   rename: (name: string) => call<{ ok: true }>("/key/rename", { method: "POST", body: { name } }),
   unban: () => call<{ ok: true; left: number }>("/key/unban", { method: "POST" }),
+  unbindIp: (ip: string | null) => call<{ ok: true; removed: number; left: number }>("/key/unbind-ip", { method: "POST", body: { ip } }),
   test: (model: string | null) => call<{ ok: true; model: string; reply: string; ms: number }>("/key/test", { method: "POST", body: { model } }),
 };
