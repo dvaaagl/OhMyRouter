@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { BotDeps } from "./context.js";
-import { contextLabel, modelStatuses, outcomeOf, percentile, seconds, showModelStatus } from "./model-status.js";
+import { contextLabel, modelStatuses, outcomeOf, percentile, seconds, showModelStatus, statusTable } from "./model-status.js";
 import { showBuyerUsage } from "./usage-live.js";
 
 const sample = (overrides: Partial<RequestSample> = {}): RequestSample => ({ model: "a", provider: "p", apiKeyId: "k1", status: 200, errorKind: null, durationMs: 2000, ttftMs: 500, inputTokens: 10, outputTokens: 30, cachedTokens: 0, reasoningTokens: 0, at: new Date().toISOString(), ...overrides });
@@ -61,9 +61,10 @@ test("the status board renders for buyers and admins", async () => {
   const { deps, calls } = fakeDeps([sample()]);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, false);
-  expect(calls[0]?.params.rich_message.html).toContain("🟢  <code>a</code> · 4.2M  <b>1/1</b> ok · p50 2.0s<br/>⚪️  <code>b</code>");
-  expect(calls[0]?.params.rich_message.html).not.toContain("TTFT");
-  expect(calls[1]?.params.rich_message.html).toContain("TTFT 500ms · p95 2.0s · 20 tok/s");
+  const buyer = String(calls[0]?.params.rich_message.html);
+  expect(buyer).toContain("<pre>");
+  expect(buyer).toContain("🟢 a       1/1   2.0s\n⚪️ b         -      -");
+  expect(buyer).not.toContain("Error");
 });
 
 test("a buyer's live usage only reads that buyer's keys", async () => {
@@ -71,4 +72,21 @@ test("a buyer's live usage only reads that buyer's keys", async () => {
   await showBuyerUsage(deps, { chatId: 1, messageId: 5 }, 42, false);
   expect(queries[0]?.apiKeyIds).toEqual(["mine"]);
   expect(calls[0]?.params.rich_message.html).toContain("&lt;x&gt;");
+});
+
+test("the status table pads columns and cuts very long ids", () => {
+  const rows = modelStatuses([entry("a-very-long-model-name-that-goes-on"), entry("b")], [sample({ model: "a-very-long-model-name-that-goes-on" })]);
+  expect(statusTable(rows).split("\n")).toEqual([
+    "   Model                         OK    p50",
+    "🟢 a-very-long-model-name-th…   1/1   2.0s",
+    "⚪️ b                              -      -",
+  ]);
+});
+
+test("admins see which errors the failing models returned", async () => {
+  const { deps, calls } = fakeDeps([sample({ model: "b", status: 500, errorKind: "internal_error" })]);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", 0, false);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
+  expect(String(calls[0]?.params.rich_message.html)).toContain("⚠️ Error: <code>internal_error</code> ×1");
+  expect(String(calls[1]?.params.rich_message.html)).not.toContain("internal_error");
 });

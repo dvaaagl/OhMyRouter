@@ -2,7 +2,7 @@ import type { PublicCatalogEntry } from "../api/v1.js";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { InlineButton, Keyboard } from "./client.js";
 import type { BotDeps, Target } from "./context.js";
-import { DIV, E, esc } from "./format.js";
+import { E, esc } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
 import { t } from "./i18n.js";
 
@@ -12,7 +12,7 @@ const HEALTHY_RATIO = 0.9;
 const DEAD_RATIO = 0.5;
 const WINDOW_MS = 6 * 3_600_000;
 const PER_MODEL = 30;
-const PER_PAGE = 30;
+const PER_PAGE = 25;
 const PACE = { intervalMs: 60_000, cycles: 30 };
 
 /** Health of a model; the order here is the display order. */
@@ -132,21 +132,34 @@ export function contextLabel(value: number): string {
   return value >= 1_000 ? `${Math.round(value / 1_000)}K` : String(value);
 }
 
-/** One status line; `detail` adds the numbers only admins need. */
-function statusLine(row: ModelStatus, detail: boolean): string {
-  const head = `${DOT[row.level]}  <code>${esc(row.id)}</code>${row.contextTokens === null ? "" : ` · ${contextLabel(row.contextTokens)}`}`;
-  if (row.level === "unknown") return head;
-  const speed = row.p50Ms === null ? "" : ` · p50 ${seconds(row.p50Ms)}${row.p50Ms >= SLOW_MS ? " 🐢" : ""}`;
-  const main = `${head}  <b>${row.ok}/${row.total}</b> ok${speed}`;
-  if (!detail) return main;
-  const extra = [
-    row.ttftMs === null ? null : `TTFT ${seconds(row.ttftMs)}`,
-    row.p95Ms === null ? null : `p95 ${seconds(row.p95Ms)}`,
-    row.tokensPerSecond === null ? null : `${Math.round(row.tokensPerSecond)} tok/s`,
-    row.reasoningTokens < 1 ? null : `reasoning ~${Math.round(row.reasoningTokens)} tok`,
-    row.lastError === null ? null : `error: ${esc(row.lastError)}`,
-  ].filter((part) => part !== null);
-  return extra.length === 0 ? main : `${main}\n      <i>${extra.join(" · ")}</i>`;
+/** Longest model id shown whole; longer ones end in "…" so a row fits a phone screen. */
+const NAME_MAX = 26;
+
+const fit = (text: string, width: number): string => (text.length <= width ? text.padEnd(width) : `${text.slice(0, width - 1)}…`);
+
+/**
+ * Lays the models out as one monospace table: status, model id, ok/total and median latency.
+ *
+ * @param rows Models in display order.
+ * @returns Plain text for a `<pre>` block.
+ */
+export function statusTable(rows: readonly ModelStatus[]): string {
+  const width = Math.max(5, Math.min(NAME_MAX, Math.max(0, ...rows.map((row) => row.id.length))));
+  const header = `   ${"Model".padEnd(width)}    OK    p50`;
+  const lines = rows.map((row) => {
+    const ok = row.total === 0 ? "-" : `${row.ok}/${row.total}`;
+    const p50 = row.p50Ms === null ? "-" : seconds(row.p50Ms);
+    return `${DOT[row.level]} ${fit(row.id, width)} ${ok.padStart(5)} ${p50.padStart(6)}`;
+  });
+  return [header, ...lines].join("\n");
+}
+
+/** Admin footnote: which errors the failing models last returned, most common first. */
+function errorSummary(rows: readonly ModelStatus[]): string | null {
+  const counts = new Map<string, number>();
+  for (const row of rows) if (row.lastError !== null && row.level !== "good") counts.set(row.lastError, (counts.get(row.lastError) ?? 0) + 1);
+  if (counts.size === 0) return null;
+  return `⚠️ Error: ${[...counts].sort((left, right) => right[1] - left[1]).map(([kind, count]) => `<code>${esc(kind)}</code> ×${count}`).join(" · ")}`;
 }
 
 /** Where a status screen is shown: customers see speed, admins also see latency details. */
@@ -159,23 +172,20 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
     deps.telemetry.getRequestSamples({ from: new Date(Date.now() - WINDOW_MS).toISOString(), perModel: PER_MODEL * 2 }),
   ]);
   const rows = modelStatuses(catalog, samples);
-  // Detail lines are longer, and one message holds about 4000 characters.
-  const size = detail ? PER_PAGE / 2 : PER_PAGE;
-  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const current = Math.min(Math.max(0, page), pages - 1);
   const scope = detail ? "a" : "s";
-  const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" });
+  const pageRows = rows.slice(current * PER_PAGE, (current + 1) * PER_PAGE);
+  const errors = detail ? errorSummary(pageRows) : null;
   const text = [
-    `${E.gem} <b>Oh My Router</b>  ·  <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
-    DIV,
-    live ? t("<i>Pantauan layanan realtime · update otomatis tiap 1 menit</i>", "<i>Live service watch · updates every minute</i>") : t("<i>Update otomatis berhenti. Tekan “Pantau live” untuk lanjut.</i>", "<i>Auto-update stopped. Tap “Watch live” to resume.</i>"),
+    `${E.gem} <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `<b>${rows.filter((row) => row.level === "good").length}/${rows.length}</b> ${t("sehat", "healthy")} · ${time} WIB${live ? t(" · update tiap menit", " · updates every minute") : ""}`,
     "",
-    rows.length === 0 ? t("<i>Belum ada model aktif saat ini.</i>", "<i>No active models right now.</i>") : rows.slice(current * size, (current + 1) * size).map((row) => statusLine(row, detail)).join("\n"),
-    "",
-    DIV,
-    `${E.stats} <b>${rows.filter((row) => row.level === "good").length}/${rows.length}</b> ${t("model sehat", "models healthy")} · <b>${rows.filter((row) => row.total > 0).length}</b> live`,
-    t("🟢 Bagus  🟡 Lambat/kadang gagal  🔴 Mati  ⚪️ Belum ada data  🐢 p50 15s+", "🟢 Good  🟡 Slow/flaky  🔴 Down  ⚪️ No data yet  🐢 p50 15s+"),
-    t(`<i>Dari maks. ${PER_MODEL} request terakhir per model (6 jam) · ${time} WIB</i>`, `<i>From up to the last ${PER_MODEL} requests per model (6 hours) · ${time} WIB</i>`),
+    rows.length === 0 ? t("<i>Belum ada model aktif saat ini.</i>", "<i>No active models right now.</i>") : `<pre>${esc(statusTable(pageRows))}</pre>`,
+    ...(errors === null ? [] : [errors]),
+    t("🟢 Bagus  🟡 Lambat  🔴 Mati  ⚪️ Belum ada data", "🟢 Good  🟡 Slow  🔴 Down  ⚪️ No data"),
+    t(`<i>${PER_MODEL} request terakhir per model · 6 jam</i>`, `<i>Last ${PER_MODEL} requests per model · 6 hours</i>`),
   ].join("\n");
   const nav: InlineButton[] = [];
   if (current > 0) nav.push({ text: "◀️", callback_data: `${scope}:status:${current - 1}` });
