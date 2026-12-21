@@ -384,7 +384,7 @@ export async function handleAdminCallback(deps: BotDeps, target: Target, admin: 
         ? startAutoRefresh(deps, target, (f, l) => ordersFrame(deps, f, l))
         : renderOnce(deps, target, (f, l) => ordersFrame(deps, f, l));
     case "status":
-      return showModelStatus(deps, target, "admin", Number(a ?? 0), b !== "stop");
+      return showModelStatus(deps, target, "admin", Number(a ?? 0), b);
     case "tm":
       return renderOnce(deps, target, () => topModelsBoard(deps, a ?? "1"));
     case "tb":

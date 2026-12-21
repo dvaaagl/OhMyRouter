@@ -865,7 +865,7 @@ export async function handleBuyerCallback(deps: BotDeps, target: Target, user: B
   }
   if (route === "k:list") return showKeys(deps, target, user.telegramId);
   if (route === "s:models") return showModels(deps, target);
-  if (route === "s:status") return showModelStatus(deps, target, "buyer", Number(a ?? 0), b !== "stop");
+  if (route === "s:status") return showModelStatus(deps, target, "buyer", Number(a ?? 0), b);
   if (route === "u:live" || route === "u:stop") return showBuyerUsage(deps, target, user.telegramId, action === "live");
   if (route === "s:top") return showTopModels(deps, target);
   if (route === "s:prov") return showProvider(deps, target, Number(a), Number(b));

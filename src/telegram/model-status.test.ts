@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { BotDeps } from "./context.js";
-import { contextLabel, modelStatuses, outcomeOf, percentile, seconds, showModelStatus, statusTable } from "./model-status.js";
+import { contextLabel, modelStatuses, outcomeOf, parseStatusView, percentile, seconds, showModelStatus, statusTable, viewRows } from "./model-status.js";
 import { showBuyerUsage } from "./usage-live.js";
 
 const sample = (overrides: Partial<RequestSample> = {}): RequestSample => ({ model: "a", provider: "p", apiKeyId: "k1", status: 200, errorKind: null, durationMs: 2000, ttftMs: 500, inputTokens: 10, outputTokens: 30, cachedTokens: 0, reasoningTokens: 0, at: new Date().toISOString(), ...overrides });
@@ -59,8 +59,8 @@ function fakeDeps(samples: RequestSample[]) {
 
 test("the status board renders for buyers and admins", async () => {
   const { deps, calls } = fakeDeps([sample()]);
-  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
-  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, false);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "nsx");
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, "stop");
   const buyer = String(calls[0]?.params.rich_message.html);
   expect(buyer).toContain("<pre>");
   expect(buyer).toContain("🟢 a       1/1   2.0s\n⚪️ b         -      -");
@@ -85,8 +85,38 @@ test("the status table pads columns and cuts very long ids", () => {
 
 test("admins see which errors the failing models returned", async () => {
   const { deps, calls } = fakeDeps([sample({ model: "b", status: 500, errorKind: "internal_error" })]);
-  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", 0, false);
-  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, false);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", 0, "nsx");
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "nsx");
   expect(String(calls[0]?.params.rich_message.html)).toContain("⚠️ Error: <code>internal_error</code> ×1");
   expect(String(calls[1]?.params.rich_message.html)).not.toContain("internal_error");
+});
+
+test("board settings parse from callback data and old buttons keep working", () => {
+  expect(parseStatusView(undefined)).toEqual({ filter: "a", sort: "s", live: true });
+  expect(parseStatusView("stop")).toEqual({ filter: "a", sort: "s", live: false });
+  expect(parseStatusView("dfx")).toEqual({ filter: "d", sort: "f", live: false });
+  expect(parseStatusView("??")).toEqual({ filter: "a", sort: "s", live: true });
+});
+
+test("filters keep one health level and sorts reorder", () => {
+  const rows = modelStatuses(["c", "b", "a", "idle"].map((id) => entry(id)), [
+    sample({ model: "a", durationMs: 9000 }),
+    sample({ model: "b", durationMs: 1000 }),
+    sample({ model: "c", ...failed }),
+  ]);
+  expect(viewRows(rows, { filter: "a", sort: "s" }).map((row) => row.id)).toEqual(["b", "a", "c"]);
+  expect(viewRows(rows, { filter: "n", sort: "z" }).map((row) => row.id)).toEqual(["a", "b", "c", "idle"]);
+  expect(viewRows(rows, { filter: "d", sort: "s" }).map((row) => row.id)).toEqual(["c"]);
+  expect(viewRows(rows, { filter: "g", sort: "f" }).map((row) => row.id)).toEqual(["b", "a"]);
+});
+
+test("the board shows the success bar, counts and filter buttons", async () => {
+  const { deps, calls } = fakeDeps([sample(), sample({ model: "b", ...failed })]);
+  await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "dsx");
+  const html = String(calls[0]?.params.rich_message.html);
+  expect(html).toContain("50%</b> sukses · 2 req");
+  expect(html).toContain("🔴 b");
+  expect(html).not.toContain("🟢 a ");
+  expect(html).toContain('data="s:status:0:as"');
+  expect(html).toContain('data="s:status:0:df"');
 });

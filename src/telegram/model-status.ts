@@ -2,7 +2,7 @@ import type { PublicCatalogEntry } from "../api/v1.js";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { InlineButton, Keyboard } from "./client.js";
 import type { BotDeps, Target } from "./context.js";
-import { E, esc } from "./format.js";
+import { bar, E, esc } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
 import { t } from "./i18n.js";
 
@@ -13,7 +13,7 @@ const DEAD_RATIO = 0.5;
 const WINDOW_MS = 6 * 3_600_000;
 const PER_MODEL = 30;
 const PER_PAGE = 25;
-const PACE = { intervalMs: 60_000, cycles: 30 };
+const PACE = { intervalMs: 20_000, cycles: 90 };
 
 /** Health of a model; the order here is the display order. */
 export const LEVELS = ["good", "slow", "dead", "unknown"] as const;
@@ -165,35 +165,92 @@ function errorSummary(rows: readonly ModelStatus[]): string | null {
 /** Where a status screen is shown: customers see speed, admins also see latency details. */
 export type StatusAudience = "buyer" | "admin";
 
-async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number, frame: number, live: boolean): Promise<Frame> {
+/** Which models the board lists: with data, one health level, or everything. */
+type Filter = "a" | "g" | "w" | "d" | "n";
+/** Board order: health first, fastest first, or by name. */
+type Sort = "s" | "f" | "z";
+
+/** Board settings carried in callback data, for example "gf" or "asx" (x = auto-update off). */
+export interface StatusView {
+  readonly filter: Filter;
+  readonly sort: Sort;
+  readonly live: boolean;
+}
+
+const FILTERS: readonly Filter[] = ["a", "g", "w", "d", "n"];
+const SORTS: readonly Sort[] = ["s", "f", "z"];
+const SORT_LABEL: Readonly<Record<Sort, readonly [string, string]>> = { s: ["Status", "Status"], f: ["Tercepat", "Fastest"], z: ["A–Z", "A–Z"] };
+
+/**
+ * Reads board settings from callback data; old buttons ("stop" or nothing) keep working.
+ *
+ * @param code Callback segment.
+ * @returns Settings with defaults filled in.
+ */
+export function parseStatusView(code: string | undefined): StatusView {
+  if (code === undefined || code === "") return { filter: "a", sort: "s", live: true };
+  if (code === "stop") return { filter: "a", sort: "s", live: false };
+  const filter = FILTERS.find((value) => value === code[0]) ?? "a";
+  const sort = SORTS.find((value) => value === code[1]) ?? "s";
+  return { filter, sort, live: code[2] !== "x" };
+}
+
+const encode = (view: StatusView): string => `${view.filter}${view.sort}${view.live ? "" : "x"}`;
+
+/**
+ * Applies a filter and an order to the statuses.
+ *
+ * @param rows Statuses in health order.
+ * @param view Board settings.
+ * @returns Rows to list.
+ */
+export function viewRows(rows: readonly ModelStatus[], view: Pick<StatusView, "filter" | "sort">): ModelStatus[] {
+  const kept = rows.filter((row) => view.filter === "n" || (view.filter === "a" ? row.level !== "unknown" : row.level === ({ g: "good", w: "slow", d: "dead" } as const)[view.filter]));
+  if (view.sort === "z") return [...kept].sort((left, right) => left.id.localeCompare(right.id));
+  if (view.sort === "f") return [...kept].sort((left, right) => (left.p50Ms ?? Infinity) - (right.p50Ms ?? Infinity) || left.id.localeCompare(right.id));
+  return [...kept];
+}
+
+async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number, view: StatusView, frame: number, live: boolean): Promise<Frame> {
   const detail = audience === "admin";
   const [catalog, samples] = await Promise.all([
     deps.catalog.list(),
     deps.telemetry.getRequestSamples({ from: new Date(Date.now() - WINDOW_MS).toISOString(), perModel: PER_MODEL * 2 }),
   ]);
-  const rows = modelStatuses(catalog, samples);
+  const all = modelStatuses(catalog, samples);
+  const rows = viewRows(all, view);
+  const count = (level: Level): number => all.filter((row) => row.level === level).length;
+  const ok = all.reduce((sum, row) => sum + row.ok, 0);
+  const total = all.reduce((sum, row) => sum + row.total, 0);
   const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const current = Math.min(Math.max(0, page), pages - 1);
   const scope = detail ? "a" : "s";
-  const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" });
+  const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const pageRows = rows.slice(current * PER_PAGE, (current + 1) * PER_PAGE);
   const errors = detail ? errorSummary(pageRows) : null;
+  const empty = all.length === 0 ? t("Belum ada model aktif saat ini.", "No active models right now.") : t("Tidak ada model di filter ini.", "No model matches this filter.");
   const text = [
-    `${E.gem} <b>Status Model</b> ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
-    `<b>${rows.filter((row) => row.level === "good").length}/${rows.length}</b> ${t("sehat", "healthy")} · ${time} WIB${live ? t(" · update tiap menit", " · updates every minute") : ""}`,
+    `${E.gem} <b>Status Model</b>  ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `<code>${bar(total === 0 ? 0 : ok / total)}</code> <b>${total === 0 ? "-" : `${Math.round((ok / total) * 100)}%`}</b> ${t("sukses", "success")} · ${total} req`,
+    `🟢 <b>${count("good")}</b>   🟡 <b>${count("slow")}</b>   🔴 <b>${count("dead")}</b>   ⚪️ <b>${count("unknown")}</b>`,
     "",
-    rows.length === 0 ? t("<i>Belum ada model aktif saat ini.</i>", "<i>No active models right now.</i>") : `<pre>${esc(statusTable(pageRows))}</pre>`,
+    rows.length === 0 ? `<i>${empty}</i>` : `<pre>${esc(statusTable(pageRows))}</pre>`,
     ...(errors === null ? [] : [errors]),
-    t("🟢 Bagus  🟡 Lambat  🔴 Mati  ⚪️ Belum ada data", "🟢 Good  🟡 Slow  🔴 Down  ⚪️ No data"),
+    `<i>${live ? t(`🛰 Live · ${time} WIB · update tiap 20 dtk`, `🛰 Live · ${time} WIB · every 20 s`) : t(`⏸ ${time} WIB · update otomatis berhenti`, `⏸ ${time} WIB · auto-update stopped`)}</i>`,
     t(`<i>${PER_MODEL} request terakhir per model · 6 jam</i>`, `<i>Last ${PER_MODEL} requests per model · 6 hours</i>`),
   ].join("\n");
+  const go = (next: Partial<StatusView>, toPage = 0): string => `${scope}:status:${toPage}:${encode({ ...view, live: true, ...next })}`;
+  const chip = (filter: Filter, label: string): InlineButton => ({ text: view.filter === filter ? `• ${label}` : label, callback_data: go({ filter }), ...(view.filter === filter ? { style: "primary" as const } : {}) });
   const nav: InlineButton[] = [];
-  if (current > 0) nav.push({ text: "◀️", callback_data: `${scope}:status:${current - 1}` });
-  if (pages > 1) nav.push({ text: `${current + 1}/${pages}`, callback_data: `${scope}:status:${current}` });
-  if (current < pages - 1) nav.push({ text: "▶️", callback_data: `${scope}:status:${current + 1}` });
+  if (current > 0) nav.push({ text: "◀️", callback_data: go({}, current - 1) });
+  if (pages > 1) nav.push({ text: `${current + 1}/${pages}`, callback_data: go({}, current) });
+  if (current < pages - 1) nav.push({ text: "▶️", callback_data: go({}, current + 1) });
+  const nextSort = SORTS[(SORTS.indexOf(view.sort) + 1) % SORTS.length] ?? "s";
   const keyboard: Keyboard = [
+    [chip("a", t(`✨ Aktif ${all.length - count("unknown")}`, `✨ Active ${all.length - count("unknown")}`)), chip("g", `🟢 ${count("good")}`), chip("w", `🟡 ${count("slow")}`), chip("d", `🔴 ${count("dead")}`)],
+    [chip("n", t(`📋 Semua ${all.length}`, `📋 All ${all.length}`)), { text: `↕️ ${t(SORT_LABEL[view.sort][0], SORT_LABEL[view.sort][1])}`, callback_data: go({ sort: nextSort }, current) }],
     ...(nav.length === 0 ? [] : [nav]),
-    [live ? { text: t("⏹ Hentikan", "⏹ Stop"), callback_data: `${scope}:status:${current}:stop`, style: "danger" } : { text: t("🛰 Pantau live", "🛰 Watch live"), callback_data: `${scope}:status:${current}`, style: "success" }, { text: t("🔄 Muat ulang", "🔄 Refresh"), callback_data: `${scope}:status:${current}` }],
+    [live ? { text: t("⏹ Hentikan", "⏹ Stop"), callback_data: `${scope}:status:${current}:${encode({ ...view, live: false })}`, style: "danger" } : { text: t("🛰 Pantau live", "🛰 Watch live"), callback_data: go({}, current), style: "success" }, { text: t("🔄 Muat ulang", "🔄 Refresh"), callback_data: go({}, current) }],
     detail
       ? [{ text: "🛰 Live monitor", callback_data: "a:live", style: "primary" }, { text: "🛠 Panel", callback_data: "a:home" }]
       : [{ text: t("📊 Pemakaian live", "📊 Live usage"), callback_data: "u:live", style: "primary" }, { text: t("🧠 ID model", "🧠 Model IDs"), callback_data: "s:models" }],
@@ -203,17 +260,18 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
 }
 
 /**
- * Shows the model status board, refreshing itself every minute until stopped.
+ * Shows the model status board, refreshing itself until stopped.
  *
  * @param deps Bot dependencies.
  * @param target Where to show it.
  * @param audience Buyer or admin view.
  * @param page Zero-based page.
- * @param live False for a single static render.
+ * @param code Board settings from callback data (see parseStatusView).
  * @returns Resolves once the first frame is shown.
  */
-export function showModelStatus(deps: BotDeps, target: Target, audience: StatusAudience, page = 0, live = true): Promise<void> {
+export function showModelStatus(deps: BotDeps, target: Target, audience: StatusAudience, page = 0, code?: string): Promise<void> {
   const safePage = Number.isInteger(page) ? page : 0;
-  const build = (frame: number, running: boolean): Promise<Frame> => statusFrame(deps, audience, safePage, frame, running);
-  return live ? startAutoRefresh(deps, target, build, PACE) : renderOnce(deps, target, build);
+  const view = parseStatusView(code);
+  const build = (frame: number, running: boolean): Promise<Frame> => statusFrame(deps, audience, safePage, view, frame, running);
+  return view.live ? startAutoRefresh(deps, target, build, PACE) : renderOnce(deps, target, build);
 }
