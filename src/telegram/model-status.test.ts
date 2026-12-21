@@ -63,7 +63,8 @@ test("the status board renders for buyers and admins", async () => {
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, "stop");
   const buyer = String(calls[0]?.params.rich_message.html);
   expect(buyer).toContain("<pre>");
-  expect(buyer).toContain("🟢 a       1/1   2.0s\n⚪️ b         -      -");
+  expect(buyer).toContain("<pre>a     100%   2.0s</pre>");
+  expect(buyer).toContain("<pre>b</pre>");
   expect(buyer).not.toContain("Error");
 });
 
@@ -74,12 +75,11 @@ test("a buyer's live usage only reads that buyer's keys", async () => {
   expect(calls[0]?.params.rich_message.html).toContain("&lt;x&gt;");
 });
 
-test("the status table pads columns and cuts very long ids", () => {
+test("the status table aligns columns and cuts very long ids", () => {
   const rows = modelStatuses([entry("a-very-long-model-name-that-goes-on"), entry("b")], [sample({ model: "a-very-long-model-name-that-goes-on" })]);
   expect(statusTable(rows).split("\n")).toEqual([
-    "   Model                         OK    p50",
-    "🟢 a-very-long-model-name-th…   1/1   2.0s",
-    "⚪️ b                              -      -",
+    "a-very-long-model-name-th… 100%   2.0s",
+    "b",
   ]);
 });
 
@@ -87,14 +87,15 @@ test("admins see which errors the failing models returned", async () => {
   const { deps, calls } = fakeDeps([sample({ model: "b", status: 500, errorKind: "internal_error" })]);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", 0, "nsx");
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "nsx");
-  expect(String(calls[0]?.params.rich_message.html)).toContain("⚠️ Error: <code>internal_error</code> ×1");
+  expect(String(calls[0]?.params.rich_message.html)).toContain("↳ internal_error ×1");
   expect(String(calls[1]?.params.rich_message.html)).not.toContain("internal_error");
 });
 
 test("board settings parse from callback data and old buttons keep working", () => {
   expect(parseStatusView(undefined)).toEqual({ filter: "a", sort: "s", live: true });
   expect(parseStatusView("stop")).toEqual({ filter: "a", sort: "s", live: false });
-  expect(parseStatusView("dfx")).toEqual({ filter: "d", sort: "f", live: false });
+  expect(parseStatusView("dfx")).toEqual({ filter: "d", sort: "s", live: false });
+  expect(parseStatusView("izx")).toEqual({ filter: "i", sort: "z", live: false });
   expect(parseStatusView("??")).toEqual({ filter: "a", sort: "s", live: true });
 });
 
@@ -107,16 +108,17 @@ test("filters keep one health level and sorts reorder", () => {
   expect(viewRows(rows, { filter: "a", sort: "s" }).map((row) => row.id)).toEqual(["b", "a", "c"]);
   expect(viewRows(rows, { filter: "n", sort: "z" }).map((row) => row.id)).toEqual(["a", "b", "c", "idle"]);
   expect(viewRows(rows, { filter: "d", sort: "s" }).map((row) => row.id)).toEqual(["c"]);
-  expect(viewRows(rows, { filter: "g", sort: "f" }).map((row) => row.id)).toEqual(["b", "a"]);
+  expect(viewRows(rows, { filter: "g", sort: "s" }).map((row) => row.id)).toEqual(["b", "a"]);
+  expect(viewRows(rows, { filter: "i", sort: "s" }).map((row) => row.id)).toEqual(["idle"]);
 });
 
 test("the board shows the success bar, counts and filter buttons", async () => {
   const { deps, calls } = fakeDeps([sample(), sample({ model: "b", ...failed })]);
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "dsx");
   const html = String(calls[0]?.params.rich_message.html);
-  expect(html).toContain("50%</b> sukses · 2 req");
-  expect(html).toContain("🔴 b");
-  expect(html).not.toContain("🟢 a ");
+  expect(html).toContain("50%</b> sukses");
+  expect(html).toContain("<pre>b       0%      —</pre>");
+  expect(html).not.toContain("<pre>a ");
   expect(html).toContain('data="s:status:0:as"');
-  expect(html).toContain('data="s:status:0:df"');
+  expect(html).toContain('data="s:status:0:dz"');
 });

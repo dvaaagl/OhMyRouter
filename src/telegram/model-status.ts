@@ -2,7 +2,7 @@ import type { PublicCatalogEntry } from "../api/v1.js";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { InlineButton, Keyboard } from "./client.js";
 import type { BotDeps, Target } from "./context.js";
-import { bar, E, esc } from "./format.js";
+import { esc } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
 import { t } from "./i18n.js";
 
@@ -18,7 +18,6 @@ const PACE = { intervalMs: 20_000, cycles: 90 };
 /** Health of a model; the order here is the display order. */
 export const LEVELS = ["good", "slow", "dead", "unknown"] as const;
 export type Level = (typeof LEVELS)[number];
-const DOT: Readonly<Record<Level, string>> = { good: "🟢", slow: "🟡", dead: "🔴", unknown: "⚪️" };
 
 /** One model's recent health. */
 export interface ModelStatus {
@@ -135,54 +134,66 @@ export function contextLabel(value: number): string {
 /** Longest model id shown whole; longer ones end in "…" so a row fits a phone screen. */
 const NAME_MAX = 26;
 
+/** Section heading per health level. */
+const SECTION: Readonly<Record<Level, { readonly icon: string; readonly id: string; readonly en: string }>> = {
+  good: { icon: "✅", id: "Online", en: "Online" },
+  slow: { icon: "⚠️", id: "Lambat", en: "Slow" },
+  dead: { icon: "⛔", id: "Down", en: "Down" },
+  unknown: { icon: "💤", id: "Idle", en: "Idle" },
+};
+
 const fit = (text: string, width: number): string => (text.length <= width ? text.padEnd(width) : `${text.slice(0, width - 1)}…`);
 
+/** Thin ten-step meter, for example "▰▰▰▰▰▰▰▰▱▱". */
+const meter = (ratio: number): string => {
+  const filled = Math.round(Math.min(1, Math.max(0, ratio)) * 10);
+  return `${"▰".repeat(filled)}${"▱".repeat(10 - filled)}`;
+};
+
 /**
- * Lays the models out as one monospace table: status, model id, ok/total and median latency.
+ * Lays models out as aligned monospace rows: id, success rate and median latency.
+ * Idle models have no numbers, so they list the id alone.
  *
- * @param rows Models in display order.
+ * @param rows Models to list.
+ * @param width Id column width, shared by every section so columns line up.
  * @returns Plain text for a `<pre>` block.
  */
-export function statusTable(rows: readonly ModelStatus[]): string {
-  const width = Math.max(5, Math.min(NAME_MAX, Math.max(0, ...rows.map((row) => row.id.length))));
-  const header = `   ${"Model".padEnd(width)}    OK    p50`;
-  const lines = rows.map((row) => {
-    const ok = row.total === 0 ? "-" : `${row.ok}/${row.total}`;
-    const p50 = row.p50Ms === null ? "-" : seconds(row.p50Ms);
-    return `${DOT[row.level]} ${fit(row.id, width)} ${ok.padStart(5)} ${p50.padStart(6)}`;
-  });
-  return [header, ...lines].join("\n");
+export function statusTable(rows: readonly ModelStatus[], width = Math.max(5, Math.min(NAME_MAX, Math.max(0, ...rows.map((row) => row.id.length))))): string {
+  return rows.map((row) => {
+    if (row.total === 0) return fit(row.id, width).trimEnd();
+    const rate = `${Math.round((row.ok / row.total) * 100)}%`;
+    const p50 = row.p50Ms === null ? "—" : seconds(row.p50Ms);
+    return `${fit(row.id, width)} ${rate.padStart(4)} ${p50.padStart(6)}`;
+  }).join("\n");
 }
 
-/** Admin footnote: which errors the failing models last returned, most common first. */
+/** Admin footnote: the errors a section's models last returned, most common first. */
 function errorSummary(rows: readonly ModelStatus[]): string | null {
   const counts = new Map<string, number>();
-  for (const row of rows) if (row.lastError !== null && row.level !== "good") counts.set(row.lastError, (counts.get(row.lastError) ?? 0) + 1);
+  for (const row of rows) if (row.lastError !== null) counts.set(row.lastError, (counts.get(row.lastError) ?? 0) + 1);
   if (counts.size === 0) return null;
-  return `⚠️ Error: ${[...counts].sort((left, right) => right[1] - left[1]).map(([kind, count]) => `<code>${esc(kind)}</code> ×${count}`).join(" · ")}`;
+  return `<i>↳ ${[...counts].sort((left, right) => right[1] - left[1]).map(([kind, count]) => `${esc(kind)} ×${count}`).join(" · ")}</i>`;
 }
 
 /** Where a status screen is shown: customers see speed, admins also see latency details. */
 export type StatusAudience = "buyer" | "admin";
 
-/** Which models the board lists: with data, one health level, or everything. */
-type Filter = "a" | "g" | "w" | "d" | "n";
-/** Board order: health first, fastest first, or by name. */
-type Sort = "s" | "f" | "z";
+/** Which models the board lists: with data, one health level, idle only, or everything. */
+type Filter = "a" | "g" | "w" | "d" | "i" | "n";
+/** Order inside each section: fastest first, or by name. */
+type Sort = "s" | "z";
 
-/** Board settings carried in callback data, for example "gf" or "asx" (x = auto-update off). */
+/** Board settings carried in callback data, for example "gs" or "azx" (x = auto-update off). */
 export interface StatusView {
   readonly filter: Filter;
   readonly sort: Sort;
   readonly live: boolean;
 }
 
-const FILTERS: readonly Filter[] = ["a", "g", "w", "d", "n"];
-const SORTS: readonly Sort[] = ["s", "f", "z"];
-const SORT_LABEL: Readonly<Record<Sort, readonly [string, string]>> = { s: ["Status", "Status"], f: ["Tercepat", "Fastest"], z: ["A–Z", "A–Z"] };
+const FILTERS: readonly Filter[] = ["a", "g", "w", "d", "i", "n"];
 
 /**
- * Reads board settings from callback data; old buttons ("stop" or nothing) keep working.
+ * Reads board settings from callback data; old buttons ("stop", "f" sort or nothing) keep working.
  *
  * @param code Callback segment.
  * @returns Settings with defaults filled in.
@@ -191,23 +202,23 @@ export function parseStatusView(code: string | undefined): StatusView {
   if (code === undefined || code === "") return { filter: "a", sort: "s", live: true };
   if (code === "stop") return { filter: "a", sort: "s", live: false };
   const filter = FILTERS.find((value) => value === code[0]) ?? "a";
-  const sort = SORTS.find((value) => value === code[1]) ?? "s";
-  return { filter, sort, live: code[2] !== "x" };
+  return { filter, sort: code[1] === "z" ? "z" : "s", live: code[2] !== "x" };
 }
 
 const encode = (view: StatusView): string => `${view.filter}${view.sort}${view.live ? "" : "x"}`;
+const ONLY: Readonly<Partial<Record<Filter, Level>>> = { g: "good", w: "slow", d: "dead", i: "unknown" };
 
 /**
- * Applies a filter and an order to the statuses.
+ * Applies a filter and an order; rows stay grouped by health so sections never split.
  *
  * @param rows Statuses in health order.
  * @param view Board settings.
  * @returns Rows to list.
  */
 export function viewRows(rows: readonly ModelStatus[], view: Pick<StatusView, "filter" | "sort">): ModelStatus[] {
-  const kept = rows.filter((row) => view.filter === "n" || (view.filter === "a" ? row.level !== "unknown" : row.level === ({ g: "good", w: "slow", d: "dead" } as const)[view.filter]));
-  if (view.sort === "z") return [...kept].sort((left, right) => left.id.localeCompare(right.id));
-  if (view.sort === "f") return [...kept].sort((left, right) => (left.p50Ms ?? Infinity) - (right.p50Ms ?? Infinity) || left.id.localeCompare(right.id));
+  const only = ONLY[view.filter];
+  const kept = rows.filter((row) => view.filter === "n" || (only === undefined ? row.level !== "unknown" : row.level === only));
+  if (view.sort === "z") return [...kept].sort((left, right) => LEVELS.indexOf(left.level) - LEVELS.indexOf(right.level) || left.id.localeCompare(right.id));
   return [...kept];
 }
 
@@ -227,34 +238,42 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
   const scope = detail ? "a" : "s";
   const time = new Date().toLocaleTimeString(t("id-ID", "en-GB"), { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const pageRows = rows.slice(current * PER_PAGE, (current + 1) * PER_PAGE);
-  const errors = detail ? errorSummary(pageRows) : null;
+  const width = Math.max(5, Math.min(NAME_MAX, Math.max(0, ...pageRows.map((row) => row.id.length))));
+  const sections = LEVELS.flatMap((level) => {
+    const group = pageRows.filter((row) => row.level === level);
+    if (group.length === 0) return [];
+    const head = `${SECTION[level].icon} <b>${t(SECTION[level].id, SECTION[level].en)}</b> · ${count(level)}`;
+    const errors = detail && (level === "slow" || level === "dead") ? errorSummary(group) : null;
+    return [[head, `<pre>${esc(statusTable(group, width))}</pre>`, ...(errors === null ? [] : [errors])].join("\n")];
+  });
   const empty = all.length === 0 ? t("Belum ada model aktif saat ini.", "No active models right now.") : t("Tidak ada model di filter ini.", "No model matches this filter.");
+  const live24 = all.length - count("unknown");
   const text = [
-    `${E.gem} <b>Status Model</b>  ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
-    `<code>${bar(total === 0 ? 0 : ok / total)}</code> <b>${total === 0 ? "-" : `${Math.round((ok / total) * 100)}%`}</b> ${t("sukses", "success")} · ${total} req`,
-    `🟢 <b>${count("good")}</b>   🟡 <b>${count("slow")}</b>   🔴 <b>${count("dead")}</b>   ⚪️ <b>${count("unknown")}</b>`,
+    `📡 <b>Status Model</b>  ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `<code>${meter(total === 0 ? 0 : ok / total)}</code>  <b>${total === 0 ? "—" : `${Math.round((ok / total) * 100)}%`}</b> ${t("sukses", "success")}`,
+    `<i>${live24} ${t("model live", "models live")} · ${total} req · 6 ${t("jam", "hours")}</i>`,
     "",
-    rows.length === 0 ? `<i>${empty}</i>` : `<pre>${esc(statusTable(pageRows))}</pre>`,
-    ...(errors === null ? [] : [errors]),
-    `<i>${live ? t(`🛰 Live · ${time} WIB · update tiap 20 dtk`, `🛰 Live · ${time} WIB · every 20 s`) : t(`⏸ ${time} WIB · update otomatis berhenti`, `⏸ ${time} WIB · auto-update stopped`)}</i>`,
-    t(`<i>${PER_MODEL} request terakhir per model · 6 jam</i>`, `<i>Last ${PER_MODEL} requests per model · 6 hours</i>`),
+    sections.length === 0 ? `<i>${empty}</i>` : sections.join("\n\n"),
+    "",
+    `<i>${live ? t(`↻ ${time} WIB · live tiap 20 dtk`, `↻ ${time} WIB · live every 20 s`) : t(`⏸ ${time} WIB · live berhenti`, `⏸ ${time} WIB · live paused`)}</i>`,
   ].join("\n");
   const go = (next: Partial<StatusView>, toPage = 0): string => `${scope}:status:${toPage}:${encode({ ...view, live: true, ...next })}`;
-  const chip = (filter: Filter, label: string): InlineButton => ({ text: view.filter === filter ? `• ${label}` : label, callback_data: go({ filter }), ...(view.filter === filter ? { style: "primary" as const } : {}) });
+  const tab = (filter: Filter, label: string): InlineButton => ({ text: view.filter === filter ? `◉ ${label}` : label, callback_data: go({ filter }) });
   const nav: InlineButton[] = [];
-  if (current > 0) nav.push({ text: "◀️", callback_data: go({}, current - 1) });
-  if (pages > 1) nav.push({ text: `${current + 1}/${pages}`, callback_data: go({}, current) });
-  if (current < pages - 1) nav.push({ text: "▶️", callback_data: go({}, current + 1) });
-  const nextSort = SORTS[(SORTS.indexOf(view.sort) + 1) % SORTS.length] ?? "s";
+  if (current > 0) nav.push({ text: "‹", callback_data: go({}, current - 1) });
+  if (pages > 1) nav.push({ text: `${current + 1} / ${pages}`, callback_data: go({}, current) });
+  if (current < pages - 1) nav.push({ text: "›", callback_data: go({}, current + 1) });
   const keyboard: Keyboard = [
-    [chip("a", t(`✨ Aktif ${all.length - count("unknown")}`, `✨ Active ${all.length - count("unknown")}`)), chip("g", `🟢 ${count("good")}`), chip("w", `🟡 ${count("slow")}`), chip("d", `🔴 ${count("dead")}`)],
-    [chip("n", t(`📋 Semua ${all.length}`, `📋 All ${all.length}`)), { text: `↕️ ${t(SORT_LABEL[view.sort][0], SORT_LABEL[view.sort][1])}`, callback_data: go({ sort: nextSort }, current) }],
+    [tab("a", t(`Live ${live24}`, `Live ${live24}`)), tab("g", `✅ ${count("good")}`), tab("w", `⚠️ ${count("slow")}`), tab("d", `⛔ ${count("dead")}`), tab("i", `💤 ${count("unknown")}`)],
     ...(nav.length === 0 ? [] : [nav]),
-    [live ? { text: t("⏹ Hentikan", "⏹ Stop"), callback_data: `${scope}:status:${current}:${encode({ ...view, live: false })}`, style: "danger" } : { text: t("🛰 Pantau live", "🛰 Watch live"), callback_data: go({}, current), style: "success" }, { text: t("🔄 Muat ulang", "🔄 Refresh"), callback_data: go({}, current) }],
+    [
+      { text: view.sort === "z" ? "🔤 A–Z" : t("⚡ Tercepat", "⚡ Fastest"), callback_data: go({ sort: view.sort === "z" ? "s" : "z" }, current) },
+      { text: t("↻ Refresh", "↻ Refresh"), callback_data: go({}, current) },
+      live ? { text: "⏸ Pause", callback_data: `${scope}:status:${current}:${encode({ ...view, live: false })}` } : { text: "▶️ Live", callback_data: go({}, current) },
+    ],
     detail
-      ? [{ text: "🛰 Live monitor", callback_data: "a:live", style: "primary" }, { text: "🛠 Panel", callback_data: "a:home" }]
-      : [{ text: t("📊 Pemakaian live", "📊 Live usage"), callback_data: "u:live", style: "primary" }, { text: t("🧠 ID model", "🧠 Model IDs"), callback_data: "s:models" }],
-    ...(detail ? [] : [[{ text: t("🏠 Menu utama", "🏠 Main menu"), callback_data: "m:home" }]]),
+      ? [{ text: "🛰 Live monitor", callback_data: "a:live" }, { text: "🛠 Panel", callback_data: "a:home" }]
+      : [{ text: t("📊 Pemakaian", "📊 Usage"), callback_data: "u:live" }, { text: t("🏠 Menu", "🏠 Menu"), callback_data: "m:home" }],
   ];
   return { text, keyboard };
 }
