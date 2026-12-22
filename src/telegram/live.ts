@@ -1,7 +1,7 @@
 import type { Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
 import { editScreen, show, showTracked, type BotDeps, type Target } from "./context.js";
-import { bar, DIV, E, esc } from "./format.js";
+import { bar, DIV, E, esc, namedModels } from "./format.js";
 import { getInFlightCount } from "../runtime/in-flight.js";
 import { seconds } from "./model-status.js";
 import { busiestUsers, usageTotals } from "./usage-live.js";
@@ -116,7 +116,7 @@ async function monitorFrame(deps: BotDeps, frame: number, live: boolean): Promis
   ]);
   const totals = usageTotals(samples);
   const users = await busiestUsers(deps, samples);
-  const active = models.rows.filter((row) => row.requests > 0).sort((left, right) => right.requests - left.requests).slice(0, 8);
+  const active = namedModels(models.rows).filter((row) => row.requests > 0).sort((left, right) => right.requests - left.requests).slice(0, 8);
   const max = active[0]?.requests ?? 1;
   const perSec = (recent.requests / 15).toFixed(recent.requests >= 15 ? 0 : 1);
   const ratio = recent.requests === 0 ? null : (recent.requests - recent.errors) / recent.requests;

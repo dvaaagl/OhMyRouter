@@ -2,7 +2,7 @@ import type { InlineButton, Keyboard } from "./client.js";
 import { adminIds, isPublicUrl, notifyAdmins, send, sendPhotoScreen, show, showRich, toast, trackScreen, type BotDeps, type Target } from "./context.js";
 import { L, langOf, t } from "./i18n.js";
 import { fallbackRows, richSections, type RichButton, type RichSection } from "./rich.js";
-import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, perDay, requestLimitsLine, tokens } from "./format.js";
+import { applyDiscount, bar, dateTime, daysLeft, DIV, E, esc, idr, namedModels, perDay, requestLimitsLine, tokens } from "./format.js";
 import { fulfilOrder, keyDeliveryButtons, keyDeliveryText } from "./orders.js";
 import { renderOnce, startAutoRefresh, stopLive, type Frame } from "./live.js";
 import type { BotUser, OwnedKey, PromoRejection, StoreOrder, StorePackage } from "./store.js";
@@ -586,7 +586,7 @@ async function testKey(deps: BotDeps, target: Target, key: OwnedKey): Promise<vo
 
 async function showTopModels(deps: BotDeps, target: Target): Promise<void> {
   const breakdown = await deps.telemetry.getBreakdown({ from: new Date(Date.now() - 30 * 86_400_000).toISOString() }, "model").catch(() => ({ rows: [] as Array<{ name: string; requests: number; total: number }> }));
-  const rows = [...breakdown.rows].sort((left, right) => right.requests - left.requests).slice(0, 10);
+  const rows = [...namedModels(breakdown.rows)].sort((left, right) => right.requests - left.requests).slice(0, 10);
   const body = rows.length === 0
     ? `<i>${t("Belum ada data pemakaian.", "No usage data yet.")}</i>`
     : rows.map((row, index) => `${["🥇", "🥈", "🥉"][index] ?? `${index + 1}.`} <code>${esc(row.name)}</code>\n   ${E.bolt} ${row.requests.toLocaleString(t("id-ID", "en-US"))} req · ${tokens(row.total)} token`).join("\n");

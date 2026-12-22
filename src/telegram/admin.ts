@@ -2,7 +2,7 @@ import type { InlineButton, Keyboard } from "./client.js";
 import { TelegramApiError } from "./client.js";
 import { adminIds, send, sendInLang, sendPhotoScreen, show, toast, trackScreen, type BotDeps, type Target } from "./context.js";
 import { t } from "./i18n.js";
-import { bar, dateTime, DIV, E, esc, idr, parseIdr, requestLimitsLine, tokens } from "./format.js";
+import { bar, dateTime, DIV, E, esc, idr, namedModels, parseIdr, requestLimitsLine, tokens } from "./format.js";
 import type { TelegramMessage } from "./buyer.js";
 import { handleGrowthAdminCallback, handleGrowthAdminState } from "./admin-growth.js";
 import { approveOrder, rejectOrder } from "./growth.js";
@@ -93,9 +93,10 @@ async function topModelsBoard(deps: BotDeps, key: string): Promise<Frame> {
   const selKey = TM_WINDOWS[key] ? key : "1";
   const win = TM_WINDOWS[selKey] ?? TM_DEFAULT;
   const breakdown = await deps.telemetry.getBreakdown({ from: new Date(Date.now() - win.days * 86_400_000).toISOString() }, "model");
-  const rows = [...breakdown.rows].sort((left, right) => right.requests - left.requests).slice(0, 10);
-  const totReq = breakdown.rows.reduce((sum, row) => sum + row.requests, 0);
-  const totTok = breakdown.rows.reduce((sum, row) => sum + row.total, 0);
+  const named = namedModels(breakdown.rows);
+  const rows = [...named].sort((left, right) => right.requests - left.requests).slice(0, 10);
+  const totReq = named.reduce((sum, row) => sum + row.requests, 0);
+  const totTok = named.reduce((sum, row) => sum + row.total, 0);
   const header = " #  Model                       Requests          Tokens";
   const line = "──────────────────────────────────────────────────────────";
   const table = rows.length === 0
@@ -130,7 +131,7 @@ async function trafficFrame(deps: BotDeps, frame: number, live: boolean): Promis
   const from = new Date(Date.now() - 5 * 60_000).toISOString();
   const hour = new Date(Date.now() - 3_600_000).toISOString();
   const [recent, lastHour, models] = await Promise.all([deps.telemetry.getUsageSummary({ from }), deps.telemetry.getUsageSummary({ from: hour }), deps.telemetry.getBreakdown({ from: hour }, "model")]);
-  const top = [...models.rows].sort((left, right) => right.requests - left.requests).slice(0, 5);
+  const top = [...namedModels(models.rows)].sort((left, right) => right.requests - left.requests).slice(0, 5);
   const ratio = recent.requests === 0 ? null : (recent.requests - recent.errors) / recent.requests;
   const spin = live ? SPIN[frame % SPIN.length] ?? "⠋" : "⏸";
   const text = `${E.chartUp} <b>Trafik</b> ${spin}\n\n<b>${E.clock} 5 menit</b>\nRequest ${recent.requests} · error ${recent.errors}\n${ratio === null ? "Belum ada request" : `${bar(ratio)} ${Math.round(ratio * 100)}% sukses`}\nRata-rata ${Math.round(recent.avgDurationMs)} ms · p95 ${Math.round(recent.p95DurationMs)} ms\n${DIV}\n<b>${E.calendar} 1 jam</b>\nRequest ${lastHour.requests} · error ${lastHour.errors} · token ${tokens(lastHour.totalTokens)}\n${DIV}\n<b>${E.brain} Model teratas (1 jam)</b>\n${top.length === 0 ? "-" : top.map((row) => `<code>${esc(row.name)}</code> · ${row.requests} req · ${row.errors} err`).join("\n")}`;

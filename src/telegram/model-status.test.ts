@@ -122,3 +122,8 @@ test("the board shows the success bar, counts and filter buttons", async () => {
   expect(html).toContain('data="s:status:0:as"');
   expect(html).toContain('data="s:status:0:dz"');
 });
+
+test("model rankings skip requests that never reached a model", async () => {
+  const { namedModels } = await import("./format.js");
+  expect(namedModels([{ name: "a", requests: 3 }, { name: "", requests: 984 }, { name: "  ", requests: 1 }, { name: null, requests: 2 }]).map((row) => row.name)).toEqual(["a"]);
+});

@@ -5,7 +5,7 @@ import { BUYER_COMMANDS, L, langOf, PROFILE, t, withLang, type Lang } from "./i1
 import { plainLabel, withButtonIcons } from "./button-icons.js";
 import { TelegramApiError, createTelegramClient, type TelegramClient } from "./client.js";
 import { adminIds, dropMessage, isAdmin, isPublicUrl, notifyAdmins, send, sendInLang, toast, type BotDeps, type BotKeyPort, type Target } from "./context.js";
-import { dateTime, esc } from "./format.js";
+import { dateTime, esc, namedModels } from "./format.js";
 import { handlePaymentWebhook, type WebhookResult } from "./orders.js";
 import { createHttpPaymentGateway, type PaymentGateway } from "./payments.js";
 import { handleSaweriaWebhook, saweriaConfigFrom } from "./saweria.js";
@@ -402,7 +402,7 @@ export async function sendDailyReport(deps: BotDeps, now = new Date()): Promise<
       requests: usage.requests,
       errors: usage.errors,
       avgDurationMs: usage.avgDurationMs,
-      topModels: [...models.rows].sort((left, right) => right.requests - left.requests),
+      topModels: [...namedModels(models.rows)].sort((left, right) => right.requests - left.requests),
       activeKeys: stats.activeKeys,
       expiringSoon: expiring.length,
       pendingReview: stats.pendingReview,

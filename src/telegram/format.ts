@@ -95,6 +95,17 @@ export function applyDiscount(price: number, percent: number): { readonly discou
 }
 
 /** A light divider for separating sections inside a message body. */
+/**
+ * Drops breakdown rows without a model name: requests rejected before a model was
+ * chosen (bad key, limits) are not usage of any model and would rank as a blank row.
+ *
+ * @param rows Breakdown rows by model.
+ * @returns Rows that name a model.
+ */
+export function namedModels<T extends { readonly name: string | null }>(rows: readonly T[]): T[] {
+  return rows.filter((row) => typeof row.name === "string" && row.name.trim() !== "");
+}
+
 export const DIV = "━━━━━━━━━━━━━━━";
 
 /**
