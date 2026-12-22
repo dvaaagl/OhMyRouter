@@ -72,13 +72,19 @@ export function registerCustomersRoutes(app: Elysia, deps: ConsoleDependencies):
   router.get("/console/api/provider-switch", async () => (providerSwitch === undefined ? unavailable() : jsonResponse(await providerSwitch.get())));
   router.put("/console/api/provider-switch", async ({ body }) => (providerSwitch === undefined ? unavailable() : toResponse(await providerSwitch.set(body))));
   const routing = deps.pool === undefined ? null : providerRoutingFor(deps.pool);
-  router.get("/console/api/routing/settings", () => (routing === null ? unavailable() : jsonResponse({ roundRobinAll: routing.roundRobinAll })));
+  const routingState = (store: NonNullable<typeof routing>) => ({ roundRobinAll: store.roundRobinAll, stickyAll: store.stickyAll, mode: store.mode, stickyKeys: store.stickyKeys() });
+  router.get("/console/api/routing/settings", () => (routing === null ? unavailable() : jsonResponse(routingState(routing))));
   router.put("/console/api/routing/settings", async ({ body }) => {
     if (routing === null) return unavailable();
-    const enabled = (body as { roundRobinAll?: unknown } | null)?.roundRobinAll;
-    if (typeof enabled !== "boolean") return errorResponse(400, "invalid_request", "roundRobinAll must be true or false");
-    await routing.setRoundRobinAll(enabled);
-    return jsonResponse({ roundRobinAll: enabled });
+    const input = (body ?? {}) as { roundRobinAll?: unknown; mode?: unknown };
+    if (input.mode !== undefined) {
+      if (input.mode !== "priority" && input.mode !== "round-robin" && input.mode !== "sticky") return errorResponse(400, "invalid_request", "mode must be priority, round-robin or sticky");
+      await routing.setMode(input.mode);
+      return jsonResponse(routingState(routing));
+    }
+    if (typeof input.roundRobinAll !== "boolean") return errorResponse(400, "invalid_request", "roundRobinAll must be true or false");
+    await routing.setRoundRobinAll(input.roundRobinAll);
+    return jsonResponse(routingState(routing));
   });
   router.get("/console/api/reseller-notice", async () => (service === undefined ? unavailable() : jsonResponse(await service.getNotice())));
   router.put("/console/api/reseller-notice", async ({ body }) => (service === undefined ? unavailable() : toResponse(await service.saveNotice(body))));

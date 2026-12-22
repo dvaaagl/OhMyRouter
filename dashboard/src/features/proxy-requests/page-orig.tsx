@@ -29,6 +29,22 @@ import { cn } from "../../lib/cn";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
+type RotationMode = "priority" | "round-robin" | "sticky";
+
+interface RoutingSettings {
+  readonly roundRobinAll: boolean;
+  readonly stickyAll?: boolean;
+  readonly mode?: RotationMode;
+  readonly stickyKeys?: Record<string, string>;
+}
+
+/** Global key rotation choices, in the order shown. */
+const ROTATION_MODES: ReadonlyArray<{ readonly value: RotationMode; readonly label: string; readonly detail: string; readonly toast: string }> = [
+  { value: "priority", label: "Priority", detail: "Priority: every request starts from the first key; a provider below can still pick its own strategy.", toast: "Priority: keys are used in order" },
+  { value: "round-robin", label: "Round-robin", detail: "Round-robin: each request starts from the next key, for every provider.", toast: "Round-robin is on for all providers" },
+  { value: "sticky", label: "Sticky round-robin", detail: "Sticky round-robin: every request stays on one key until it runs out (rate limit, quota, errors), then moves to the next key and stays there, wrapping after the last key.", toast: "Sticky round-robin is on for all providers" },
+];
+
 interface ProviderRoutingSummary {
   id: string;
   name: string;
@@ -41,7 +57,7 @@ interface ProviderRoutingSummary {
   accountCount?: number;
   configured?: boolean;
   capabilityCounts?: { chat: number; media: number; websearch: number };
-  routing?: { strategy: "priority" | "round-robin"; stickyLimit: number; useStickyLimit?: boolean };
+  routing?: { strategy: "priority" | "round-robin"; stickyLimit: number; useStickyLimit?: boolean; sticky?: boolean };
 }
 
 interface ProxyRecord {
@@ -572,17 +588,18 @@ function RoutingAndExceptionsSection() {
   });
 
   const routingMutation = useMutation({
-    mutationFn: ({ id, config }: { id: string; config: { strategy?: string; stickyLimit?: number; useStickyLimit?: boolean } }) => apiPatch<{ ok: boolean }>(`/providers/${id}`, { routing: config }),
+    mutationFn: ({ id, config }: { id: string; config: { strategy?: string; stickyLimit?: number; useStickyLimit?: boolean; sticky?: boolean } }) => apiPatch<{ ok: boolean }>(`/providers/${id}`, { routing: config }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.providers.all }),
     onError: (err) => toast.error(errorMessage(err)),
   });
 
-  const { data: routingSettings } = useQuery({ queryKey: ["routing-settings"], queryFn: () => apiGet<{ roundRobinAll: boolean }>("/routing/settings") });
-  const roundRobinAll = routingSettings?.roundRobinAll ?? true;
+  const { data: routingSettings } = useQuery({ queryKey: ["routing-settings"], queryFn: () => apiGet<RoutingSettings>("/routing/settings") });
+  const rotationMode: RotationMode = routingSettings?.mode ?? (routingSettings?.roundRobinAll === false ? "priority" : "round-robin");
+  const roundRobinAll = rotationMode !== "priority";
   const roundRobinToggle = useMutation({
-    mutationFn: (enabled: boolean) => api<{ roundRobinAll: boolean }>("/routing/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ roundRobinAll: enabled }) }),
+    mutationFn: (mode: RotationMode) => api<RoutingSettings>("/routing/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) }),
     onSuccess: (result) => {
-      toast.success(result.roundRobinAll ? "Round-robin is on for all providers" : "Round-robin is off: keys are used in order");
+      toast.success(ROTATION_MODES.find((option) => option.value === result.mode)?.toast ?? "Routing updated");
       void qc.invalidateQueries({ queryKey: ["routing-settings"] });
       void qc.invalidateQueries({ queryKey: qk.providers.all });
     },
@@ -642,13 +659,29 @@ function RoutingAndExceptionsSection() {
     <Card className="space-y-3">
       <CardHeader title="Routing Strategy" icon={Route} sub="Account rotation strategy, sticky limits, and proxy-pool exceptions per provider">
       </CardHeader>
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--inner-border)] bg-[var(--hover)] px-3.5 py-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--inner-border)] bg-[var(--hover)] px-3.5 py-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
-          <div className="text-xs font-semibold">Round-robin all keys</div>
-          <div className="mt-0.5 text-[11px] text-[var(--text-3)]">{roundRobinAll ? "On: each request starts from the next key, for every provider." : "Off: each request starts from the first key, unless a provider below is set to round-robin."}</div>
-          <div className="mt-1 text-[10px] text-[var(--text-3)]">In both modes, a key that is out of balance, rate limited, or rejected is skipped for the next key in order.</div>
+          <div className="text-xs font-semibold">Key rotation for all providers</div>
+          <div className="mt-0.5 text-[11px] text-[var(--text-3)]">{ROTATION_MODES.find((option) => option.value === rotationMode)?.detail}</div>
+          <div className="mt-1 text-[10px] text-[var(--text-3)]">In every mode, a key that is out of balance, rate limited, or rejected is skipped for the next key in order.</div>
         </div>
-        <Switch checked={roundRobinAll} disabled={roundRobinToggle.isPending || routingSettings === undefined} onChange={(next) => roundRobinToggle.mutate(next)} label="Round-robin all keys" />
+        <div role="radiogroup" aria-label="Key rotation for all providers" className="flex shrink-0 rounded-[var(--radius-control)] border border-[var(--inner-border)] bg-[var(--surface-1)] p-0.5">
+          {ROTATION_MODES.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={rotationMode === option.value}
+              disabled={roundRobinToggle.isPending || routingSettings === undefined}
+              onClick={() => { if (rotationMode !== option.value) roundRobinToggle.mutate(option.value); }}
+              className={rotationMode === option.value
+                ? "rounded-[calc(var(--radius-control)-2px)] bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-foreground,#fff)]"
+                : "rounded-[calc(var(--radius-control)-2px)] px-3 py-1.5 text-[11px] text-[var(--text-2)] hover:text-[var(--text-1)] disabled:opacity-50"}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="flex flex-col gap-2 rounded-xl border border-[var(--inner-border)] bg-[var(--hover)] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
@@ -707,10 +740,10 @@ function RoutingAndExceptionsSection() {
                           <Select
                             ariaLabel={`${provider.name} strategy`}
                             className="w-40"
-                            value={routing.strategy}
+                            value={rotationMode !== "priority" ? rotationMode : routing.sticky === true ? "sticky" : routing.strategy}
                             disabled={roundRobinAll}
-                            onChange={(v) => routingMutation.mutate({ id: provider.id, config: { strategy: v } })}
-                            options={[{ value: "priority", label: "Priority (failover)" }, { value: "round-robin", label: "Round-robin" }]}
+                            onChange={(v) => routingMutation.mutate({ id: provider.id, config: v === "sticky" ? { sticky: true } : { strategy: v, sticky: false } })}
+                            options={[{ value: "priority", label: "Priority (failover)" }, { value: "round-robin", label: "Round-robin" }, { value: "sticky", label: "Sticky round-robin" }]}
                           />
                         ) : (
                           <span className="rounded-lg border border-[var(--inner-border)] px-2.5 py-2 text-[10px]">No accounts</span>

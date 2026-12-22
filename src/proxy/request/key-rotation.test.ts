@@ -128,7 +128,79 @@ describe("provider routing store", () => {
   });
 
   test("drops malformed stored values", () => {
-    expect(parseStoredRouting({ providers: { p: { strategy: "x", stickyLimit: 0 } } })).toEqual({ roundRobinAll: true, providers: { p: {} } });
+    expect(parseStoredRouting({ providers: { p: { strategy: "x", stickyLimit: 0, sticky: "yes" } } })).toEqual({ roundRobinAll: true, stickyAll: false, providers: { p: {} } });
+  });
+});
+
+describe("sticky round-robin", () => {
+  const storeWith = (routing: unknown) => {
+    const writes: string[] = [];
+    const pool = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (strings.join("").includes("UPDATE settings")) writes.push(String(values[0]));
+      return [{ settings_json: { routing } }];
+    }) as never;
+    return { store: new ProviderRoutingStore(pool), writes };
+  };
+  const keys = (...ids: string[]) => ids.map((accountId) => ({ accountId }));
+  const order = (store: ProviderRoutingStore, ...ids: string[]) => store.orderAccounts("p", keys(...ids)).map((key) => key.accountId);
+
+  test("stays on one key until it is used up, then stays on the next one", async () => {
+    const { store } = storeWith({ stickyAll: true });
+    await store.load();
+    expect(order(store, "a", "b", "c")).toEqual(["a", "b", "c"]);
+    expect(order(store, "a", "b", "c")).toEqual(["a", "b", "c"]);
+    // a is rate limited or cooling down, so it is not offered: b takes over.
+    expect(order(store, "b", "c")).toEqual(["b", "c"]);
+    // a is back, but b keeps the traffic until b runs out too.
+    expect(order(store, "a", "b", "c")).toEqual(["b", "c", "a"]);
+    expect(order(store, "a", "c")).toEqual(["c", "a"]);
+    expect(order(store, "a", "b", "c")).toEqual(["c", "a", "b"]);
+    // After the last key it wraps around to the first.
+    expect(order(store, "a", "b")).toEqual(["a", "b"]);
+    expect(store.stickyKeys()).toEqual({ p: "a" });
+  });
+
+  test("the global mode switch saves, and sticky reports plain key order to callers", async () => {
+    const { store, writes } = storeWith({ roundRobinAll: true });
+    await store.load();
+    expect(store.mode).toBe("round-robin");
+    await store.setMode("sticky");
+    expect(store.mode).toBe("sticky");
+    expect(store.get("any")).toMatchObject({ sticky: true, strategy: "priority" });
+    expect(JSON.parse(writes.at(-1) as string)).toMatchObject({ stickyAll: true, roundRobinAll: false });
+    await store.setRoundRobinAll(true);
+    expect(store.mode).toBe("round-robin");
+    expect(store.get("any").sticky).toBe(false);
+    await store.setMode("priority");
+    expect(store.get("any")).toMatchObject({ sticky: false, strategy: "priority" });
+  });
+
+  test("one provider can opt in when the global mode is priority", async () => {
+    const { store } = storeWith({ roundRobinAll: false, providers: { p: { sticky: true } } });
+    await store.load();
+    expect(store.get("p").sticky).toBe(true);
+    expect(store.get("other").sticky).toBe(false);
+    expect(order(store, "a", "b")).toEqual(["a", "b"]);
+    expect(order(store, "b")).toEqual(["b"]);
+    expect(order(store, "a", "b")).toEqual(["b", "a"]);
+  });
+
+  test("a stored sticky flag beats a stored round-robin flag", () => {
+    expect(parseStoredRouting({ roundRobinAll: true, stickyAll: true })).toMatchObject({ roundRobinAll: false, stickyAll: true });
+  });
+
+  test("route plans put the sticky key first and keep the others as failover", async () => {
+    const { store } = storeWith({ stickyAll: true });
+    await store.load();
+    const plan = (healthy: readonly string[]) => createRoutePlan({
+      requestedModel: "stub/m",
+      affinityKey: { namespace: "api_key", value: "customer" },
+      orderAccounts: (provider, list) => store.orderAccounts(provider, list),
+      snapshot: { revision: 1, createdAt: "", aliases: new Map(), combos: new Map(), providerPrefixes: new Map([["stub", "stub"]]), proxies: [], accounts: ["key1", "key2", "key3"].map((accountId) => ({ ...account(accountId), healthy: healthy.includes(accountId) })), models: [{ providerId: "stub", modelId: "m", enabled: true, displayName: "M", caps: model.capabilities, contextWindowTokens: null, protocol: "openai", credentialKinds: ["api_key"] }] },
+    } as never).candidates.map((candidate) => candidate.accountId);
+    expect(plan(["key1", "key2", "key3"])).toEqual(["key1", "key2", "key3"]);
+    expect(plan(["key2", "key3"])).toEqual(["key2", "key3"]);
+    expect(plan(["key1", "key2", "key3"])).toEqual(["key2", "key3", "key1"]);
   });
 });
 
