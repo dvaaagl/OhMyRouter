@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
 
 import { Badge } from "../../components/ui/badge";
@@ -36,6 +36,31 @@ type PeriodKey = keyof typeof PERIODS;
 const PERIOD_KEYS = Object.keys(PERIODS) as PeriodKey[];
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
+/** Up to two letters for a key's avatar, ignoring a leading @. */
+function initials(label: string): string {
+  const words = label.replace(/^@/, "").split(/[\s._-]+/).filter((word) => word !== "");
+  const letters = words.length > 1 ? `${words[0]?.[0] ?? ""}${words[1]?.[0] ?? ""}` : (words[0] ?? "?").slice(0, 2);
+  return letters.toUpperCase();
+}
+
+/** A stable hue per key so each avatar keeps its color between visits. */
+function hueOf(id: string): number {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash % 360;
+}
+
+/** "3m ago" style age of a last-used time. */
+function lastUsed(value: string): string {
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(" ", "T")}Z`;
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (!Number.isFinite(seconds)) return "—";
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86_400)}d ago`;
+}
+
 /** Shows which API keys use the most, with search and CSV export. */
 export function KeyUsagePage() {
   const query = useQuery({ queryKey: ["key-usage"], queryFn: () => apiGet<{ today: string; items: KeyUsage[] }>("/key-usage"), refetchInterval: 30_000 });
@@ -56,6 +81,7 @@ export function KeyUsagePage() {
     .filter((row) => needle === "" || [row.name, row.keyPrefix, row.plan, row.customer].some((value) => value?.toLowerCase().includes(needle)))
     .sort((left, right) => right[period].tokens - left[period].tokens || right[period].requests - left[period].requests);
   const total = (key: PeriodKey, field: keyof Period): number => all.reduce((sum, row) => sum + row[key][field], 0);
+  const periodTokens = total(period, "tokens");
   const exportCsv = (): void => {
     const header = ["name", "key", "customer", "plan", "active", "today requests", "today tokens", "7d requests", "7d tokens", "30d requests", "30d tokens", "30d input", "30d output", "30d cached", "30d rejected", "last used"];
     downloadBlob(`key-usage-${query.data.today}.csv`, toCsv([header, ...rows.map((row) => [row.name, row.keyPrefix, row.customer ?? "", row.plan ?? "", row.active ? "yes" : "no", ...PERIOD_KEYS.flatMap((key) => [String(row[key].requests), String(row[key].tokens)]), String(row.inputTokens), String(row.outputTokens), String(row.cachedTokens), String(row.rejected), row.lastUsedAt ?? ""])]), "text/csv;charset=utf-8");
@@ -83,19 +109,35 @@ export function KeyUsagePage() {
       </Card>
       {rows.length === 0 ? <StatePanel kind="empty" title="No matching keys" description={all.length === 0 ? "Create an API key to see its usage here." : "Try a different search."} /> : (
         <Card>
-          <ul className="divide-y divide-white/5">
-            {rows.map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                <span className="min-w-0">
-                  <span className="break-words font-semibold">{row.customer ?? row.name}</span>{!row.active && <> <Badge tone="default">Off</Badge></>}
-                  <span className="block break-words text-xs text-[var(--text-2)]">{row.keyPrefix}…{row.plan === null ? "" : ` · ${row.plan}`}{row.rejected > 0 ? ` · ${row.rejected} rejected in 30 days` : ""}</span>
-                </span>
-                <span className="shrink-0 text-right tabular-nums">
-                  <span className="block font-semibold">{compact.format(row[period].tokens)} tokens</span>
-                  <span className="block text-xs text-[var(--text-2)]">{compact.format(row[period].requests)} requests</span>
-                </span>
-              </li>
-            ))}
+          <ul className="ku-list">
+            {rows.map((row, index) => {
+              const label = row.customer ?? row.name;
+              const tokens = row[period].tokens;
+              const share = periodTokens > 0 ? tokens / periodTokens : 0;
+              return (
+                <li key={row.id} className={`ku-row${row.active ? "" : " is-off"}${tokens === 0 ? " is-idle" : ""}`}>
+                  <span className="ku-rank tabular-nums">{index + 1}</span>
+                  <span className="ku-avatar" style={{ "--hue": `${hueOf(row.id)}` } as CSSProperties} aria-hidden={true}>{initials(label)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-semibold">{label}</span>
+                      {!row.active && <Badge tone="default">Off</Badge>}
+                      {row.plan !== null && <span className="ku-plan">{row.plan}</span>}
+                    </span>
+                    <span className="block truncate text-xs text-[var(--text-2)]">
+                      <span className="font-mono">{row.keyPrefix}…</span>
+                      {row.lastUsedAt !== null ? ` · used ${lastUsed(row.lastUsedAt)}` : " · never used"}
+                      {row.rejected > 0 ? <span className="text-[var(--red)]"> · {row.rejected} rejected in 30 days</span> : null}
+                    </span>
+                    <span className="ku-share" aria-hidden={true}><i style={{ width: `${tokens > 0 ? Math.max(1.5, share * 100) : 0}%` }} /></span>
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    <span className="block font-semibold">{compact.format(tokens)} <span className="text-xs font-medium text-[var(--text-3)]">tokens</span></span>
+                    <span className="block text-xs text-[var(--text-2)]">{compact.format(row[period].requests)} req · {(share * 100).toFixed(share < 0.1 ? 1 : 0)}%</span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       )}

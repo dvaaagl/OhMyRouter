@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { List, Pause, RefreshCw, Waves, X } from "lucide-react";
+import { Activity, AlertTriangle, Coins, DatabaseZap, List, Pause, RefreshCw, Send, Waves, X, type LucideIcon } from "lucide-react";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 
 import { Card } from "../../components/ui/card";
@@ -338,14 +338,27 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
 
   const wires = (side: Side, bands: readonly Band[]) => (
     <svg className="tm-wires" viewBox={`0 0 100 ${stageH}`} preserveAspectRatio="none" style={{ height: stageH }} aria-hidden={true}>
+      <defs>
+        {bands.map((band) => {
+          const failing = band.requests > 0 && band.errors / band.requests >= 0.2;
+          const outer = failing ? "var(--red)" : band.color;
+          return (
+            <linearGradient key={band.id} id={`tm-grad-${side}-${band.id}`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+              <stop offset="0%" style={{ stopColor: side === "key" ? outer : "var(--accent)" }} />
+              <stop offset="100%" style={{ stopColor: side === "key" ? "var(--accent)" : outer }} />
+            </linearGradient>
+          );
+        })}
+      </defs>
       {bands.map((band, index) => {
         const rowAt = rowY(index, bands.length, stageH);
         const portAt = portY(index, bands.length, stageH);
         const d = side === "key" ? curve(rowAt, portAt) : curve(portAt, rowAt);
         const errRate = band.requests > 0 ? band.errors / band.requests : 0;
-        const width = band.requests > 0 ? 1.25 + band.share * 9 : 1;
+        const width = band.requests > 0 ? 2 + band.share * 16 : 1;
         return (
-          <g key={band.id} className={cn("tm-wire", `is-${band.state}`, errRate >= 0.2 && "is-failing", !lit(side, band) && "is-dim", focus !== null && lit(side, band) && "is-lit")} style={{ "--node": errRate >= 0.2 ? "var(--red)" : band.color } as CSSProperties}>
+          <g key={band.id} className={cn("tm-wire", `is-${band.state}`, errRate >= 0.2 && "is-failing", !lit(side, band) && "is-dim", focus !== null && lit(side, band) && "is-lit")} style={{ "--node": errRate >= 0.2 ? "var(--red)" : band.color, "--grad": `url(#tm-grad-${side}-${band.id})` } as CSSProperties}>
+            {band.state === "live" && <path d={d} className="tm-wire-glow" style={{ strokeWidth: width + 8 }} />}
             <path d={d} className="tm-wire-base" style={{ strokeWidth: width }} />
             {band.state !== "idle" && band.requests > 0 && <path d={d} pathLength={100} className="tm-wire-packet" style={{ strokeWidth: Math.max(2, width), animationDuration: `${speed(band.state)}s`, animationDirection: "normal" }} />}
           </g>
@@ -357,17 +370,24 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
   return (
     <div className="space-y-4">
       <Card className="tm-strip">
-        {[
-          { label: "Requests", value: tRequests === undefined ? "…" : whole.format(Math.round(tRequests)), sub: `in ${window_}` },
-          { label: "Tokens", value: tTokens === undefined ? "…" : compact.format(tTokens), sub: totals === undefined ? "" : `${compact.format(totals.inputTokens)} in · ${compact.format(totals.outputTokens)} out` },
-          { label: "Cache hit", value: totals !== undefined && totals.inputTokens > 0 ? `${((totals.cachedTokens / totals.inputTokens) * 100).toFixed(1)}%` : "—", sub: totals === undefined ? "" : `${compact.format(totals.cachedTokens)} cached` },
-          { label: "Errors", value: totals === undefined ? "…" : `${errorRate.toFixed(1)}%`, sub: totals === undefined ? "" : `${whole.format(totals.errors)} failed`, tone: errorRate > 10 ? "bad" : undefined },
-          { label: "In flight", value: whole.format(Math.round(tLive ?? 0)), sub: live.connectionStatus === "connected" ? "live stream" : live.connectionStatus, tone: live.inFlight > 0 ? "live" : undefined },
-        ].map((stat) => (
-          <div key={stat.label} className="tm-strip-cell">
-            <span className="tm-strip-label">{stat.label}</span>
+        {([
+          { label: "Requests", icon: Send, value: tRequests === undefined ? "…" : whole.format(Math.round(tRequests)), sub: `in ${window_}`, spark: true },
+          { label: "Tokens", icon: Coins, value: tTokens === undefined ? "…" : compact.format(tTokens), sub: totals === undefined ? "" : `${compact.format(totals.inputTokens)} in · ${compact.format(totals.outputTokens)} out`, ratio: totals !== undefined && totals.totalTokens > 0 ? totals.inputTokens / totals.totalTokens : undefined },
+          { label: "Cache hit", icon: DatabaseZap, value: totals !== undefined && totals.inputTokens > 0 ? `${((totals.cachedTokens / totals.inputTokens) * 100).toFixed(1)}%` : "—", sub: totals === undefined ? "" : `${compact.format(totals.cachedTokens)} cached`, ratio: totals !== undefined && totals.inputTokens > 0 ? totals.cachedTokens / totals.inputTokens : undefined },
+          { label: "Errors", icon: AlertTriangle, value: totals === undefined ? "…" : `${errorRate.toFixed(1)}%`, sub: totals === undefined ? "" : `${whole.format(totals.errors)} failed`, tone: errorRate > 10 ? "bad" : errorRate > 3 ? "warn" : "ok", ratio: totals === undefined ? undefined : Math.min(1, errorRate / 100) },
+          { label: "In flight", icon: Activity, value: whole.format(Math.round(tLive ?? 0)), sub: live.connectionStatus === "connected" ? "live stream" : live.connectionStatus === "connecting" ? "connecting…" : "last known · reconnecting", tone: live.inFlight > 0 ? "live" : undefined },
+        ] satisfies ReadonlyArray<{ label: string; icon: LucideIcon; value: string; sub: string; tone?: string; spark?: boolean; ratio?: number }>).map((stat) => (
+          <div key={stat.label} className={cn("tm-strip-cell", stat.tone !== undefined && `is-${stat.tone}`)}>
+            <span className="tm-strip-label"><span className="tm-strip-icon"><stat.icon size={12} aria-hidden={true} /></span>{stat.label}</span>
             <span className={cn("tm-strip-value", stat.tone === "bad" && "tm-bad", stat.tone === "live" && "tm-live-text")}>{stat.value}</span>
             <span className="tm-strip-sub">{stat.sub}</span>
+            {stat.spark === true ? (
+              <svg className="tm-strip-spark" viewBox={`0 0 ${Math.max(1, bins.length - 1)} 20`} preserveAspectRatio="none" aria-hidden={true}>
+                <path d={bins.map((value, index) => `${index === 0 ? "M" : "L"} ${index} ${20 - (value / peak) * 18}`).join(" ")} />
+              </svg>
+            ) : stat.ratio !== undefined ? (
+              <span className="tm-strip-ratio" aria-hidden={true}><i style={{ width: `${Math.max(1, stat.ratio * 100)}%` }} /></span>
+            ) : null}
           </div>
         ))}
       </Card>
@@ -403,6 +423,7 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
               {wires("key", keys)}
               <div className="tm-col" style={{ height: stageH }}>
                 <div className={cn("tm-core", live.inFlight > 0 && "is-on")} style={{ height: CORE_H }}>
+                  {ripples.map((stamp) => <span key={stamp} className="tm-core-ripple" aria-hidden={true} />)}
                   <svg className="tm-core-ring" viewBox="0 0 120 120" aria-hidden={true}>
                     <circle cx="60" cy="60" r="52" className="tm-core-track" />
                     <circle cx="60" cy="60" r="52" className="tm-core-ok" pathLength={100} style={{ strokeDasharray: `${okRate ?? 0} 100` }} />
@@ -499,10 +520,11 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
               const owner = row.apiKeyId !== null ? owners.get(row.apiKeyId)?.label : undefined;
               const input = row.inputTokens ?? 0;
               const age = now - parseTime(row.createdAt);
+              const keyColor = keys.find((band) => row.apiKeyId !== null && band.members.includes(row.apiKeyId))?.color ?? "var(--text-3)";
               return (
-                <li key={row.id} className={cn("tm-feed-row", failed && "is-failed", age < 4000 && "is-new")}>
+                <li key={row.id} className={cn("tm-feed-row", failed && "is-failed", age < 4000 && "is-new")} style={{ "--node": keyColor } as CSSProperties}>
                   <div className="tm-feed-top">
-                    <span className="tm-feed-model">{row.model ?? "unknown model"}</span>
+                    <span className="tm-feed-model"><span className={cn("tm-feed-status", failed && "is-failed")}>{failed ? (row.status ?? "ERR") : (row.status ?? 200)}</span>{row.model ?? "unknown model"}</span>
                     <span className="tm-feed-age">{ago(age)}</span>
                   </div>
                   <div className="tm-feed-top">
