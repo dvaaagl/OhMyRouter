@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { DownloadCloud, Plus, RefreshCw, Tags, X } from "lucide-react";
+import { DownloadCloud, Plus, RefreshCw, Search, Tags, X } from "lucide-react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -9,7 +9,8 @@ import { Input, Label } from "../../components/ui/input";
 import { api, apiGet } from "../../lib/api";
 import { getErrorMessage } from "../../lib/helpers.js";
 import { toast } from "../../lib/toast";
-import { groupByProvider, modelsToLoad, suggestedName, type CatalogModel } from "./catalog";
+import { entryMatches, groupByProvider, modelsToLoad, suggestedName, type CatalogModel } from "./catalog";
+import { FallbackPicker, ModelCombobox } from "./model-combobox";
 
 interface Entry {
   id: string;
@@ -33,9 +34,6 @@ interface RebrandingResponse extends Config {
   readonly catalog: readonly CatalogModel[];
 }
 
-/** Splits "a/b, c/d" into a clean list of up to four models. */
-const parseFallbackList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((item) => item.trim()).filter((item) => item.length > 0))].slice(0, 4);
-
 const blank = (): Entry => ({ id: "", target: "", name: "", contextLength: 0, maxOutput: 0, vision: false });
 
 /** Manages the model names customers see and the real models behind them. */
@@ -43,6 +41,7 @@ export function RebrandingPage() {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, isFetching, refetch } = useQuery({ queryKey: ["rebranding"], queryFn: () => apiGet<RebrandingResponse>("/rebranding"), refetchOnWindowFocus: false });
   const [draft, setDraft] = useState<Config | null>(null);
+  const [find, setFind] = useState("");
   useEffect(() => {
     if (data !== undefined) setDraft({ enabled: data.enabled, brand: data.brand, entries: data.entries });
   }, [data]);
@@ -62,12 +61,13 @@ export function RebrandingPage() {
   const hidden = new Set(data?.hidden ?? []);
   const catalog = data?.catalog ?? [];
   const groups = groupByProvider(catalog);
-  const activeTargets = new Set(catalog.map((model) => model.id));
   const pickTarget = (index: number, target: string): void => {
     const current = draft.entries[index];
     // A name the admin typed is kept; an empty one starts from the model's own name.
-    update(index, { target, ...(current?.id === "" ? { id: suggestedName(target) } : {}) });
+    // A model can not be its own fallback.
+    update(index, { target, fallbacks: (current?.fallbacks ?? []).filter((item) => item !== target), ...(current?.id === "" ? { id: suggestedName(target) } : {}) });
   };
+  const visible = entryMatches(draft.entries, find);
   const loadAll = (): void => {
     const added = modelsToLoad(catalog, draft.entries.filter((entry) => entry.id !== "" || entry.target !== ""));
     if (added.length === 0) {
@@ -104,21 +104,21 @@ export function RebrandingPage() {
               <Button type="button" variant="secondary" size="sm" disabled={catalog.length === 0} onClick={loadAll}><DownloadCloud size={12} /> Load all active models</Button>
             </div>
           </div>
+          {draft.entries.length > 0 && (
+            <label className="flex h-10 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--inner-border)] bg-[var(--hover)] px-3 focus-within:border-[var(--accent)]">
+              <Search size={14} className="shrink-0 text-[var(--text-3)]" aria-hidden="true" />
+              <input type="search" aria-label="Search rebranded models" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--text-3)]" placeholder="Search by customer name, real model or fallback" value={find} onChange={(event) => setFind(event.target.value)} />
+              <span className="shrink-0 text-xs text-[var(--text-3)]">{visible.length === draft.entries.length ? `${draft.entries.length} models` : `${visible.length} of ${draft.entries.length}`}</span>
+            </label>
+          )}
           {draft.entries.length === 0 && <p className="py-4 text-center text-sm text-[var(--text-2)]">No models yet. Load the active models or add one.</p>}
-          {draft.entries.map((entry, index) => (
+          {draft.entries.length > 0 && visible.length === 0 && <p className="py-4 text-center text-sm text-[var(--text-2)]">No rebranded model matches “{find}”.</p>}
+          {visible.map(({ entry, index }) => (
             <div key={index} className="rounded-xl border border-[var(--inner-border)] p-3">
               <div className="grid gap-3 md:grid-cols-2">
                 <div><Label htmlFor={`rebrand-id-${index}`}>Customer model name</Label><Input id={`rebrand-id-${index}`} required value={entry.id} onChange={(event) => update(index, { id: event.target.value })} /></div>
                 <div><Label htmlFor={`rebrand-target-${index}`}>Real model</Label>
-                  <select id={`rebrand-target-${index}`} required className="h-10 w-full rounded-xl border border-[var(--inner-border)] bg-[var(--bg-1)] px-3 text-sm" value={entry.target} onChange={(event) => pickTarget(index, event.target.value)}>
-                    <option value="" disabled>Choose a model</option>
-                    {entry.target !== "" && !activeTargets.has(entry.target) && <option value={entry.target}>{entry.target} (not active)</option>}
-                    {groups.map((group) => (
-                      <optgroup key={group.provider} label={group.provider}>
-                        {group.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
-                      </optgroup>
-                    ))}
-                  </select>
+                  <ModelCombobox id={`rebrand-target-${index}`} value={entry.target} catalog={catalog} onChange={(target) => pickTarget(index, target)} />
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -127,14 +127,7 @@ export function RebrandingPage() {
                 <label className="flex h-10 items-center gap-2 text-sm"><input type="checkbox" checked={entry.vision} onChange={(event) => update(index, { vision: event.target.checked })} /> Vision</label>
                 <div className="min-w-[16rem] flex-1">
                   <Label htmlFor={`rebrand-fallbacks-${index}`}>Fallback models</Label>
-                  <Input
-                    id={`rebrand-fallbacks-${index}`}
-                    key={`${index}:${(entry.fallbacks ?? []).join(",")}`}
-                    list="rebrand-active-models"
-                    placeholder="provider/model, provider/model"
-                    defaultValue={(entry.fallbacks ?? []).join(", ")}
-                    onBlur={(event) => update(index, { fallbacks: parseFallbackList(event.target.value).filter((item) => item !== entry.target) })}
-                  />
+                  <FallbackPicker id={`rebrand-fallbacks-${index}`} values={entry.fallbacks ?? []} catalog={catalog} exclude={entry.target} max={4} onChange={(fallbacks) => update(index, { fallbacks })} />
                 </div>
                 {hidden.has(entry.id) && <Badge tone="warn">Hidden: no active key or model is off</Badge>}
                 <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-label={`Remove ${entry.id || `row ${index + 1}`}`} onClick={() => setDraft({ ...draft, entries: draft.entries.filter((_, i) => i !== index) })}><X size={14} /> Remove</Button>
@@ -142,10 +135,9 @@ export function RebrandingPage() {
             </div>
           ))}
           <div className="flex justify-between gap-2">
-            <Button type="button" variant="secondary" size="sm" onClick={() => setDraft({ ...draft, entries: [...draft.entries, blank()] })}><Plus size={12} /> Add model</Button>
+            <Button type="button" variant="secondary" size="sm" onClick={() => { setFind(""); setDraft({ ...draft, entries: [...draft.entries, blank()] }); }}><Plus size={12} /> Add model</Button>
             <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save settings"}</Button>
           </div>
-          <datalist id="rebrand-active-models">{catalog.map((model) => <option key={model.id} value={model.id} />)}</datalist>
           <p className="text-xs text-[var(--text-3)]">Context and max output are shown in /v1/models and enforced: a bigger request gets a context-length error before the upstream is called. Empty = the real model's value. You can also edit these on the provider's page. Fallback models (up to 4) are tried in order when every key of the real model fails.</p>
         </div>
       </Card>
