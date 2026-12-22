@@ -209,7 +209,7 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
   const byProvider = useQuery({ queryKey: ["traffic", "provider", window_], queryFn: () => apiGet<{ rows: BreakdownRow[] }>(`/usage/by-provider?period=${window_}`), refetchInterval: 15_000 });
   const byKey = useQuery({ queryKey: ["traffic", "key", window_], queryFn: () => apiGet<{ rows: BreakdownRow[] }>(`/usage/by-key?period=${window_}`), refetchInterval: 15_000 });
   const breakdown = useQuery({ queryKey: ["traffic", "table", dimension, window_], queryFn: () => apiGet<{ rows: BreakdownRow[] }>(`/usage/by-${dimension}?period=${window_}`), refetchInterval: 30_000 });
-  const recent = useQuery({ queryKey: ["traffic", "recent"], queryFn: () => apiGet<{ items: RequestRow[] }>("/usage/requests?limit=60&period=24h"), refetchInterval: 3_000 });
+  const recent = useQuery({ queryKey: ["traffic", "recent"], queryFn: () => apiGet<{ items: RequestRow[] }>("/usage/requests?limit=100&period=24h"), refetchInterval: 3_000 });
   const providers = useQuery({ queryKey: ["traffic", "providers"], queryFn: () => apiGet<{ items: ProviderInfo[] }>("/providers"), staleTime: 300_000 });
 
   const providerName = useMemo(() => {
@@ -524,7 +524,7 @@ export function TrafficMap({ owners }: { readonly owners: ReadonlyMap<string, Ke
               return (
                 <li key={row.id} className={cn("tm-feed-row", failed && "is-failed", age < 4000 && "is-new")} style={{ "--node": keyColor } as CSSProperties}>
                   <div className="tm-feed-top">
-                    <span className="tm-feed-model"><span className={cn("tm-feed-status", failed && "is-failed")}>{failed ? (row.status ?? "ERR") : (row.status ?? 200)}</span>{row.model ?? "unknown model"}</span>
+                    <span className="tm-feed-model"><span className={cn("tm-feed-status", failed && "is-failed")}>{failed ? (row.status ?? "ERR") : row.status === null || row.status === 0 ? "…" : row.status}</span>{row.model ?? "unknown model"}</span>
                     <span className="tm-feed-age">{ago(age)}</span>
                   </div>
                   <div className="tm-feed-top">
