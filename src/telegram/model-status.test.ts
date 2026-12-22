@@ -62,9 +62,9 @@ test("the status board renders for buyers and admins", async () => {
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "nsx");
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "admin", Number.NaN, "stop");
   const buyer = String(calls[0]?.params.rich_message.html);
-  expect(buyer).toContain("<pre>");
-  expect(buyer).toContain("<pre>a     100%   2.0s</pre>");
-  expect(buyer).toContain("<pre>b</pre>");
+  expect(buyer).toContain("<h3>");
+  expect(buyer).toContain("🟢 <code>a     100%   2.0s</code>");
+  expect(buyer).toContain("⚪ <code>b</code>");
   expect(buyer).not.toContain("Error");
 });
 
@@ -117,8 +117,8 @@ test("the board shows the success bar, counts and filter buttons", async () => {
   await showModelStatus(deps, { chatId: 1, messageId: 5 }, "buyer", 0, "dsx");
   const html = String(calls[0]?.params.rich_message.html);
   expect(html).toContain("50%</b> sukses");
-  expect(html).toContain("<pre>b       0%      —</pre>");
-  expect(html).not.toContain("<pre>a ");
+  expect(html).toContain("🔴 <code>b       0%      —</code>");
+  expect(html).not.toContain("<code>a ");
   expect(html).toContain('data="s:status:0:as"');
   expect(html).toContain('data="s:status:0:dz"');
 });

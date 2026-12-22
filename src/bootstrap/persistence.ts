@@ -28,6 +28,7 @@ import { createAbuseService, type AbuseNotice } from "../console/services/abuse.
 import { createAccountService } from "../api/account/service.js";
 import { modelsForShare } from "../api/share.js";
 import { createStoreRepository } from "../telegram/store.js";
+import { rebrandModelTests } from "./model-tests.js";
 
 // ── Real PostgreSQL-backed persistence factory ───────────────────────────────
 
@@ -119,6 +120,7 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
     catalog: publicPorts.publicCatalog,
     telemetry,
     abuse,
+    modelTests: rebrandModelTests(pool, registry, repositories.accounts.getCredential, telemetry),
   });
   await telegram.loadMaintenance();
   setAdminNotifier(telegram.enabled ? (text) => telegram.notifyAdmins(text) : null);

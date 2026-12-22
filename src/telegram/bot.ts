@@ -1,3 +1,4 @@
+import type { ModelTests } from "./model-tests.js";
 import { handleAdminCallback, handleAdminState } from "./admin.js";
 import { loadMaintenance } from "./maintenance.js";
 import { handleBuyerCallback, handleBuyerState, showHome, showLanguagePicker, type TelegramMessage } from "./buyer.js";
@@ -499,6 +500,7 @@ export function createTelegramRuntime(input: {
   readonly client?: TelegramClient;
   readonly gateway?: PaymentGateway | null;
   readonly abuse?: AbuseService | null;
+  readonly modelTests?: ModelTests;
 }): TelegramRuntime {
   const { env } = input;
   const token = env.TELEGRAM_BOT_TOKEN?.trim() || null;
@@ -521,6 +523,7 @@ export function createTelegramRuntime(input: {
     saweria,
     config: { adminIds: parseAdminIds(env.TELEGRAM_ADMIN_IDS), botUsername, publicOrigin: env.PUBLIC_ORIGIN?.trim() || "http://127.0.0.1:12800" },
     abuse: input.abuse ?? null,
+    ...(input.modelTests === undefined ? {} : { modelTests: input.modelTests }),
   };
 
   const controller = new AbortController();

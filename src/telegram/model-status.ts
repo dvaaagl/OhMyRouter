@@ -2,7 +2,7 @@ import type { PublicCatalogEntry } from "../api/v1.js";
 import type { RequestSample } from "../persistence/telemetry/store/interface.js";
 import type { InlineButton, Keyboard } from "./client.js";
 import type { BotDeps, Target } from "./context.js";
-import { esc } from "./format.js";
+import { E, esc } from "./format.js";
 import { renderOnce, SPIN, startAutoRefresh, type Frame } from "./live.js";
 import { t } from "./i18n.js";
 
@@ -34,6 +34,30 @@ export interface ModelStatus {
   /** Average reasoning tokens per successful request. */
   readonly reasoningTokens: number;
   readonly lastError: string | null;
+  /** Latest live test of a rebranded model, when one ran; it decides the level. */
+  readonly tested?: ModelTestResult;
+}
+
+/** Outcome of one live test request. */
+export interface ModelTestResult {
+  readonly ok: boolean;
+  readonly latencyMs: number;
+  readonly at: number;
+}
+
+/**
+ * Lets live tests decide the level of tested models: a passing test is good, a failing one is down.
+ * Models without a test keep the level their traffic gives them.
+ *
+ * @param rows Statuses from traffic.
+ * @param tests Latest test per model id.
+ * @returns Statuses in health order.
+ */
+export function withTestResults(rows: readonly ModelStatus[], tests: ReadonlyMap<string, ModelTestResult>): ModelStatus[] {
+  return rows.map((row): ModelStatus => {
+    const tested = tests.get(row.id);
+    return tested === undefined ? row : { ...row, tested, level: tested.ok ? "good" : "dead" };
+  }).sort((left, right) => LEVELS.indexOf(left.level) - LEVELS.indexOf(right.level) || (left.tested?.latencyMs ?? left.p50Ms ?? Infinity) - (right.tested?.latencyMs ?? right.p50Ms ?? Infinity) || left.id.localeCompare(right.id));
 }
 
 /**
@@ -136,10 +160,10 @@ const NAME_MAX = 26;
 
 /** Section heading per health level. */
 const SECTION: Readonly<Record<Level, { readonly icon: string; readonly id: string; readonly en: string }>> = {
-  good: { icon: "✅", id: "Online", en: "Online" },
-  slow: { icon: "⚠️", id: "Lambat", en: "Slow" },
-  dead: { icon: "⛔", id: "Down", en: "Down" },
-  unknown: { icon: "💤", id: "Idle", en: "Idle" },
+  good: { icon: "🟢", id: "Bagus", en: "Good" },
+  slow: { icon: "🟡", id: "Lambat", en: "Slow" },
+  dead: { icon: "🔴", id: "Gabisa dipake", en: "Down" },
+  unknown: { icon: "⚪", id: "Gaada data", en: "No data" },
 };
 
 const fit = (text: string, width: number): string => (text.length <= width ? text.padEnd(width) : `${text.slice(0, width - 1)}…`);
@@ -160,6 +184,7 @@ const meter = (ratio: number): string => {
  */
 export function statusTable(rows: readonly ModelStatus[], width = Math.max(5, Math.min(NAME_MAX, Math.max(0, ...rows.map((row) => row.id.length))))): string {
   return rows.map((row) => {
+    if (row.tested !== undefined) return `${fit(row.id, width)} ${(row.tested.ok ? "✓" : "✗").padStart(4)} ${seconds(row.tested.latencyMs).padStart(6)}`;
     if (row.total === 0) return fit(row.id, width).trimEnd();
     const rate = `${Math.round((row.ok / row.total) * 100)}%`;
     const p50 = row.p50Ms === null ? "—" : seconds(row.p50Ms);
@@ -228,7 +253,9 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
     deps.catalog.list(),
     deps.telemetry.getRequestSamples({ from: new Date(Date.now() - WINDOW_MS).toISOString(), perModel: PER_MODEL * 2 }),
   ]);
-  const all = modelStatuses(catalog, samples);
+  deps.modelTests?.refresh();
+  const tests = deps.modelTests?.results() ?? new Map<string, ModelTestResult>();
+  const all = withTestResults(modelStatuses(catalog, samples), tests);
   const rows = viewRows(all, view);
   const count = (level: Level): number => all.filter((row) => row.level === level).length;
   const ok = all.reduce((sum, row) => sum + row.ok, 0);
@@ -244,14 +271,18 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
     if (group.length === 0) return [];
     const head = `${SECTION[level].icon} <b>${t(SECTION[level].id, SECTION[level].en)}</b> · ${count(level)}`;
     const errors = detail && (level === "slow" || level === "dead") ? errorSummary(group) : null;
-    return [[head, `<pre>${esc(statusTable(group, width))}</pre>`, ...(errors === null ? [] : [errors])].join("\n")];
+    const rowsHtml = statusTable(group, width)
+      .split("\n")
+      .map((line) => `${SECTION[level].icon} <code>${esc(line)}</code>`)
+      .join("\n");
+    return [[head, rowsHtml, ...(errors === null ? [] : [errors])].join("\n")];
   });
   const empty = all.length === 0 ? t("Belum ada model aktif saat ini.", "No active models right now.") : t("Tidak ada model di filter ini.", "No model matches this filter.");
   const live24 = all.length - count("unknown");
   const text = [
-    `📡 <b>Status Model</b>  ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
-    `<code>${meter(total === 0 ? 0 : ok / total)}</code>  <b>${total === 0 ? "—" : `${Math.round((ok / total) * 100)}%`}</b> ${t("sukses", "success")}`,
-    `<i>${live24} ${t("model live", "models live")} · ${total} req · 6 ${t("jam", "hours")}</i>`,
+    `${E.model} <b>Status Model</b>`,
+    `<code>${meter(total === 0 ? 0 : ok / total)}</code>  <b>${total === 0 ? "—" : `${Math.round((ok / total) * 100)}%`}</b> ${t("sukses", "success")}  ${live ? SPIN[frame % SPIN.length] : "⏸"}`,
+    `<i>🟢 ${count("good")} · 🟡 ${count("slow")} · 🔴 ${count("dead")} · ⚪ ${count("unknown")} · ${total} req · 6 ${t("jam", "hours")}</i>`,
     "",
     sections.length === 0 ? `<i>${empty}</i>` : sections.join("\n\n"),
     "",
@@ -264,7 +295,7 @@ async function statusFrame(deps: BotDeps, audience: StatusAudience, page: number
   if (pages > 1) nav.push({ text: `${current + 1} / ${pages}`, callback_data: go({}, current) });
   if (current < pages - 1) nav.push({ text: "›", callback_data: go({}, current + 1) });
   const keyboard: Keyboard = [
-    [tab("a", t(`Live ${live24}`, `Live ${live24}`)), tab("g", `✅ ${count("good")}`), tab("w", `⚠️ ${count("slow")}`), tab("d", `⛔ ${count("dead")}`), tab("i", `💤 ${count("unknown")}`)],
+    [tab("a", t(`Live ${live24}`, `Live ${live24}`)), tab("g", `🟢 ${count("good")}`), tab("w", `🟡 ${count("slow")}`), tab("d", `🔴 ${count("dead")}`), tab("i", `⚪ ${count("unknown")}`)],
     ...(nav.length === 0 ? [] : [nav]),
     [
       { text: view.sort === "z" ? "🔤 A–Z" : t("⚡ Tercepat", "⚡ Fastest"), callback_data: go({ sort: view.sort === "z" ? "s" : "z" }, current) },

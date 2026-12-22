@@ -1,3 +1,4 @@
+import type { ModelTests } from "./model-tests.js";
 import type { PublicCatalogPort } from "../api/v1.js";
 import type { TelemetryPipeline } from "../persistence/telemetry/pipeline.js";
 import { TelegramApiError, type Keyboard, type TelegramClient } from "./client.js";
@@ -43,6 +44,8 @@ export interface BotDeps {
   readonly config: BotConfig;
   /** Fair use and key suspension, shared with the web console; null when not wired (tests). */
   readonly abuse: AbuseService | null;
+  /** Live tests of the rebranded models for the status board; absent in tests and without a router. */
+  readonly modelTests?: ModelTests;
 }
 
 /** The chat a handler replies in, and the message to edit when one exists. */
