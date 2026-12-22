@@ -41,6 +41,7 @@ import { StatusDot } from "../../components/status-dot";
 import { ProviderIcon } from "../../components/provider-icon";
 import { Switch } from "../../components/ui/switch";
 import { ConfirmDialog } from "../../components/shared";
+import { filterModels, ModelSearchBar } from "./model-search";
 
 interface ModelMetadataResponse {
   context?: { inputTokens?: number | null; outputTokens?: number | null };
@@ -1103,6 +1104,7 @@ export function ProviderDetailPage() {
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [deleteFetchedConfirmOpen, setDeleteFetchedConfirmOpen] = useState(false);
   const [addModelModalOpen, setAddModelModalOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
   const oauthPopupRef = useRef<Window | null>(null);
   const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || !document.hidden);
 
@@ -1419,6 +1421,10 @@ export function ProviderDetailPage() {
     : data.models.filter((model) => model.capabilities[selectedCapability]);
   const activeModels = visibleModels.filter((model) => model.enabled);
   const disabledModels = visibleModels.filter((model) => !model.enabled);
+  // The search only narrows what is drawn; Test all and other bulk actions still cover every model.
+  const modelText = (model: ModelEntry): string => `${data.prefix}/${model.id} ${model.id}`;
+  const shownActive = filterModels(activeModels, modelQuery, modelText);
+  const shownDisabled = filterModels(disabledModels, modelQuery, modelText);
   const fetchedModels = data.models.filter((model) => model.source !== "built-in");
   const toggleAccountSort = (key: AccountSortKey) => {
     setAccountSort((current) => current.key === key
@@ -1889,11 +1895,13 @@ export function ProviderDetailPage() {
           <Card className="py-8 text-center text-xs text-[var(--text-3)]">No models published by this provider yet.</Card>
         ) : (
           <>
-            {activeModels.length > 0 && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{activeModels.map(renderModel)}</div>}
-            {disabledModels.length > 0 && (
+            <ModelSearchBar value={modelQuery} onChange={setModelQuery} shown={shownActive.length + shownDisabled.length} total={activeModels.length + disabledModels.length} />
+            {shownActive.length + shownDisabled.length === 0 && <p className="py-6 text-center text-xs text-[var(--text-3)]">No model matches “{modelQuery}”.</p>}
+            {shownActive.length > 0 && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{shownActive.map(renderModel)}</div>}
+            {shownDisabled.length > 0 && (
               <section className="mt-5 border-t border-[var(--inner-border)] pt-4">
-                <div className="mb-2 text-xs font-semibold text-[var(--text-2)]">Disabled models · {disabledModels.length}</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{disabledModels.map((model) => renderModel(model))}</div>
+                <div className="mb-2 text-xs font-semibold text-[var(--text-2)]">Disabled models · {shownDisabled.length === disabledModels.length ? disabledModels.length : `${shownDisabled.length} of ${disabledModels.length}`}</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{shownDisabled.map((model) => renderModel(model))}</div>
               </section>
             )}
           </>

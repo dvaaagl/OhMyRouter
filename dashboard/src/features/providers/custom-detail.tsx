@@ -22,6 +22,7 @@ import { ConfirmDialog } from "../../components/shared";
 import { HeaderPairsEditor, headersToPairs, pairsToHeaders, type HeaderPair } from "../../components/header-pairs-editor";
 import { accountIdentity } from "./formatters";
 import { CONTEXT_CEILINGS, type ContextJob } from "./context-detect";
+import { filterModels, ModelSearchBar } from "./model-search";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -175,6 +176,7 @@ export function CustomProviderDetailPage() {
   const [deleteAccount, setDeleteAccount] = useState<CustomAccount | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [manualModelId, setManualModelId] = useState("");
+  const [modelQuery, setModelQuery] = useState("");
   const [pendingModels, setPendingModels] = useState<ReadonlySet<string>>(new Set());
   const markPending = (modelId: string, on: boolean) => setPendingModels((prev) => {
     const next = new Set(prev);
@@ -498,6 +500,7 @@ export function CustomProviderDetailPage() {
       </div>
     );
   }
+  const shownModels = filterModels(data.models, modelQuery, (model) => `${data.slug}/${model.id}`);
 
   const isAnthropic = data.kind === "anthropic";
   const headerCount = Object.keys(data.customHeaders).length;
@@ -779,8 +782,11 @@ export function CustomProviderDetailPage() {
             <p className="max-w-xl">No models are available in the active provider catalog. Fetch the provider catalog or enter a model id to probe it directly.</p>
           </div>
         ) : (
+          <>
+          <ModelSearchBar value={modelQuery} onChange={setModelQuery} shown={shownModels.length} total={data.models.length} />
+          {shownModels.length === 0 && <p className="py-6 text-center text-xs text-[var(--text-3)]">No model matches “{modelQuery}”.</p>}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-            {data.models.map((model) => {
+            {shownModels.map((model) => {
               const qualified = `${data.slug}/${model.id}`;
               const testStatus = modelTestStatus[model.id];
               const contextJob = contextJobs[model.id];
@@ -838,6 +844,7 @@ export function CustomProviderDetailPage() {
               );
             })}
           </div>
+          </>
         )}
       </Card>
 
