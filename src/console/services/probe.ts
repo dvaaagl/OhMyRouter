@@ -23,6 +23,11 @@ export interface ProbeServiceResult {
   readonly data?: unknown;
 }
 
+/** How long a model test waits for the upstream to start answering; slow free upstreams can take half a minute. */
+const PROBE_CONNECT_MS = 90_000;
+/** Hard stop for one model test. The console waits a little longer than this. */
+const PROBE_TOTAL_MS = 120_000;
+
 export interface ProbeService {
   test(body: unknown): Promise<ProbeServiceResult>;
 }
@@ -273,17 +278,17 @@ export function createProbeService(
         maxTokens: 84,
         temperature: 0.2,
         limits: {
-        connectTimeoutMs: 25000,
-        firstByteTimeoutMs: 25000,
-        idleTimeoutMs: 15000,
-        totalTimeoutMs: 30000,
-              },
+          connectTimeoutMs: PROBE_CONNECT_MS,
+          firstByteTimeoutMs: PROBE_CONNECT_MS,
+          idleTimeoutMs: 30_000,
+          totalTimeoutMs: PROBE_TOTAL_MS,
+        },
       };
       const adapterRequest: Record<string, unknown> = {
         request,
         target,
         credential: credential ?? "",
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(PROBE_TOTAL_MS),
         network: { ...selectedNetwork.selection, proxyId: selectedNetwork.proxyId },
         capture: undefined,
       };

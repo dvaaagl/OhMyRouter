@@ -45,7 +45,7 @@ async function redirectToBanned(response: Response): Promise<void> {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit & { signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit & { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
   const method = init.method ?? "GET";
   const body = init.body;
   const headers = new Headers(init.headers);
@@ -57,7 +57,7 @@ export async function api<T>(path: string, init: RequestInit & { signal?: AbortS
   try {
     // AbortSignal.timeout/any are modern APIs; feature-detect at runtime.
     const AbortSignalModern = AbortSignal as unknown as { timeout?: (ms: number) => AbortSignal; any?: (signals: AbortSignal[]) => AbortSignal };
-    const timeoutSignal = typeof AbortSignalModern.timeout === "function" ? AbortSignalModern.timeout(15_000) : undefined;
+    const timeoutSignal = typeof AbortSignalModern.timeout === "function" ? AbortSignalModern.timeout(init.timeoutMs ?? 15_000) : undefined;
     if (timeoutSignal) {
       if (signal) {
         if (typeof AbortSignalModern.any === "function") {
@@ -160,8 +160,11 @@ export async function apiDownload(path: string, init: RequestInit = {}): Promise
 
 export const apiGet = <T>(path: string, init?: { signal?: AbortSignal }) =>
   api<T>(path, { method: "GET", signal: init?.signal });
-export const apiPost = <T>(path: string, body?: unknown, init?: { signal?: AbortSignal }) =>
-  api<T>(path, { method: "POST", body: body === undefined ? "{}" : JSON.stringify(body), signal: init?.signal });
+export const apiPost = <T>(path: string, body?: unknown, init?: { signal?: AbortSignal; timeoutMs?: number }) =>
+  api<T>(path, { method: "POST", body: body === undefined ? "{}" : JSON.stringify(body), signal: init?.signal, ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }) });
+
+/** Model tests wait for slow upstreams; the server stops a test after two minutes. */
+export const PROBE_TIMEOUT_MS = 150_000;
 export const apiPostForm = <T>(path: string, body: FormData, init?: { signal?: AbortSignal }) =>
   api<T>(path, { method: "POST", body, signal: init?.signal });
 export const apiPut = <T>(path: string, body?: unknown, init?: { signal?: AbortSignal }) =>

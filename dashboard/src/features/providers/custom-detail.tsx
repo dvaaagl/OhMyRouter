@@ -5,7 +5,7 @@ import { ArrowLeft, Activity, Bot, Copy, Eye, FlaskConical, Link2, ListChecks, L
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "../../lib/toast";
-import { apiGet, apiPatch, apiDelete, apiPost } from "../../lib/api";
+import { apiGet, apiPatch, apiDelete, apiPost, PROBE_TIMEOUT_MS } from "../../lib/api";
 import { AccountProxySelect } from "./account-proxy-select";
 import { ProviderProxyCard } from "./provider-proxy-card";
 import { ContextLimitsCard } from "./context-limits-card";
@@ -356,7 +356,7 @@ export function CustomProviderDetailPage() {
         provider: data?.slug ?? id,
         model: modelId,
         credentialMode: "auto",
-      });
+      }, { timeoutMs: PROBE_TIMEOUT_MS });
       const returned = probe.returnedModel?.trim();
       const returnedLast = returned?.split("/").pop()?.toLowerCase();
       const requestedLast = modelId.split("/").pop()?.toLowerCase();

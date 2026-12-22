@@ -11,7 +11,7 @@ import { ArrowLeft, ArrowUpDown, Bot, Brain, Cable, CheckCircle2, Copy, Download
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "../../lib/toast";
-import { apiGet, apiPost, apiPatch, apiDelete } from "../../lib/api";
+import { apiGet, apiPost, apiPatch, apiDelete, PROBE_TIMEOUT_MS } from "../../lib/api";
 import { qk } from "../../lib/query-keys";
 import { cn } from "../../lib/cn";
 import { extractCredentialFromPaste } from "../../lib/credentialExtract";
@@ -264,7 +264,7 @@ async function probeModel(provider: string, model: string, credentialMode: "auto
     model,
     credentialMode,
     ...(accountId ? { accountId } : {}),
-  });
+  }, { timeoutMs: PROBE_TIMEOUT_MS });
   const returned = result.returnedModel?.trim();
   let aliased: boolean | undefined;
   if (returned) {
@@ -979,7 +979,7 @@ function AddModelModal({
   const [testState, setTestState] = useState<"idle" | "testing" | "passed" | "failed">("idle");
   const [testError, setTestError] = useState("");
   const testMutation = useMutation({
-    mutationFn: (id: string) => apiPost<{ ok: boolean; error?: { message?: string } }>("/probe", { provider: providerId, model: id, credentialMode: "auto" }),
+    mutationFn: (id: string) => apiPost<{ ok: boolean; error?: { message?: string } }>("/probe", { provider: providerId, model: id, credentialMode: "auto" }, { timeoutMs: PROBE_TIMEOUT_MS }),
     onMutate: () => { setTestState("testing"); setTestError(""); },
     onSuccess: (result) => {
       if (result.ok) {
