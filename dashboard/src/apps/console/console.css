@@ -1,0 +1,675 @@
+/* ════════════════════════════════════════════════════════════════════════════
+   Console look: a plain ground, flat panes with one lit hairline, quiet type
+   and a single accent kept for data. Loaded after index.css and only by the
+   console entry; every page already uses .card-solid / .glass / .card-elevated,
+   so the look lives here. Real glass is kept for what floats over content.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+@font-face { font-family: "Geist"; src: url("/fonts/geist-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  /* A critically damped spring: quick off the mark, long soft landing, no bounce. */
+  --spring: linear(0, 0.0091, 0.0344 3.3%, 0.1213 6.7%, 0.2324 10.4%, 0.4681 18.3%, 0.5974 23.6%, 0.7064 29.3%, 0.7959 35.6%, 0.8661 42.6%, 0.9177 50.4%, 0.9537 59.4%, 0.9766 70%, 0.9903 83.2%, 1);
+  --spring-time: 380ms;
+  --spring-slow-time: 520ms;
+  --ease-spring: var(--spring);
+  --dur-micro: 280ms;
+  --dur-macro: 440ms;
+
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", monospace;
+  --radius-card: 24px;
+  --radius-sidebar: 24px;
+  --radius-control: 12px;
+
+  --m-pane: #ffffff;
+  --m-over: #ffffff;
+  --m-bead: rgba(15, 20, 35, 0.035);
+  --m-control: rgba(15, 20, 35, 0.055);
+  --m-control-hover: rgba(15, 20, 35, 0.09);
+  --m-field: rgba(15, 20, 35, 0.03);
+  --m-line: rgba(15, 20, 35, 0.08);
+  --m-hairline: linear-gradient(150deg, rgba(15, 20, 35, 0.09), rgba(15, 20, 35, 0.05));
+  --m-glass: rgba(255, 255, 255, 0.66);
+  --m-drop: 0 1px 2px rgba(15, 20, 35, 0.03);
+  --text-primary: #0d1017;
+  --text-secondary: #525a69;
+  --text-tertiary: #636b7a;
+}
+html:root:root {
+  --shadow-card: var(--m-drop);
+}
+html:not(.dark, [data-palette]) {
+  --page-bg: #f4f5f7;
+}
+.dark {
+  --m-pane: color-mix(in srgb, var(--page-bg) 94.5%, white);
+  --m-over: color-mix(in srgb, var(--page-bg) 90%, white);
+  --m-bead: rgba(255, 255, 255, 0.035);
+  --m-control: rgba(255, 255, 255, 0.075);
+  --m-control-hover: rgba(255, 255, 255, 0.13);
+  --m-field: rgba(255, 255, 255, 0.03);
+  --m-line: rgba(255, 255, 255, 0.075);
+  --m-hairline: linear-gradient(150deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.055) 30%, rgba(255, 255, 255, 0.045) 70%, rgba(255, 255, 255, 0.13));
+  --m-glass: color-mix(in srgb, color-mix(in srgb, var(--page-bg) 86%, white) 62%, transparent);
+  --m-drop: 0 0 0 0 transparent;
+  --text-primary: #f3f4f6;
+  --text-secondary: #a3a8b4;
+  --text-tertiary: #868c9a;
+}
+html.dark:not([data-palette]) {
+  --page-bg: #08090b;
+}
+html.dark.dark,
+html.dark[data-palette][data-palette] {
+  --surface-1: var(--m-pane);
+  --surface-2: color-mix(in srgb, var(--page-bg) 91%, white);
+  --lg-thead: var(--m-pane);
+  --code-surface: rgba(255, 255, 255, 0.03);
+  --inner-border: var(--m-line);
+  --status-success: #5fd69a;
+  --status-danger: #ff8078;
+  --status-warning: #f5bd62;
+  --status-info: #7cc7e8;
+  --orange: var(--status-warning);
+  --green-soft: color-mix(in srgb, var(--status-success) 12%, transparent);
+  --red-soft: color-mix(in srgb, var(--status-danger) 13%, transparent);
+  --orange-soft: color-mix(in srgb, var(--status-warning) 12%, transparent);
+  --teal-soft: color-mix(in srgb, var(--status-info) 12%, transparent);
+}
+html:not(.dark) {
+  --lg-thead: #ffffff;
+  --inner-border: var(--m-line);
+  --status-success: #0f7544;
+  --status-danger: #c23026;
+  --status-warning: #8f4d00;
+  --status-info: #0b6480;
+  --orange: var(--status-warning);
+  --orange-soft: color-mix(in srgb, var(--status-warning) 10%, transparent);
+}
+
+body {
+  background: var(--page-bg);
+  font-feature-settings: normal;
+}
+body::before {
+  content: none;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+input,
+textarea {
+  caret-color: var(--accent);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-1) 20%, transparent) transparent;
+}
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+/* ── Panes ──────────────────────────────────────────────────────────────── */
+
+/* The hairline is a gradient drawn in the border box: brightest where the light comes from. */
+:is(html, html[data-glass-enabled][data-glass-depth]) :is(.card-solid, .glass) {
+  background:
+    linear-gradient(var(--m-pane), var(--m-pane)) padding-box,
+    var(--m-hairline) border-box;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid transparent;
+  box-shadow: var(--m-drop);
+}
+/* A wallpaper set in Customization is something to see through, so the panes thin out for it. */
+html[data-glass-enabled][data-glass-depth] :is(.card-solid, .glass) {
+  background: var(--m-glass);
+  border-color: var(--m-line);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+}
+/* Menus and popovers float over the page, so they are glass. */
+:is(html, html[data-glass-enabled][data-glass-depth]) :is(.card-solid.card-elevated, .card-elevated, .glass-2, .popout-enter[role="dialog"]) {
+  background: color-mix(in srgb, var(--m-over) 82%, transparent);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  border: 1px solid var(--m-line);
+  box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.42);
+}
+/* A dialog holds a task: nothing of the page may show through its fields. */
+:is(html, html[data-glass-enabled][data-glass-depth]) :is(.motion-dialog-panel, .motion-drawer-panel).card-elevated {
+  background:
+    linear-gradient(var(--m-over), var(--m-over)) padding-box,
+    var(--m-hairline) border-box;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.dialog-backdrop {
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* Groups inside a pane are a change of tone, not another box. */
+:is(html, html[data-glass-enabled][data-glass-depth]) :is(.card-solid.card-muted, .card-muted, .card-solid .card-solid, .api-key-row) {
+  background: var(--m-bead);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  box-shadow: none;
+}
+.card-solid.cursor-pointer:hover {
+  background:
+    linear-gradient(var(--surface-2), var(--surface-2)) padding-box,
+    var(--m-hairline) border-box;
+  box-shadow: none;
+}
+
+/* ── Controls ───────────────────────────────────────────────────────────── */
+
+[class~="border"][class~="bg-[var(--hover)]"] {
+  background: var(--m-control);
+  border-color: transparent;
+  box-shadow: none;
+}
+div[class~="border"][class~="bg-[var(--hover)]"] {
+  background: var(--m-bead);
+}
+button[class*="radius-control"] {
+  border-radius: 999px;
+}
+button[class~="border"][class~="bg-[var(--hover)]"]:hover {
+  background: var(--m-control-hover);
+}
+#root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select)[class*="border"] {
+  border: 1px solid var(--m-line);
+  border-radius: var(--radius-control);
+  background-color: var(--m-field);
+  box-shadow: none;
+  transition: border-color 180ms ease-out, background-color 180ms ease-out;
+}
+#root :is(input, textarea, select)[class*="border"]:hover {
+  border-color: color-mix(in srgb, var(--text-1) 20%, transparent);
+}
+#root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select)[class*="border"]:focus {
+  border-color: var(--accent);
+}
+/* The one main action on a page is plain ink on paper, whatever the theme colour is. */
+html:root:root:root .btn-accent {
+  background: var(--text-1);
+  color: var(--page-bg);
+  box-shadow: none;
+  filter: none;
+}
+html:root:root:root .btn-accent:hover {
+  background: color-mix(in srgb, var(--text-1) 86%, var(--page-bg));
+}
+button[class~="bg-[var(--red)]"] {
+  background: #d0372c;
+}
+html:root:root:root button[role="switch"][aria-checked="true"] {
+  background: var(--accent-fill);
+  box-shadow: none;
+}
+button[role="switch"] > span {
+  background: #ffffff;
+}
+input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid color-mix(in srgb, var(--text-1) 38%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+input[type="checkbox"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--accent-foreground);
+  clip-path: polygon(14% 46%, 0 62%, 40% 100%, 100% 20%, 84% 6%, 38% 68%);
+  transform: scale(0);
+  transition: transform var(--dur-micro) var(--spring);
+}
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  background: var(--accent-fill);
+  border-color: transparent;
+}
+input[type="checkbox"]:is(:checked, :indeterminate)::before {
+  transform: scale(1);
+}
+input[type="checkbox"]:indeterminate::before {
+  clip-path: inset(38% 5%);
+}
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+progress {
+  appearance: none;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--track);
+}
+progress::-webkit-progress-bar {
+  background: var(--track);
+}
+progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+  transition: inline-size 600ms var(--spring);
+}
+progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.segmented {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--m-control);
+  scrollbar-width: none;
+}
+.segmented-thumb {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border-radius: 999px;
+  background: var(--m-pane);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+}
+.dark .segmented-thumb {
+  background: rgba(255, 255, 255, 0.15);
+}
+.segmented-thumb[data-ready] {
+  transition: transform var(--spring-time) var(--spring), width var(--spring-time) var(--spring);
+}
+
+/* State is a dot and a word. The coloured lozenge around it said nothing more. */
+.badge-dot {
+  padding-inline: 2px;
+  background: none;
+}
+.badge-dot::before {
+  box-shadow: none;
+}
+.badge-dot:has(> span[class*="rounded-full"])::before {
+  content: none;
+}
+
+/* Nothing on screen is set smaller than 11.5px, and labels are written, not shouted. */
+#root :is(.text-\[8px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11px\]) {
+  font-size: 11.5px;
+}
+#root .uppercase {
+  letter-spacing: 0;
+  text-transform: none;
+}
+#root :is(.card-solid, .glass) .font-bold {
+  font-weight: 600;
+}
+.card-solid thead th {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-weight: 500;
+}
+
+/* ── Shell ──────────────────────────────────────────────────────────────── */
+
+.page-title {
+  color: var(--text-1);
+  background: none;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+/* No bar: the title sits on the ground and content dissolves under it as it scrolls. */
+:is(html, html[data-glass-enabled][data-glass-depth]) header.glass {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding-inline: 4px;
+}
+header.glass::before {
+  content: "";
+  position: absolute;
+  inset: -1rem -1rem -14px;
+  z-index: -1;
+  background: linear-gradient(180deg, var(--page-bg) 62%, transparent);
+  pointer-events: none;
+}
+header.glass.static::before {
+  content: none;
+}
+@media (min-width: 1024px) {
+  :is(html, html[data-glass-enabled][data-glass-depth]) aside.glass {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* The list dissolves under the profile row instead of being cut by it. */
+.nav-scroll {
+  padding-bottom: 28px;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 34px), transparent);
+}
+.nav-pill {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border-radius: 13px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+  background: var(--m-control);
+  transition:
+    transform var(--dur-macro) var(--spring),
+    width var(--dur-macro) var(--spring),
+    height var(--dur-macro) var(--spring),
+    opacity 200ms ease-out;
+}
+nav a[data-active="true"] svg,
+a[data-active="true"] > svg {
+  color: var(--text-1);
+}
+.nav-item {
+  transition: color 180ms ease-out, transform var(--dur-micro) var(--spring);
+}
+.nav-item:active {
+  transform: scale(0.98);
+}
+.nav-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-macro) var(--spring), opacity 200ms ease-out;
+}
+.nav-fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+/* ── Overview ───────────────────────────────────────────────────────────── */
+
+.overview-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1100px) {
+  .overview-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .overview-hero {
+    grid-column: span 8;
+    grid-row: span 2;
+  }
+  .overview-side {
+    grid-column: span 4;
+  }
+  .overview-memory {
+    grid-column: span 7;
+  }
+  .overview-proxy {
+    grid-column: span 5;
+  }
+}
+.figure-xl {
+  font-size: 4.6rem;
+  font-weight: 500;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.figure-lg {
+  font-size: 2.9rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .figure-xl {
+    font-size: 3.6rem;
+  }
+}
+.stat-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+}
+.stat-line dt {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.stat-line dd {
+  margin-top: 0.15rem;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A meter is a row of ticks, coloured by what fills it. */
+.ticks {
+  display: flex;
+  height: 34px;
+  background: var(--track);
+  mask-image: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 7px);
+}
+.ticks > span {
+  min-width: 0;
+  height: 100%;
+  background: var(--fill);
+  transition: width 600ms var(--spring);
+}
+.ticks {
+  animation: traffic-reveal 900ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.traffic-plot {
+  position: relative;
+  height: 240px;
+  touch-action: pan-y;
+}
+.traffic-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.traffic-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.traffic-reveal {
+  animation: traffic-reveal 1100ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@keyframes traffic-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+.traffic-cursor {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--text-1) 45%, transparent) 30%, color-mix(in srgb, var(--text-1) 45%, transparent));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 180ms var(--spring), opacity 160ms ease-out;
+}
+.traffic-cursor::after {
+  content: "";
+  position: absolute;
+  top: var(--dot, 0);
+  left: -4.5px;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border: 2px solid var(--m-pane);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ── API keys ───────────────────────────────────────────────────────────── */
+
+.api-key-row {
+  align-items: center;
+  padding: 0.9rem 1rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+:is(html, html[data-glass-enabled][data-glass-depth]) .api-key-row:hover {
+  background: var(--m-control);
+}
+.api-key-meta {
+  margin-top: 0.4rem;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.api-key-stat {
+  min-height: 0;
+  padding: 1rem 1.1rem;
+}
+.api-key-stat > div:first-child > div {
+  font-size: 12.5px;
+}
+.api-key-stat > div:nth-child(2) {
+  margin-top: 0.4rem;
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+.api-key-stat > div:nth-child(3) {
+  margin-top: 0.2rem;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .api-key-row {
+    align-items: stretch;
+  }
+}
+
+/* Rows and panes slide under a resting pointer while the page scrolls. Fading each hover in and out
+   repainted the whole pane on every frame, so they answer at once instead. */
+:is(html, html[data-palette-fade]) :is(.card-solid, .glass),
+:is(.card-solid, .glass) tbody tr,
+:is(.card-solid, .glass) :is(li, article) {
+  transition: none;
+}
+.sidebar-drawer.glass {
+  transition: transform var(--spring-slow-time) var(--spring);
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────── */
+
+/* One rise for a page and the sections inside it, a beat apart. It ends without a transform left behind,
+   so sticky headers and popovers inside the page keep working. */
+@keyframes pane-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+.route-enter {
+  animation: none;
+}
+.route-enter > * > * {
+  animation: pane-rise var(--spring-slow-time) var(--spring) backwards;
+}
+.route-enter > * > :nth-child(2) {
+  animation-delay: 40ms;
+}
+.route-enter > * > :nth-child(3) {
+  animation-delay: 80ms;
+}
+.route-enter > * > :nth-child(n + 4) {
+  animation-delay: 110ms;
+}
+@keyframes sheet-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+}
+.motion-dialog-panel {
+  animation: sheet-rise var(--spring-time) var(--spring) backwards;
+}
+@keyframes popover-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, -4px, 0);
+  }
+}
+.popout-enter {
+  animation: popover-grow 340ms var(--spring) backwards;
+}
+button:not([role="switch"]) {
+  transition-property: transform, opacity;
+  transition-duration: 280ms;
+  transition-timing-function: var(--spring);
+}
+button:active:not(:disabled) {
+  transition-duration: 90ms;
+}
+button[role="switch"],
+button[role="switch"] > span {
+  transition-duration: 380ms;
+  transition-timing-function: var(--spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-enter > * > *,
+  .motion-dialog-panel,
+  .popout-enter,
+  .ticks,
+  .traffic-reveal {
+    animation: none;
+  }
+  .nav-pill,
+  .nav-fold,
+  .ticks > span,
+  .traffic-cursor {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :is(html, html[data-glass-enabled][data-glass-depth]) :is(.card-elevated, .glass-2, .popout-enter[role="dialog"]) {
+    background: var(--m-over);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :is(html, html[data-glass-enabled][data-glass-depth]) :is(.card-elevated, .glass-2) {
+    background: var(--m-over);
+  }
+}

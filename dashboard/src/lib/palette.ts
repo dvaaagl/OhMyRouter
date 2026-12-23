@@ -13,11 +13,11 @@ export interface Palette {
 }
 
 export const PALETTES: readonly Palette[] = [
-  { id: "indigo", name: "Indigo Glass", description: "The original. Cool sky glass with an indigo accent.", light: ["#e4eaf4", "#6398ff", "#b28cff", "#40d6c4", "#4f46e5"], dark: ["#05060a", "#6366f1", "#22d3ee", "#d946ef", "#8f8aff"] },
-  { id: "aurora", name: "Aurora", description: "Northern lights. Emerald and teal drifting into violet.", light: ["#e4f1ee", "#10b981", "#22d3ee", "#8b5cf6", "#059669"], dark: ["#020d0b", "#10b981", "#06b6d4", "#8b5cf6", "#34d399"] },
-  { id: "sunset", name: "Sunset", description: "Warm golden hour. Coral, amber and a rose glow.", light: ["#f7ece5", "#fb923c", "#f43f5e", "#facc15", "#ea580c"], dark: ["#110705", "#f97316", "#e11d48", "#a855f7", "#fb923c"] },
+  { id: "indigo", name: "Indigo", description: "The original. Near-black with an indigo accent.", light: ["#e4eaf4", "#6398ff", "#b28cff", "#40d6c4", "#4f46e5"], dark: ["#05060a", "#6366f1", "#22d3ee", "#d946ef", "#8f8aff"] },
+  { id: "aurora", name: "Aurora", description: "Emerald on a deep green ground.", light: ["#e4f1ee", "#10b981", "#22d3ee", "#8b5cf6", "#059669"], dark: ["#020d0b", "#10b981", "#06b6d4", "#8b5cf6", "#34d399"] },
+  { id: "sunset", name: "Sunset", description: "Warm orange on a dark ember ground.", light: ["#f7ece5", "#fb923c", "#f43f5e", "#facc15", "#ea580c"], dark: ["#110705", "#f97316", "#e11d48", "#a855f7", "#fb923c"] },
   { id: "ocean", name: "Deep Ocean", description: "Calm and focused. Sky blue over deep navy.", light: ["#e3edf8", "#0ea5e9", "#2563eb", "#06b6d4", "#0284c7"], dark: ["#020713", "#2563eb", "#06b6d4", "#0ea5e9", "#38bdf8"] },
-  { id: "neon", name: "Neon Night", description: "Cyberpunk. Magenta and cyan with glowing buttons.", light: ["#f2eaf9", "#ec4899", "#22d3ee", "#a855f7", "#c026d3"], dark: ["#06020e", "#ec4899", "#22d3ee", "#a855f7", "#e879f9"] },
+  { id: "neon", name: "Neon Night", description: "Bright magenta on a violet-black ground.", light: ["#f2eaf9", "#ec4899", "#22d3ee", "#a855f7", "#c026d3"], dark: ["#06020e", "#ec4899", "#22d3ee", "#a855f7", "#e879f9"] },
   { id: "graphite", name: "Graphite", description: "Monochrome and minimal. No color, only contrast.", light: ["#ececee", "#ffffff", "#a1a1aa", "#d4d4d8", "#18181b"], dark: ["#050505", "#3f3f46", "#27272a", "#52525b", "#fafafa"] },
 ];
 

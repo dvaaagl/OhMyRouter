@@ -414,10 +414,10 @@ export function ApiKeysPanel() {
         <Button className="w-full justify-center sm:w-auto" size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> New key</Button>
       </CardHeader>
       <div className="api-key-stats grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        <StatCard className="api-key-stat" label="Limit" icon={Gauge} tone="neutral" value={<><span>{activeKeys}</span><span className="mx-1 text-[var(--text-3)]">/</span><span className="text-[var(--text-2)]">{totalKeys}</span></>} description="Active keys" />
+        <StatCard className="api-key-stat" label="Active keys" icon={Gauge} tone="neutral" value={<><span>{activeKeys}</span><span className="mx-1 text-[var(--text-3)]">/</span><span className="text-[var(--text-2)]">{totalKeys}</span></>} description="Working now, of all keys" />
         <StatCard className="api-key-stat" label="Total usage" icon={Activity} tone="info" value={formatTokenUsage(totalUsage)} description="All-time tokens" />
         <StatCard className="api-key-stat" label="Total requests" icon={ListChecks} tone="accent" value={formatRequestCount(totalRequests)} description="All-time requests" />
-        <StatCard className="api-key-stat" label="Expired" icon={Clock3} tone={expiredKeys > 0 ? "warning" : "neutral"} value={expiredKeys} description="Revoked keys" />
+        <StatCard className="api-key-stat" label="Revoked" icon={Clock3} tone={expiredKeys > 0 ? "warning" : "neutral"} value={expiredKeys} description="No longer accepted" />
       </div>
       <div className="space-y-2.5">
         {keys.length === 0 ? (
@@ -425,7 +425,6 @@ export function ApiKeysPanel() {
         ) : keys.map((key) => (
           <article key={key.id} className="api-key-row">
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <span className="api-key-icon" aria-hidden="true"><KeyRound size={14} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="min-w-0 truncate text-sm font-semibold text-[var(--text-1)]">{key.name}</span>

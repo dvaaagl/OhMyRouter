@@ -18,36 +18,24 @@ function useDarkMode(): boolean {
   return dark;
 }
 
-/** A miniature of the console in this theme: ambient light, a glass card, a button. */
+/** A miniature of the console in this theme: plain ground, one pane, a chart in the accent. */
 function Preview({ palette, dark }: { readonly palette: Palette; readonly dark: boolean }) {
-  const [page, a, b, c, accent] = dark ? palette.dark : palette.light;
-  const glass = dark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.55)";
-  const rim = dark ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.9)";
+  const [page, , , , accent] = dark ? palette.dark : palette.light;
+  const pane = dark ? `color-mix(in srgb, ${page} 93%, white)` : "#ffffff";
   const line = dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.12)";
-  const glow = dark ? 0.55 : 0.6;
-  const onAccent = palette.id === "graphite" && dark ? "#0a0a0a" : "#ffffff";
   return (
-    <div
-      aria-hidden="true"
-      className="relative h-[104px] overflow-hidden rounded-[12px]"
-      style={{
-        background: `radial-gradient(70% 90% at 0% 0%, ${a}${Math.round(glow * 255).toString(16)}, transparent 70%), radial-gradient(70% 90% at 100% 0%, ${b}${Math.round(glow * 200).toString(16)}, transparent 70%), radial-gradient(80% 80% at 70% 120%, ${c}${Math.round(glow * 200).toString(16)}, transparent 70%), ${page}`,
-      }}
-    >
-      <div className="absolute inset-y-3 left-3 w-[22%] rounded-[8px]" style={{ background: glass, border: `1px solid ${rim}`, backdropFilter: "blur(6px)" }}>
-        <div className="mx-2 mt-2 h-1.5 rounded-full" style={{ background: accent }} />
-        <div className="mx-2 mt-1.5 h-1.5 rounded-full" style={{ background: line }} />
-        <div className="mx-2 mt-1.5 h-1.5 w-2/3 rounded-full" style={{ background: line }} />
+    <div aria-hidden="true" className="flex h-[104px] gap-3 overflow-hidden rounded-[12px] p-3" style={{ background: page }}>
+      <div className="w-[18%] space-y-1.5 pt-1">
+        <div className="h-1.5 rounded-full" style={{ background: dark ? "#f3f4f6" : "#0d1017" }} />
+        <div className="h-1.5 rounded-full" style={{ background: line }} />
+        <div className="h-1.5 w-2/3 rounded-full" style={{ background: line }} />
       </div>
-      <div className="absolute left-[calc(22%+1.25rem)] right-3 top-3 bottom-3 rounded-[8px] p-2" style={{ background: glass, border: `1px solid ${rim}`, backdropFilter: "blur(6px)" }}>
-        <div className="h-1.5 w-1/2 rounded-full" style={{ background: line }} />
-        <div className="mt-2 flex items-end gap-1">
-          {[40, 65, 50, 85, 60, 95].map((height, index) => (
-            <div key={index} className="w-full rounded-[2px]" style={{ height: height * 0.32, background: accent, opacity: 0.35 + index * 0.11 }} />
+      <div className="flex flex-1 flex-col justify-between rounded-[10px] p-2.5" style={{ background: pane }}>
+        <div className="h-1.5 w-1/3 rounded-full" style={{ background: line }} />
+        <div className="flex h-10 items-end gap-1">
+          {[40, 65, 50, 85, 60, 95, 75, 100].map((height, index) => (
+            <div key={index} className="w-full rounded-[2px]" style={{ height: `${height}%`, background: accent }} />
           ))}
-        </div>
-        <div className="absolute bottom-2 right-2 rounded-[5px] px-2 py-0.5 text-[8px] font-semibold" style={{ background: accent, color: onAccent, boxShadow: palette.id === "neon" && dark ? `0 0 10px ${accent}` : "none" }}>
-          Save
         </div>
       </div>
     </div>
@@ -94,7 +82,7 @@ export function ThemeQuickSwitch() {
         <div role="menu" aria-label="Theme" className="popout-enter glass-2 absolute right-0 top-12 z-50 w-[248px] rounded-[16px] p-2">
           <div className="px-2 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-3)]">Theme</div>
           {PALETTES.map((palette) => {
-            const [page, a, b, c, accent] = dark ? palette.dark : palette.light;
+            const accent = (dark ? palette.dark : palette.light)[4];
             const selected = palette.id === current;
             return (
               <button
@@ -105,7 +93,7 @@ export function ThemeQuickSwitch() {
                 onClick={(event) => setPalette(palette.id, pointOf(event))}
                 className={`flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left text-[13px] transition-colors duration-150 ${selected ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-1)]" : "text-[var(--text-2)] hover:bg-[var(--hover)] hover:text-[var(--text-1)]"}`}
               >
-                <span aria-hidden="true" className="h-6 w-6 shrink-0 rounded-full border border-white/20" style={{ background: `conic-gradient(from 210deg, ${a}, ${b}, ${c}, ${accent}, ${a})`, boxShadow: `inset 0 0 0 3px ${page}55` }} />
+                <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full" style={{ background: accent }} />
                 <span className="min-w-0 flex-1 truncate">{palette.name}</span>
                 {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={3} />}
               </button>

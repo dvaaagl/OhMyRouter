@@ -95,12 +95,12 @@ function dimensionLabel(dimension: Dimension, value: string, providerNames: Read
 }
 
 const STAT_CARDS = [
-  { key: "requests", label: "Requests", note: "All routed requests", icon: Activity, color: "#0a84ff", format: formatNumber },
-  { key: "inputTokens", label: "Input tokens", note: "Prompt tokens", icon: ArrowDownToLine, color: "#64d2ff", format: formatTokens },
-  { key: "cachedTokens", label: "Cached tokens", note: "Read from cache", icon: Database, color: "#bf5af2", format: formatTokens },
-  { key: "outputTokens", label: "Output tokens", note: "Completion tokens", icon: ArrowUpFromLine, color: "#30d158", format: formatTokens },
-  { key: "errors", label: "Errors", note: "Failed requests", icon: TriangleAlert, color: "#ff453a", format: formatNumber },
-  { key: "estimatedCostUsd", label: "Est. cost", note: "Estimated, not billing", icon: DollarSign, color: "#ffd60a", format: formatUsd },
+  { key: "requests", label: "Requests", note: "All routed requests", icon: Activity, color: "var(--text-2)", format: formatNumber },
+  { key: "inputTokens", label: "Input tokens", note: "Prompt tokens", icon: ArrowDownToLine, color: "var(--text-2)", format: formatTokens },
+  { key: "cachedTokens", label: "Cached tokens", note: "Read from cache", icon: Database, color: "var(--text-2)", format: formatTokens },
+  { key: "outputTokens", label: "Output tokens", note: "Completion tokens", icon: ArrowUpFromLine, color: "var(--text-2)", format: formatTokens },
+  { key: "errors", label: "Errors", note: "Failed requests", icon: TriangleAlert, color: "var(--status-danger)", format: formatNumber },
+  { key: "estimatedCostUsd", label: "Est. cost", note: "Estimated, not billing", icon: DollarSign, color: "var(--text-2)", format: formatUsd },
 ] as const satisfies readonly {
   key: keyof Summary;
   label: string;
@@ -296,7 +296,7 @@ function BreakdownSnapshot({ rows, isLoading, dimension, onDimensionChange }: { 
   const totalRequests = slice.reduce((sum, r) => sum + r.requests, 0);
   return (
     <Card density="compact">
-      <CardHeader title="Breakdown" icon={Wrench} iconColor="#bf5af2" sub={`${formatNumber(totalRequests)} requests · ${formatTokens(maxTotal)} tokens`}>
+      <CardHeader title="Breakdown" icon={Wrench} sub={`${formatNumber(totalRequests)} requests · ${formatTokens(maxTotal)} tokens`}>
         <Tabs tabs={[{ id: "model", label: "Model" }, { id: "provider", label: "Provider" }, { id: "key", label: "Key" }]} value={dimension} onChange={(value) => onDimensionChange(value as Dimension)} />
       </CardHeader>
       <div className="px-1">
@@ -312,7 +312,7 @@ function BreakdownSnapshot({ rows, isLoading, dimension, onDimensionChange }: { 
               <div className="relative z-[1] flex items-center justify-between gap-2 px-3 py-2.5">
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold">{displayName}</span>
                 <span className="shrink-0 text-right text-[10px] font-medium tabular-nums text-[var(--text-2)]">{formatNumber(row.requests)} req</span>
-                <span className="shrink-0 text-right text-[11px] font-semibold tabular-nums text-[#bf5af2]">{formatTokens(row.total)}</span>
+                <span className="shrink-0 text-right text-[11px] font-semibold tabular-nums text-[var(--text-2)]">{formatTokens(row.total)}</span>
               </div>
             </div>
           );
@@ -391,7 +391,7 @@ function BreakdownCard({ rows, isLoading, cache, period, dimension, onDimensionC
   if (isLoading && rows.length === 0) {
     return (
       <Card className="min-w-0" density="compact">
-        <CardHeader title="Usage breakdown" icon={Database} iconColor="#bf5af2" sub="Cache usage, tokens, and cost share one analytics surface.">
+        <CardHeader title="Usage breakdown" icon={Database} sub="Cache usage, tokens, and cost share one analytics surface.">
           <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto">
             <Tabs tabs={[{ id: "tokens", label: "Tokens" }, { id: "costs", label: "Costs" }]} value={mode} onChange={(value) => setMode(value as BreakdownMetric)} />
             <Select ariaLabel="Breakdown dimension" value={dimension} onChange={onDimensionChange} options={[{ value: "model", label: "Usage by model" }, { value: "provider", label: "Usage by provider" }, { value: "key", label: "Usage by API key" }]} />
@@ -404,7 +404,7 @@ function BreakdownCard({ rows, isLoading, cache, period, dimension, onDimensionC
   }
   return (
     <Card className="min-w-0" density="compact">
-      <CardHeader title="Usage breakdown" icon={Database} iconColor="#bf5af2" sub="Cache usage, tokens, and cost share one analytics surface.">
+      <CardHeader title="Usage breakdown" icon={Database} sub="Cache usage, tokens, and cost share one analytics surface.">
         <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto">
           <Tabs tabs={[{ id: "tokens", label: "Tokens" }, { id: "costs", label: "Costs" }]} value={mode} onChange={(value) => setMode(value as BreakdownMetric)} />
           <Select ariaLabel="Breakdown dimension" value={dimension} onChange={onDimensionChange} options={[{ value: "model", label: "Usage by model" }, { value: "provider", label: "Usage by provider" }, { value: "key", label: "Usage by API key" }]} />
@@ -413,9 +413,9 @@ function BreakdownCard({ rows, isLoading, cache, period, dimension, onDimensionC
       </CardHeader>
       <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {[
-          ["Cache read", formatTokens(cache?.cachedTokens), "tokens served from cache", "#bf5af2"],
-          ["Cache write", formatTokens(cache?.cacheWriteTokens), "tokens written to cache", "#65d7df"],
-          ["Hit rate", cache ? `${cache.hitRate.toFixed(1)}%` : "—", "read tokens / input tokens", "#30d158"],
+          ["Cache read", formatTokens(cache?.cachedTokens), "tokens served from cache", "var(--text-1)"],
+          ["Cache write", formatTokens(cache?.cacheWriteTokens), "tokens written to cache", "var(--text-1)"],
+          ["Hit rate", cache ? `${cache.hitRate.toFixed(1)}%` : "—", "read tokens / input tokens", "var(--text-1)"],
         ].map(([label, value, note, color]) => (
           <div key={label} className="rounded-xl border border-[var(--inner-border)] bg-[var(--hover)] px-3 py-2.5"><div className="text-[10px] font-semibold uppercase text-[var(--text-2)]">{label}</div><div className="mt-1 text-lg font-bold tracking-tight" style={{ color }}>{value}</div><div className="mt-0.5 text-[10px] text-[var(--text-3)]">{note}</div></div>
         ))}
@@ -459,17 +459,16 @@ export function UsagePage() {
   };
   return (
     <div className="dashboard-page space-y-4">
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+      <Card className="grid grid-cols-2 gap-x-6 gap-y-6 !p-6 sm:grid-cols-3 xl:grid-cols-6">
         {STAT_CARDS.map((card) => (
-          <div key={card.key} className="glass min-w-0 rounded-[var(--radius-card)] p-3.5 transition-transform duration-200 hover:-translate-y-0.5">
-            <span className="mb-2.5 grid size-8 place-items-center rounded-[10px]" style={{ background: `${card.color}24`, color: card.color }}><card.icon size={15} /></span>
-            <div className="text-lg font-bold leading-none tabular-nums sm:text-xl">{snapshot.summary.isLoading ? "…" : card.format(summary?.[card.key] ?? null)}</div>
-            <div className="mt-1 text-[10.5px] text-[var(--text-2)]">{card.note}</div>
+          <div key={card.key} className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-2)]"><card.icon size={14} strokeWidth={1.75} style={{ color: card.color }} aria-hidden="true" />{card.note}</div>
+            <div className="mt-2.5 text-[30px] font-medium leading-none tracking-[-0.035em] tabular-nums">{snapshot.summary.isLoading ? "…" : card.format(summary?.[card.key] ?? null)}</div>
             {card.key === "requests" && <span className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${inFlight > 0 ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "bg-[var(--hover)] text-[var(--text-3)]"}`}><i className={`size-1.5 rounded-full ${inFlight > 0 ? "animate-pulse bg-[var(--accent)]" : "bg-[var(--text-3)]"}`} />+{inFlight} in flight</span>}
             {card.key === "estimatedCostUsd" && summary?.partial && <span className="mt-1 block text-[9px] font-semibold text-[#ffd60a]">partial estimate</span>}
           </div>
         ))}
-      </div>
+      </Card>
       <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
         <Card density="compact">
           <CardHeader title="Traffic" icon={Radio} sub={`Requests per bucket · ${period}`}>

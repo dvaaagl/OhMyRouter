@@ -13,7 +13,8 @@ const densityClasses: Record<CardDensity, string> = {
 const surfaceClasses: Record<CardSurface, string> = {
   base: "card-solid",
   muted: "card-solid card-muted",
-  elevated: "card-solid card-elevated",
+  /** A pane like any other; what truly floats sets `card-elevated` itself. */
+  elevated: "card-solid",
   /** Structural frame for grouping cards without adding a second blur layer. */
   frame: "border border-[var(--inner-border)] bg-[var(--surface-1)] shadow-[var(--shadow-card)]",
 };
@@ -30,9 +31,9 @@ export function Card({ className, density = "default", surface = "base", ...prop
 export interface CardHeaderProps {
   title: string;
   sub?: string;
-  /** Optional leading icon — rendered in a small tinted circle ahead of the title. */
+  /** Optional leading icon — drawn plainly ahead of the title. */
   icon?: ComponentType<{ size?: number; strokeWidth?: number; className?: string; "aria-hidden"?: boolean }>;
-  /** Icon + circle tint; defaults to the accent color. */
+  /** Kept for callers that still pass a tint; header icons follow the text color. */
   iconColor?: string;
   children?: ReactNode;
 }
@@ -41,7 +42,6 @@ export function CardHeader({
   title,
   sub,
   icon: Icon,
-  iconColor,
   children,
 }: CardHeaderProps) {
   return (
@@ -54,16 +54,11 @@ export function CardHeader({
     <div className="mb-4 flex min-w-0 max-w-full flex-wrap items-start justify-between gap-2.5">
       <div className="flex w-full min-w-0 flex-1 items-start gap-2.5 sm:w-auto">
         {Icon && (
-          <span
-            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-            style={{ backgroundColor: `color-mix(in srgb, ${iconColor ?? "var(--accent)"} 15%, transparent)`, color: iconColor ?? "var(--accent)" }}
-          >
-            <Icon size={15} aria-hidden={true} />
-          </span>
+          <Icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-[var(--text-2)]" aria-hidden={true} />
         )}
         <div className="min-w-0">
-          <div className="truncate text-sm font-bold">{title}</div>
-          {sub && <div className="mt-0.5 text-[11.5px] sm:truncate text-[var(--text-2)]">{sub}</div>}
+          <div className="truncate text-[15px] font-semibold leading-tight tracking-tight">{title}</div>
+          {sub && <div className="mt-1 text-[12.5px] sm:truncate text-[var(--text-2)]">{sub}</div>}
         </div>
       </div>
       {children && <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">{children}</div>}

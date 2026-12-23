@@ -275,28 +275,44 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
   );
 }
 
-function SidebarItems({ items, pathname }: { items: typeof NAV_GROUPS[number]["items"]; pathname: string }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [indicator, setIndicator] = useState({ top: 0, height: 0, opacity: 0 });
+/** The capsule behind the active route. One element serves every group, so it glides between them. */
+function ActivePill({ pathname, layoutKey }: { pathname: string; layoutKey: unknown }) {
+  const pillRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const active = container.querySelector('[data-active="true"]') as HTMLElement | null;
-    if (!active) {
-      setIndicator((s) => ({ ...s, opacity: 0 }));
-      return;
-    }
-    const containerRect = container.getBoundingClientRect();
-    const activeRect = active.getBoundingClientRect();
-    setIndicator({ top: activeRect.top - containerRect.top, height: activeRect.height, opacity: 1 });
-  }, [pathname, items]);
+    const pill = pillRef.current;
+    const nav = pill?.parentElement;
+    if (!pill || !nav) return;
+    const place = (): void => {
+      const active = nav.querySelector<HTMLElement>('[data-active="true"]');
+      const folded = active?.closest("[inert]") != null;
+      if (!active || folded) {
+        pill.style.opacity = "0";
+        return;
+      }
+      const from = nav.getBoundingClientRect();
+      const box = active.getBoundingClientRect();
+      const first = pill.style.opacity !== "1";
+      if (first) pill.style.transition = "none";
+      pill.style.transform = `translate(${box.left - from.left}px, ${box.top - from.top}px)`;
+      pill.style.width = `${box.width}px`;
+      pill.style.height = `${box.height}px`;
+      pill.style.opacity = "1";
+      if (first) {
+        void pill.offsetWidth;
+        pill.style.transition = "";
+      }
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [pathname, layoutKey]);
+  return <div ref={pillRef} className="nav-pill" aria-hidden={true} />;
+}
+
+function SidebarItems({ items, pathname }: { items: typeof NAV_GROUPS[number]["items"]; pathname: string }) {
   return (
-    <div ref={containerRef} className="relative">
-      <div
-        className="pointer-events-none absolute left-0 right-0 rounded-[11px] border border-[var(--inner-border)] bg-[var(--active-pill)] shadow-[0_2px_8px_rgba(0,0,0,0.06)] transition-[transform,height,opacity] duration-[var(--dur-macro)] ease-[var(--ease-spring)] will-change-transform"
-        style={{ transform: `translateY(${indicator.top}px)`, height: indicator.height, opacity: indicator.opacity }}
-        aria-hidden={true}
-      />
+    <div className="relative">
       {items.map((item) => (
         <NavLink
           key={item.to}
@@ -304,15 +320,15 @@ function SidebarItems({ items, pathname }: { items: typeof NAV_GROUPS[number]["i
           data-active={pathname === item.to || pathname.startsWith(`${item.to}/`) ? "true" : undefined}
           className={({ isActive }) =>
             cn(
-              "relative flex w-full min-w-0 items-center gap-2.5 rounded-[11px] px-2.5 py-[9px] pointer-coarse:min-h-11 text-[13.5px] font-medium transition-[color,transform,opacity] duration-[var(--dur-micro)] ease-[var(--ease-spring)] active:scale-[0.98]",
+              "nav-item relative flex w-full min-w-0 items-center gap-2.5 rounded-[13px] px-2.5 py-[9px] pointer-coarse:min-h-11 text-[13.5px] font-medium",
               isActive ? "font-semibold text-[var(--text-1)]" : "text-[var(--text-2)] hover:text-[var(--text-1)]"
             )
           }
         >
-          <item.icon size={18} className="relative shrink-0 transition-transform duration-[var(--dur-micro)]" />
-          <span className="relative transition-colors duration-[var(--dur-micro)]">{item.label}</span>
+          <item.icon size={18} className="relative shrink-0" />
+          <span className="relative truncate">{item.label}</span>
           {item.badge && (
-            <span className="relative ml-auto rounded-full bg-[var(--accent-soft)] px-[7px] py-0.5 text-[10.5px] font-semibold text-[var(--accent)] transition-transform duration-[var(--dur-micro)]">
+            <span className="relative ml-auto rounded-full bg-[var(--accent-soft)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--accent)]">
               {item.badge}
             </span>
           )}
@@ -423,7 +439,7 @@ export function AppShell() {
       )}
       style={{
         transform: drawerOpen ? "translateX(0)" : "translateX(calc(-100% - 24px))",
-        transition: "transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)",
+        transition: "transform var(--spring-slow-time) var(--spring)",
       }}
     >
       <div className="flex items-center gap-2.5 px-2 pb-3.5 pt-1.5">
@@ -447,9 +463,10 @@ export function AppShell() {
       </div>
 
       <div
-        className="flex-1 overflow-y-auto scrollbar-fade"
+        className="nav-scroll min-h-0 flex-1 overflow-y-auto scrollbar-fade"
       >
-        <div className="flex flex-col gap-1">
+        <div className="relative flex flex-col gap-1">
+          <ActivePill pathname={location.pathname} layoutKey={toolsExpanded} />
           {NAV_GROUPS.map((group) => {
             const isTools = group.label === "Tools";
             const isToolsActive = isTools && group.items.some((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
@@ -472,19 +489,20 @@ export function AppShell() {
                     <ChevronDown size={16} className={cn("shrink-0 text-[var(--text-3)] transition-transform", showItems && "rotate-180 text-[var(--text-1)]")} aria-hidden="true" />
                   </button>
                 ) : (
-                  <div className="px-2.5 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-3)]">
+                  <div className="px-2.5 pb-1 pt-2.5 text-[12px] font-semibold text-[var(--text-3)]">
                     {group.label}
                   </div>
                 )}
                 {isTools ? (
                   <div
                     id="sidebar-tools-items"
-                    className={cn(
-                      "ml-4 border-l border-[var(--inner-border)] pl-2 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
-                      showItems ? "max-h-[500px] opacity-100" : "max-h-0 opacity-0 pointer-events-none"
-                    )}
+                    className="nav-fold"
+                    data-open={showItems}
+                    inert={!showItems}
                   >
-                    <SidebarItems items={group.items} pathname={location.pathname} />
+                    <div className="min-h-0 overflow-hidden pl-3">
+                      <SidebarItems items={group.items} pathname={location.pathname} />
+                    </div>
                   </div>
                 ) : (
                   <SidebarItems items={group.items} pathname={location.pathname} />
@@ -497,7 +515,7 @@ export function AppShell() {
 
       <div className="mt-auto pt-4">
         <div className="group flex items-center gap-2.5 rounded-[13px] border border-[var(--inner-border)] bg-[var(--hover)] p-[9px_10px]">
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#ff9f0a] to-[#ff375f] text-xs font-bold text-white">AD</div>
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--active-pill)] text-xs font-semibold text-[var(--text-1)]">AD</div>
           <div className="min-w-0 flex-1">
             {editingAdminName ? (
               <form className="flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); const next = adminNameDraft.trim() || "Admin"; setAdminName(next); localStorage.setItem("cartethyia.adminName", next); setEditingAdminName(false); }}>
@@ -531,7 +549,7 @@ export function AppShell() {
       {sidebar}
 
       <div className={cn("flex min-h-0 min-w-0 flex-col gap-4", pathKey === "/console-log" && "h-dvh overflow-hidden [@media(max-height:560px)]:h-auto [@media(max-height:560px)]:overflow-visible")}>
-        <header className={cn("glass z-40 flex items-center gap-2 rounded-[18px] px-3 py-2.5 sm:gap-3.5 sm:px-4 sm:py-3", pathKey === "/console-log" ? "static" : "sticky top-4 [@media(max-height:480px)]:static")}>
+        <header className={cn("glass z-40 flex items-center gap-2 rounded-[18px] px-3 py-2.5 sm:gap-3.5 sm:px-4 sm:py-3", pathKey === "/console-log" ? "static" : "sticky top-0 -mt-2 [@media(max-height:480px)]:static")}>
           <button
             ref={menuButtonRef}
             type="button"
@@ -542,8 +560,8 @@ export function AppShell() {
             <Menu size={18} />
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="page-title truncate text-[15px] font-bold tracking-tight sm:text-[17px]">{meta.title}</h1>
-            <p className="truncate text-[10.5px] text-[var(--text-2)] sm:hidden">{meta.mobileSub}</p>
+            <h1 className="page-title truncate text-[15px] font-bold tracking-tight sm:text-[22px]">{meta.title}</h1>
+            <p className="truncate text-[11.5px] text-[var(--text-2)] sm:hidden">{meta.mobileSub}</p>
             <p className="hidden truncate text-xs text-[var(--text-2)] sm:block">{meta.sub}</p>
           </div>
           <ThemeQuickSwitch />
