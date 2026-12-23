@@ -1,0 +1,231 @@
+import { FRAGMENT_SHADER, MAX_PANES, MAX_QUIET, VERTEX_SHADER } from "./glass-shader";
+
+/** Extra canvas above and below the viewport, so compositor scrolling never uncovers an edge. */
+const OVERSCAN = 0.16;
+const MAX_PIXELS = 3_200_000;
+const UNIFORMS = ["uScale", "uSize", "uTop", "uTime", "uDark", "uLight", "uMark", "uPane", "uPaneInfo", "uCount", "uQuiet", "uQuietCount"] as const;
+
+interface Presence {
+  value: number;
+  seen: boolean;
+}
+
+function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (shader === null) return null;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS) === true) return shader;
+  if (!gl.isContextLost()) console.warn("Glass shader failed to compile", gl.getShaderInfoLog(shader));
+  return null;
+}
+
+function link(gl: WebGL2RenderingContext): WebGLProgram | null {
+  const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (vertex === null || fragment === null || program === null) return null;
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
+  gl.linkProgram(program);
+  return gl.getProgramParameter(program, gl.LINK_STATUS) === true ? program : null;
+}
+
+/**
+ * Draws the landing's glass world into `canvas`. Every `[data-glass]` element under `root` becomes
+ * a refracting pane, every `[data-mark]` element places a glass router mark, and strands fade out
+ * behind `[data-quiet]` text. The canvas lives in
+ * document space and is moved with the scroll, so panes stay locked to their content.
+ *
+ * `html[data-gl]` is set while it runs; without WebGL2 the CSS frosted fallback stays in place.
+ *
+ * @param canvas The canvas inside a wrapper that spans the whole page.
+ * @param root The landing root that holds the marked elements.
+ * @param still Draw settled frames only when something changes (reduced motion).
+ * @returns A cleanup function.
+ */
+export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, still: boolean): () => void {
+  if (typeof WebGL2RenderingContext === "undefined") return () => undefined;
+  const context = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
+  if (context === null) return () => undefined;
+  const gl = context;
+  const html = document.documentElement;
+  const presence = new WeakMap<Element, Presence>();
+  const at = new Map<string, WebGLUniformLocation | null>();
+  const panes = new Float32Array(MAX_PANES * 4);
+  const info = new Float32Array(MAX_PANES * 2);
+  const quiet = new Float32Array(MAX_QUIET * 4);
+  const marks = new Float32Array(8);
+  const light = { x: -0.55, y: -0.85, toX: -0.55, toY: -0.85 };
+  let dark = html.dataset.theme === "dark" ? 1 : 0;
+  let quality = 1;
+  let frame = 0;
+  let last = 0;
+  let clock = 0;
+  let slow = 0;
+  let ready = false;
+
+  const setup = (): boolean => {
+    const program = link(gl);
+    if (program === null) return false;
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const position = gl.getAttribLocation(program, "aPos");
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+    for (const name of UNIFORMS) at.set(name, gl.getUniformLocation(program, name));
+    html.dataset.gl = "on";
+    return true;
+  };
+
+  /** Grows an element's glass from nothing once it is well inside the viewport. */
+  const settle = (element: Element, box: DOMRect, step: number, speed: number): number => {
+    let entry = presence.get(element);
+    if (entry === undefined) {
+      entry = { value: still ? 1 : 0, seen: still };
+      presence.set(element, entry);
+    }
+    if (!entry.seen && box.top < window.innerHeight * 0.94 && box.bottom > 0) entry.seen = true;
+    if (entry.seen) entry.value += (1 - entry.value) * (1 - Math.exp(-step * speed));
+    if (entry.value > 0.999) entry.value = 1;
+    return entry.value;
+  };
+
+  const draw = (now: number): void => {
+    const step = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    if (!still) clock += step;
+    const width = html.clientWidth;
+    const pageTop = root.getBoundingClientRect().top;
+    const height = Math.min(Math.ceil(window.innerHeight * (1 + OVERSCAN * 2)), root.offsetHeight);
+    const scale = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(MAX_PIXELS / (width * height))) * quality;
+    const top = Math.round(Math.max(0, Math.min(-pageTop - window.innerHeight * OVERSCAN, root.offsetHeight - height)));
+    const pixelWidth = Math.round(width * scale);
+    const pixelHeight = Math.round(height * scale);
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+    canvas.style.transform = `translate3d(0, ${top}px, 0)`;
+
+    let count = 0;
+    root.querySelectorAll<HTMLElement>("[data-glass]").forEach((element) => {
+      const box = element.getBoundingClientRect();
+      const y = box.top - pageTop;
+      if (count >= MAX_PANES || box.width === 0 || y > top + height + 60 || y + box.height < top - 60) return;
+      panes.set([box.left, y, box.width, box.height], count * 4);
+      info.set([Math.min(Number(element.dataset.glass) || 28, box.height / 2, box.width / 2), settle(element, box, step, 3.2)], count * 2);
+      count += 1;
+    });
+    let hushed = 0;
+    root.querySelectorAll<HTMLElement>("[data-quiet]").forEach((element) => {
+      const box = element.getBoundingClientRect();
+      const y = box.top - pageTop;
+      if (hushed >= MAX_QUIET || y > top + height || y + box.height < top) return;
+      quiet.set([box.left, y, box.width, box.height], hushed * 4);
+      hushed += 1;
+    });
+    root.querySelectorAll<HTMLElement>("[data-mark]").forEach((element, index) => {
+      if (index > 1) return;
+      const box = element.getBoundingClientRect();
+      marks.set([box.left + box.width / 2, box.top - pageTop + box.height / 2, box.width / 2, settle(element, box, step, 2.1)], index * 4);
+    });
+
+    const target = html.dataset.theme === "dark" ? 1 : 0;
+    dark += (target - dark) * (still ? 1 : 1 - Math.exp(-step * 9));
+    light.x += (light.toX - light.x) * (1 - Math.exp(-step * 5));
+    light.y += (light.toY - light.y) * (1 - Math.exp(-step * 5));
+
+    const loc = (name: (typeof UNIFORMS)[number]): WebGLUniformLocation | null => at.get(name) ?? null;
+    gl.viewport(0, 0, pixelWidth, pixelHeight);
+    gl.uniform1f(loc("uScale"), pixelHeight / height);
+    gl.uniform2f(loc("uSize"), width, height);
+    gl.uniform1f(loc("uTop"), top);
+    gl.uniform1f(loc("uTime"), clock + 20);
+    gl.uniform1f(loc("uDark"), dark);
+    gl.uniform2f(loc("uLight"), light.x, light.y);
+    gl.uniform4fv(loc("uMark"), marks);
+    gl.uniform4fv(loc("uPane"), panes);
+    gl.uniform2fv(loc("uPaneInfo"), info);
+    gl.uniform1i(loc("uCount"), count);
+    gl.uniform4fv(loc("uQuiet"), quiet);
+    gl.uniform1i(loc("uQuietCount"), hushed);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  const loop = (now: number): void => {
+    frame = 0;
+    if (!ready) return;
+    const gap = now - last;
+    // A machine that keeps missing frames gets a softer canvas instead of a stuttering page.
+    if (gap > 24 && gap < 200) slow += 1;
+    else slow = Math.max(0, slow - 0.5);
+    if (slow > 24 && quality > 0.5) {
+      quality = Math.max(0.5, quality - 0.2);
+      slow = 0;
+    }
+    draw(now);
+    if (!still) frame = window.requestAnimationFrame(loop);
+  };
+  const wake = (): void => {
+    if (frame === 0 && ready && document.visibilityState === "visible") frame = window.requestAnimationFrame(loop);
+  };
+  const sleep = (): void => {
+    if (document.visibilityState === "visible") {
+      last = performance.now();
+      wake();
+      return;
+    }
+    window.cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  const onPointer = (event: PointerEvent): void => {
+    if (event.pointerType !== "mouse") return;
+    const x = (event.clientX / window.innerWidth) * 2 - 1;
+    const y = (event.clientY / window.innerHeight) * 2 - 1;
+    light.toX = x * 0.9;
+    light.toY = Math.min(-0.35, y * 0.7 - 0.55);
+  };
+  const onLost = (event: Event): void => {
+    event.preventDefault();
+    ready = false;
+    delete html.dataset.gl;
+  };
+  const onRestored = (): void => {
+    ready = setup();
+    wake();
+  };
+
+  ready = setup();
+  if (!ready) return () => undefined;
+  last = performance.now();
+  wake();
+  canvas.addEventListener("webglcontextlost", onLost);
+  canvas.addEventListener("webglcontextrestored", onRestored);
+  document.addEventListener("visibilitychange", sleep);
+  const watchers: Array<{ disconnect: () => void }> = [];
+  if (still) {
+    window.addEventListener("scroll", wake, { passive: true });
+    const size = new ResizeObserver(wake);
+    size.observe(root);
+    const theme = new MutationObserver(wake);
+    theme.observe(html, { attributes: true, attributeFilter: ["data-theme"] });
+    watchers.push(size, theme);
+  } else {
+    window.addEventListener("pointermove", onPointer, { passive: true });
+  }
+  return () => {
+    ready = false;
+    window.cancelAnimationFrame(frame);
+    canvas.removeEventListener("webglcontextlost", onLost);
+    canvas.removeEventListener("webglcontextrestored", onRestored);
+    document.removeEventListener("visibilitychange", sleep);
+    window.removeEventListener("scroll", wake);
+    window.removeEventListener("pointermove", onPointer);
+    watchers.forEach((watcher) => watcher.disconnect());
+    delete html.dataset.gl;
+  };
+}

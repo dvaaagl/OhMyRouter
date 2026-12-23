@@ -3,23 +3,19 @@ export type Lang = "id" | "en";
 
 /** All visible landing copy for one language. */
 export interface LandingCopy {
-  readonly nav: { readonly models: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string; readonly console: string; readonly account: string };
+  readonly nav: { readonly features: string; readonly models: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string; readonly console: string; readonly account: string };
   readonly buyTelegram: string;
   readonly buyUnset: string;
   readonly heroTitle: readonly [string, string];
   readonly heroBody: string;
   readonly heroPrice: (price: string, perToken: boolean) => string;
   readonly heroGuide: string;
-  /** Hero line two, split so one word can be set in the dot-matrix accent. */
-  readonly heroAccent: { readonly before: string; readonly accent: string; readonly after: string };
   readonly heroLead: string;
-  readonly heroFor: string;
   readonly heroModels: string;
   readonly live: (count: number) => string;
-  readonly spec: { readonly from: (price: string) => string; readonly parallel: (count: number) => string; readonly qris: string; readonly telegram: string };
-  readonly stage: { readonly agents: string; readonly file: string; readonly trace: string; readonly caption: string; readonly reroute: string; readonly streaming: string; readonly copy: string; readonly copied: string; readonly works: string; readonly settings: string };
-  readonly statement: readonly [string, string, string, string];
-  readonly kicker: { readonly features: string; readonly catalog: string; readonly pricing: string; readonly buy: string; readonly guide: string; readonly faq: string };
+  readonly stage: { readonly agents: string; readonly copy: string; readonly copied: string; readonly works: string; readonly settings: string };
+  /** The interactive failover board. Lanes are an illustration and the copy says so. */
+  readonly board: { readonly title: string; readonly body: string; readonly hint: string; readonly request: string; readonly lane: (name: string) => string; readonly up: string; readonly down: string; readonly served: (name: string) => string; readonly none: string; readonly reset: string; readonly caption: string };
   readonly catalog: {
     readonly title: string;
     readonly body: string;
@@ -51,7 +47,6 @@ export interface LandingCopy {
     readonly noteUnlimited: string;
     readonly unset: string;
     readonly reseller: {
-      readonly kicker: string;
       readonly title: string;
       readonly body: string;
       readonly slots: (count: number) => string;
@@ -60,7 +55,7 @@ export interface LandingCopy {
       readonly term: string;
     };
   };
-  readonly features: { readonly title: string; readonly body: string; readonly compat: { readonly title: string; readonly body: string }; readonly failover: { readonly title: string; readonly body: string }; readonly stream: { readonly title: string; readonly body: string; readonly sample: string }; readonly qris: { readonly title: string; readonly body: string }; readonly telegram: { readonly title: string; readonly body: string; readonly paid: string; readonly key: string }; readonly tools: { readonly title: string; readonly body: string } };
+  readonly features: { readonly compat: { readonly title: string; readonly body: string }; readonly stream: { readonly title: string; readonly body: string; readonly sample: string }; readonly qris: { readonly title: string; readonly body: string }; readonly telegram: { readonly title: string; readonly body: string; readonly paid: string; readonly key: string }; readonly tools: { readonly title: string; readonly body: string } };
   readonly buy: { readonly title: string; readonly body: string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
   readonly guide: {
     readonly title: string;
@@ -78,34 +73,41 @@ export interface LandingCopy {
   };
   readonly faq: { readonly title: string; readonly items: ReadonlyArray<{ readonly q: string; readonly a: string }>; readonly errorsTitle: string; readonly errors: ReadonlyArray<{ readonly code: string; readonly text: string }> };
   readonly closing: { readonly title: string; readonly body: string };
-  readonly closingAccent: { readonly before: string; readonly accent: string; readonly after: string };
   readonly footer: { readonly tagline: string; readonly rights: string; readonly product: string; readonly start: string; readonly status: string; readonly statusDown: string };
   readonly a11y: { readonly skip: string; readonly menu: string; readonly toLight: string; readonly toDark: string; readonly lang: string };
 }
 
 export const COPY: Readonly<Record<Lang, LandingCopy>> = {
   id: {
-    nav: { models: "Model", pricing: "Harga", buy: "Cara beli", guide: "Panduan", faq: "FAQ", console: "Console", account: "Masuk" },
+    nav: { features: "Fitur", models: "Model", pricing: "Harga", buy: "Cara beli", guide: "Panduan", faq: "FAQ", console: "Console", account: "Masuk" },
     buyTelegram: "Beli via Telegram",
     buyUnset: "Kontak Telegram belum diatur",
     heroTitle: ["Satu router untuk", "semua agent coding."],
     heroBody: "API key AI untuk Claude Code, Cline dan OpenCode. Oh My Router menyatukan model dari banyak provider di satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan. Kalau satu provider gagal, request pindah jalur sendiri.",
     heroPrice: (price, perToken) => (perToken ? `Mulai ${price}, unlimited atau per token` : `Mulai ${price}, token unlimited`),
     heroGuide: "Lihat cara pakai",
-    heroAccent: { before: "semua ", accent: "agent", after: " coding." },
     heroLead: "Satu endpoint yang kompatibel dengan OpenAI dan Anthropic. Ganti base URL dan API key, kodemu tetap jalan. Kalau satu provider gagal, request pindah jalur sendiri.",
-    heroFor: "Untuk",
     heroModels: "Lihat model live",
     live: (count) => `${count} model aktif sekarang`,
-    spec: { from: (price) => `Mulai ${price}`, parallel: (count) => `sampai ${count} request paralel`, qris: "Bayar QRIS", telegram: "Key dikirim lewat Telegram" },
-    stage: { agents: "Agent", file: "Konfigurasi", trace: "Jejak rute", caption: "Ilustrasi alur request, bukan data live", reroute: "pindah jalur", streaming: "streaming jawaban", copy: "Salin", copied: "Tersalin", works: "Jalan juga di", settings: "Isi di pengaturan" },
-    statement: ["Satu API key untuk semua agent coding.", "Bayar pakai QRIS,", "terima key di Telegram,", "tanpa kartu kredit."],
-    kicker: { features: "Fitur", catalog: "Katalog · live", pricing: "Paket · IDR", buy: "Cara beli", guide: "Panduan", faq: "FAQ" },
+    stage: { agents: "Tool atau SDK", copy: "Salin", copied: "Tersalin", works: "Jalan juga di", settings: "Isi di pengaturan" },
+    board: {
+      title: "Satu jalur mati, request tetap sampai",
+      body: "Kalau satu provider gagal, request dicoba lewat jalur lain tanpa kamu ubah apa pun.",
+      hint: "Coba sendiri: matikan jalurnya.",
+      request: "Request kamu",
+      lane: (name) => `Jalur ${name}`,
+      up: "Aktif",
+      down: "Mati",
+      served: (name) => `Dijawab lewat jalur ${name}`,
+      none: "Semua jalur mati, request ditolak",
+      reset: "Nyalakan semua",
+      caption: "Ilustrasi alur request, bukan data live",
+    },
     catalog: {
       title: "Model yang aktif sekarang",
       body: "Daftar ini dibaca langsung dari gateway. Hanya model dari provider yang sedang aktif yang tampil.",
       search: "Cari model atau provider",
-      copyHint: "Klik baris untuk menyalin ID model",
+      copyHint: "Klik untuk menyalin ID model",
       copied: "Tersalin",
       loading: "Memuat katalog",
       empty: "Belum ada model aktif. Katalog akan terisi otomatis begitu provider diaktifkan.",
@@ -132,7 +134,6 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       noteUnlimited: "Paket unlimited bebas dipakai sampai masa aktif habis, lalu bisa diperpanjang dari bot Telegram.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
       reseller: {
-        kicker: "Reseller · resmi",
         title: "Jual ulang, dengan sub-key per pelanggan",
         body: "Beli paket reseller, lalu buat sub-key untuk tiap pelangganmu langsung dari bot Telegram. Respons AI di sub-key tidak membawa notice anti-reseller.",
         slots: (count) => `${count} sub-key untuk pelangganmu`,
@@ -142,10 +143,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       },
     },
     features: {
-      title: "Semua yang kamu butuh, di satu endpoint",
-      body: "Gateway yang dibuat untuk dipakai coding tiap hari: format standar, jalur cadangan, dan pembayaran yang tidak ribet.",
       compat: { title: "Kompatibel OpenAI dan Anthropic", body: "Chat Completions, Responses, dan Messages. Cukup ganti base URL dan API key." },
-      failover: { title: "Pindah jalur otomatis", body: "Kalau satu provider gagal, request dicoba lewat jalur lain tanpa kamu ubah apa pun." },
       stream: { title: "Streaming real-time", body: "SSE dengan \"stream\": true, jawaban muncul sambil ditulis.", sample: "Vector database menyimpan data sebagai vektor angka supaya pencarian berdasarkan makna jadi cepat." },
       qris: { title: "Bayar pakai QRIS", body: "Scan dari mobile banking atau e-wallet apa pun. Tanpa kartu kredit." },
       telegram: { title: "Key dikirim lewat Telegram", body: "Beli, perpanjang, ganti, atau jeda key langsung dari chat.", paid: "Pembayaran diterima", key: "Ini API key kamu" },
@@ -193,27 +191,34 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "Satu key, siap dalam satu chat.", body: "Pilih paket, bayar, dan arahkan kodemu ke gateway." },
-    closingAccent: { before: "Mulai coding dalam ", accent: "satu", after: " chat." },
     footer: { tagline: "Gateway AI yang menyatukan banyak model di satu endpoint.", rights: "Oh My Router", product: "Produk", start: "Mulai", status: "Gateway online", statusDown: "Status gateway belum terbaca" },
     a11y: { skip: "Langsung ke konten", menu: "Menu", toLight: "Ganti ke tema terang", toDark: "Ganti ke tema gelap", lang: "Ganti bahasa ke English" },
   },
   en: {
-    nav: { models: "Models", pricing: "Pricing", buy: "How to buy", guide: "Guide", faq: "FAQ", console: "Console", account: "Sign in" },
+    nav: { features: "Features", models: "Models", pricing: "Pricing", buy: "How to buy", guide: "Guide", faq: "FAQ", console: "Console", account: "Sign in" },
     buyTelegram: "Buy on Telegram",
     buyUnset: "Telegram contact not set yet",
     heroTitle: ["One router for", "every coding agent."],
     heroBody: "An AI API key for Claude Code, Cline and OpenCode. Oh My Router brings models from many providers behind one endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running. When one provider fails, the request takes another route on its own.",
     heroPrice: (price, perToken) => (perToken ? `From ${price}, unlimited or pay per token` : `From ${price}, unlimited tokens`),
     heroGuide: "See how it works",
-    heroAccent: { before: "every coding ", accent: "agent", after: "." },
     heroLead: "One endpoint compatible with OpenAI and Anthropic. Swap the base URL and API key, and your code keeps running. When one provider fails, the request takes another route on its own.",
-    heroFor: "For",
     heroModels: "See live models",
     live: (count) => `${count} models live right now`,
-    spec: { from: (price) => `From ${price}`, parallel: (count) => `up to ${count} parallel requests`, qris: "Pay with QRIS", telegram: "Keys arrive on Telegram" },
-    stage: { agents: "Agent", file: "Config", trace: "Route trace", caption: "Illustration of a request, not live data", reroute: "rerouting", streaming: "streaming the answer", copy: "Copy", copied: "Copied", works: "Also works with", settings: "Set in settings" },
-    statement: ["One API key for every coding agent.", "Pay with QRIS,", "get the key on Telegram,", "no credit card."],
-    kicker: { features: "Features", catalog: "Catalog · live", pricing: "Packages · IDR", buy: "How to buy", guide: "Guide", faq: "FAQ" },
+    stage: { agents: "Tool or SDK", copy: "Copy", copied: "Copied", works: "Also works with", settings: "Set in settings" },
+    board: {
+      title: "One route dies, the request still lands",
+      body: "When one provider fails, the request is retried on another route without you changing anything.",
+      hint: "Try it: switch a route off.",
+      request: "Your request",
+      lane: (name) => `Route ${name}`,
+      up: "Up",
+      down: "Down",
+      served: (name) => `Answered through route ${name}`,
+      none: "Every route is down, request refused",
+      reset: "Turn all on",
+      caption: "Illustration of a request, not live data",
+    },
     catalog: {
       title: "Models live right now",
       body: "This list is read directly from the gateway. Only models from currently active providers appear.",
@@ -245,7 +250,6 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       noteUnlimited: "Unlimited packages can be used freely until they expire, then renewed from the Telegram bot.",
       unset: "Buy buttons turn on once the Telegram contact is set.",
       reseller: {
-        kicker: "Resellers · official",
         title: "Resell it, with a sub-key per customer",
         body: "Buy a reseller plan, then mint a sub-key for each of your customers right from the Telegram bot. Responses on sub-keys carry no anti-reseller notice.",
         slots: (count) => `${count} sub-keys for your customers`,
@@ -255,10 +259,7 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       },
     },
     features: {
-      title: "Everything you need, behind one endpoint",
-      body: "A gateway built for coding every day: standard formats, fallback routes, and payment without the hassle.",
       compat: { title: "OpenAI and Anthropic compatible", body: "Chat Completions, Responses, and Messages. Just change the base URL and API key." },
-      failover: { title: "Automatic rerouting", body: "When one provider fails, the request is retried on another route without you changing anything." },
       stream: { title: "Real-time streaming", body: "SSE with \"stream\": true, so answers appear as they are written.", sample: "A vector database stores data as numeric vectors so searching by meaning stays fast." },
       qris: { title: "Pay with QRIS", body: "Scan from any mobile banking or e-wallet app. No credit card." },
       telegram: { title: "Keys arrive on Telegram", body: "Buy, renew, rotate, or pause a key right from the chat.", paid: "Payment received", key: "Here is your API key" },
@@ -306,7 +307,6 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       ],
     },
     closing: { title: "One key, ready in one chat.", body: "Pick a package, pay, and point your code at the gateway." },
-    closingAccent: { before: "Start coding in ", accent: "one", after: " chat." },
     footer: { tagline: "An AI gateway that brings many models behind one endpoint.", rights: "Oh My Router", product: "Product", start: "Get started", status: "Gateway online", statusDown: "Gateway status not read yet" },
     a11y: { skip: "Skip to content", menu: "Menu", toLight: "Switch to light theme", toDark: "Switch to dark theme", lang: "Ganti bahasa ke Indonesia" },
   },
