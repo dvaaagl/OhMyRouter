@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { reducedMotion } from "./motion";
 
@@ -24,6 +24,21 @@ export const QR_CELLS = (() => {
   }
   return cells;
 })();
+
+const TOKENS = /("[^"\n]*"|'[^'\n]*')|((?<!:)\/\/.*|^\s*#.*)|\b(export|import|from|const|new|await|for|in|of|print|curl|claude|codex)\b/gm;
+
+/** Colours strings, comments and keywords in a snippet; the text itself is unchanged. */
+export function Tinted({ code }: { readonly code: string }) {
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const match of code.matchAll(TOKENS)) {
+    parts.push(code.slice(end, match.index));
+    const kind = match[1] !== undefined ? "str" : match[2] !== undefined ? "rem" : "key";
+    parts.push(<span key={match.index} className={kind}>{match[0]}</span>);
+    end = match.index + match[0].length;
+  }
+  return <>{parts}{code.slice(end)}</>;
+}
 
 /** Types the streaming sample out while it is on screen, then starts over. Readable in full to assistive tech. */
 export function StreamLine({ text }: { readonly text: string }) {

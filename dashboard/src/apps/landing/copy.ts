@@ -60,7 +60,7 @@ export interface LandingCopy {
     };
   };
   readonly features: { readonly compat: { readonly title: string; readonly body: string }; readonly stream: { readonly title: string; readonly body: string; readonly sample: string }; readonly qris: { readonly title: string; readonly body: string }; readonly telegram: { readonly title: string; readonly body: string; readonly paid: string; readonly key: string }; readonly tools: { readonly title: string; readonly body: string } };
-  readonly buy: { readonly title: string; readonly body: string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
+  readonly buy: { readonly title: string; readonly body: string; readonly choose: string; readonly example: string; readonly plan: (name: string) => string; readonly steps: ReadonlyArray<{ readonly title: string; readonly body: string }> };
   readonly guide: {
     readonly title: string;
     readonly body: string;
@@ -160,8 +160,11 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buy: {
       title: "Belinya lewat chat",
       body: "Tidak perlu kartu kredit dan tidak perlu membuat akun.",
+      choose: "Pilih paket",
+      example: "Contoh QR",
+      plan: (name) => `Beli ${name}`,
       steps: [
-        { title: "Pilih paket", body: "Tekan tombol beli, lalu sebutkan paket yang kamu mau di Telegram." },
+        { title: "Pilih paket", body: "Pilih di sini. Tombol beli langsung membuka paket itu di Telegram." },
         { title: "Bayar dengan QRIS", body: "Scan dari mobile banking atau e-wallet yang mendukung QRIS." },
         { title: "Terima API key", body: "Key dikirim lewat chat setelah pembayaran terkonfirmasi. Simpan baik-baik." },
       ],
@@ -280,8 +283,11 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
     buy: {
       title: "Checkout happens in chat",
       body: "No credit card and no account to create.",
+      choose: "Pick a package",
+      example: "Sample QR",
+      plan: (name) => `Buy ${name}`,
       steps: [
-        { title: "Pick a package", body: "Press a buy button, then tell us which package you want on Telegram." },
+        { title: "Pick a package", body: "Choose it here. The buy button opens that package straight in Telegram." },
         { title: "Pay with QRIS", body: "Scan from any mobile banking or e-wallet app that supports QRIS." },
         { title: "Receive your API key", body: "The key arrives in chat once payment is confirmed. Keep it safe." },
       ],

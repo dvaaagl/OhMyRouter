@@ -42,6 +42,12 @@ uniform vec3 uPointer;
 uniform vec3 uDrop;
 /* How far each mark has been turned by scrolling. */
 uniform vec2 uTurn;
+/* How far scrolling bows the panes, in pixels. */
+uniform float uFlex;
+/* A pulled mark, in mark units: the pull, then the point that was grabbed. */
+uniform vec4 uPull;
+uniform float uPulled;
+vec4 pull = vec4(0.0);
 
 /* How visible strands are at this pixel; text outside the panes sets it low. */
 float strands = 1.0;
@@ -119,6 +125,13 @@ float boxSdf(vec2 p, vec2 half_, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+/* A pane is soft: it lags behind the scroll in the middle and leans out towards the cursor. */
+float paneSdf(vec2 q, vec2 half_, float r, vec2 hand) {
+  float across = q.x / half_.x;
+  q.y -= uFlex * max(0.0, 1.0 - across * across);
+  return boxSdf(q, half_, r) - 7.0 * uPointer.z * exp(-dot(q - hand, q - hand) / 7000.0);
+}
+
 /* The logo as distances: a petal is a ring sector cut by two straight edges. */
 float petal(vec2 q) {
   float ring = abs(length(q) - 72.5) - 25.5;
@@ -128,6 +141,8 @@ float petal(vec2 q) {
 }
 float markSdf(vec2 q, float gone, float turn, vec3 drop) {
   float free = length(q - drop.xy) - 17.0 * drop.z;
+  vec2 held = q - pull.zw - pull.xy * 0.6;
+  q -= pull.xy * exp(-dot(held, held) / 5200.0);
   float swing = 0.05 * sin(uTime * 0.5) - gone * 1.5 - turn;
   float c = cos(swing), s = sin(swing);
   q = mat2(c, -s, s, c) * q;
@@ -158,7 +173,9 @@ vec3 glass(vec2 p, float d, vec2 n, float bevel, float power, float frost, float
   col = mix(col, fill, body * (1.0 - 0.72 * t * t));
   vec3 normal = normalize(vec3(n * t, sqrt(max(0.02, 1.0 - t * t))));
   vec3 key = normalize(vec3(uLight, 0.75));
-  float spec = pow(max(dot(normal, normalize(key + vec3(0.0, 0.0, 1.0))), 0.0), 60.0) * step(0.02, t);
+  // Measured against the flat middle, so the highlight fades out there instead of ending in a seam.
+  vec3 halfway = normalize(key + vec3(0.0, 0.0, 1.0));
+  float spec = max(0.0, pow(max(dot(normal, halfway), 0.0), 60.0) - pow(halfway.z, 60.0));
   float facing = dot(n, normalize(uLight));
   float rim = smoothstep(-2.2, -0.4, d);
   float inner = smoothstep(-bevel * 0.5, 0.0, d);
@@ -191,6 +208,7 @@ void main() {
     float gone = 1.0 - here;
     float turn = i == 0 ? uTurn.x : uTurn.y;
     vec3 drop = vec3((uDrop.xy - uMark[i].xy) / R * 100.0, i == 0 ? uDrop.z : 0.0);
+    pull = abs(uPulled - float(i)) < 0.5 ? uPull : vec4(0.0);
     float shade = markSdf(local - vec2(0.0, 11.0), gone, turn, drop) * unit;
     col *= 1.0 - mix(vec3(0.24, 0.19, 0.07), vec3(0.42), uDark) * here * exp(-max(shade, 0.0) / (R * 0.13)) * step(0.0, shade + R);
     float d = markSdf(local, gone, turn, drop);
@@ -216,19 +234,23 @@ void main() {
     float here = uPaneInfo[i].y;
     vec2 q = p - c;
     if (abs(q.x) > half_.x + 70.0 || abs(q.y) > half_.y + 100.0) continue;
-    float d = boxSdf(q, half_, r);
+    vec2 hand = uPointer.xy - c;
+    float d = paneSdf(q, half_, r, hand);
     if (d > 0.0) {
-      float below = boxSdf(q - vec2(0.0, 20.0), half_ - 6.0, r);
+      float below = paneSdf(q - vec2(0.0, 20.0), half_ - 6.0, r, hand);
       col *= 1.0 - mix(vec3(0.115, 0.090, 0.035), vec3(0.36), uDark) * here * exp(-max(below, 0.0) / 20.0);
     }
     if (d < 1.5) {
       vec2 e = vec2(0.5, 0.0);
-      vec2 grad = vec2(boxSdf(q + e.xy, half_, r) - boxSdf(q - e.xy, half_, r), boxSdf(q + e.yx, half_, r) - boxSdf(q - e.yx, half_, r));
-      vec2 n = grad / max(length(grad), 0.0001);
+      vec2 n = vec2(0.0, -1.0);
+      // Only the bevel needs a direction; the flat middle skips the extra distance lookups.
+      if (d > -19.0) {
+        vec2 grad = vec2(paneSdf(q + e.xy, half_, r, hand) - paneSdf(q - e.xy, half_, r, hand), paneSdf(q + e.yx, half_, r, hand) - paneSdf(q - e.yx, half_, r, hand));
+        n = grad / max(length(grad), 0.0001);
+      }
       vec3 fill = mix(vec3(0.985, 0.99, 1.0), vec3(0.050, 0.062, 0.098), uDark);
-      vec3 pane = glass(p, d, n, min(26.0, r), 58.0 * here, 9.0 * here, mix(0.70, 0.74, uDark) * here, fill, 1.0 - 0.8 * uDark);
-      vec2 hand = p - uPointer.xy;
-      pane = mix(pane, mix(SKY, vec3(1.0), 0.25), exp(-dot(hand, hand) / 26000.0) * uPointer.z * mix(0.17, 0.10, uDark));
+      vec3 pane = glass(p, d, n, min(17.0, r), 46.0 * here, 9.0 * here, mix(0.70, 0.74, uDark) * here, fill, 1.0 - 0.8 * uDark);
+      pane = mix(pane, mix(SKY, vec3(1.0), 0.25), exp(-dot(q - hand, q - hand) / 26000.0) * uPointer.z * mix(0.17, 0.10, uDark));
       col = mix(col, pane, (1.0 - smoothstep(-aa, aa, d)) * smoothstep(0.0, 0.2, here));
     }
   }

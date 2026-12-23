@@ -96,7 +96,7 @@ export function LandingPage() {
 
       <header className="site-header">
         <div className={menuOpen ? "bar is-open" : "bar"} data-lg="" data-lg-band="16" data-lg-strength="34">
-          <a href="#konten" className="brand" aria-label="Oh My Router"><RouterMark size={24} /><strong>Oh My Router</strong></a>
+          <a href="#konten" className="brand" aria-label="Oh My Router"><RouterMark size={34} /><strong>Oh My Router</strong></a>
           <nav className="site-nav" id="site-nav" ref={nav}>
             <i className="nav-thumb" aria-hidden="true" style={thumb} />
             {navItems.map((item) => (
@@ -171,7 +171,7 @@ export function LandingPage() {
       <footer className="site-footer">
         <div className="pane" data-glass="32">
           <div className="footer-brand">
-            <span className="brand"><RouterMark size={24} /><strong>Oh My Router</strong></span>
+            <span className="brand"><RouterMark size={34} /><strong>Oh My Router</strong></span>
             <p>{t.footer.tagline}</p>
             <p className={entries === null ? "status" : "status is-up"}>{entries === null ? t.footer.statusDown : t.footer.status}</p>
           </div>

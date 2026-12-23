@@ -57,14 +57,14 @@ describe("LandingPage", () => {
     store = { ...STORE, botUrl: null };
     mockCatalog(okCatalog([]));
     render(<LandingPage />);
-    expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
+    expect((await screen.findAllByText("Rp13.500"))[0]).toBeInTheDocument();
     for (const button of screen.getAllByRole("button", { name: "Beli via Telegram" })) expect(button).toBeDisabled();
   });
 
   test("shows store packages and deep-links each one to the bot", async () => {
     mockCatalog(okCatalog([]));
     render(<LandingPage />);
-    expect(await screen.findByText("Rp13.500")).toBeInTheDocument();
+    expect((await screen.findAllByText("Rp13.500"))[0]).toBeInTheDocument();
     // The quota row of the package card names the unlimited token allowance.
     expect(within(document.getElementById("harga") as HTMLElement).getByText(/Token: Unlimited/)).toBeInTheDocument();
     const links = await screen.findAllByRole("link", { name: "Beli via Telegram" });
@@ -92,7 +92,7 @@ describe("LandingPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Jalur C" }));
     expect(screen.getByText(/Semua jalur mati/)).toBeInTheDocument();
     expect(board.dataset.board).toBe("0 0 0");
-    await screen.findByText("Rp13.500");
+    (await screen.findAllByText("Rp13.500"))[0];
   });
 
   test("filters models by family, fills the chosen model in, and prices each day", async () => {
@@ -106,5 +106,16 @@ describe("LandingPage", () => {
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "beta-1" } });
     expect(document.getElementById("quick-code")).toHaveTextContent('ANTHROPIC_MODEL="beta-1"');
     expect(await screen.findByText("Rp964 per hari")).toBeInTheDocument();
+  });
+
+  test("follows the chosen package through the checkout", async () => {
+    store = { ...STORE, packages: [...STORE.packages, { id: "pro", name: "Pro", priceIdr: 48000, activeDays: 14, parallelRequests: 10, recommended: false }] };
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    const checkout = within(document.getElementById("beli") as HTMLElement);
+    expect(await checkout.findByRole("radio", { name: /Reguler/ })).toBeChecked();
+    fireEvent.click(checkout.getByRole("radio", { name: /Pro/ }));
+    expect(checkout.getByRole("link", { name: "Beli Pro" })).toHaveAttribute("href", "https://t.me/test_bot?start=buy_pro");
+    expect(checkout.getAllByText("Rp48.000")).toHaveLength(2);
   });
 });

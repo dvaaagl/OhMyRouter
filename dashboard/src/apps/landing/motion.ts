@@ -9,10 +9,9 @@ export function reducedMotion(): boolean {
 }
 
 /**
- * The landing's motion layer: `[data-reveal]` blocks rise into focus once when they enter the
- * viewport (the hidden state only applies after `html.js-motion` is set, so content stays visible
- * without JavaScript), the glass world starts behind the page, and the `[data-lg]` navigation gets
- * the one filter that refracts real page content.
+ * The landing's motion layer: the glass world starts behind the page, the `[data-lg]` navigation gets
+ * the one filter that refracts real page content, and `html.js-motion` turns on the CSS entrances, so
+ * content stays visible without JavaScript.
  *
  * @param rootRef The landing root element.
  */
@@ -43,36 +42,9 @@ export function useLandingMotion(rootRef: RefObject<HTMLElement | null>): void {
     const canvas = node.querySelector<HTMLCanvasElement>("canvas.world");
     if (canvas !== null) cleanups.push(mountGlassWorld(canvas, node, reducedMotion()));
 
-    // Without IntersectionObserver nothing could reveal, so the page stays static and fully visible.
-    if (!reducedMotion() && typeof IntersectionObserver === "function") {
+    if (!reducedMotion()) {
       html.classList.add("js-motion");
       cleanups.push(() => html.classList.remove("js-motion"));
-      const revealer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            entry.target.classList.add("in");
-            revealer.unobserve(entry.target);
-          }
-        },
-        { rootMargin: "0px 0px -10% 0px", threshold: 0.08 },
-      );
-      const watched = new WeakSet<Element>();
-      // Package slips render after the store loads, so late nodes are picked up too.
-      const scan = (): void => {
-        node.querySelectorAll("[data-reveal]").forEach((item) => {
-          if (watched.has(item)) return;
-          watched.add(item);
-          revealer.observe(item);
-        });
-      };
-      scan();
-      const mutations = new MutationObserver(scan);
-      mutations.observe(node, { childList: true, subtree: true });
-      cleanups.push(() => {
-        mutations.disconnect();
-        revealer.disconnect();
-      });
     }
 
     return () => cleanups.forEach((cleanup) => cleanup());

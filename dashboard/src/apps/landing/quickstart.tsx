@@ -5,6 +5,7 @@ import { CopyButton, Picker } from "./controls";
 import type { LandingCopy } from "./copy";
 import { useCopy } from "./data";
 import { SNIPPETS } from "./snippets";
+import { Tinted } from "./visuals";
 
 /** Pick a tool or SDK and copy its exact configuration, filled with a model that is live now. */
 export function Quickstart({ t, models }: { readonly t: LandingCopy; readonly models: readonly string[] }) {
@@ -46,7 +47,7 @@ export function Quickstart({ t, models }: { readonly t: LandingCopy; readonly mo
               <span>{snippet.file}</span>
               <CopyButton t={t} done={copied === snippet.id} onCopy={() => copy(snippet.id, code)} />
             </div>
-            <pre tabIndex={0}><code key={`${snippet.id} ${model}`}>{code}</code></pre>
+            <pre tabIndex={0}><code key={`${snippet.id} ${model}`}><Tinted code={code} /></code></pre>
           </div>
           <dl className="facts">
             {facts.map(([label, value]) => (
