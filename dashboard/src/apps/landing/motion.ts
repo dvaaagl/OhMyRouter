@@ -26,12 +26,16 @@ export function useLandingMotion(rootRef: RefObject<HTMLElement | null>): void {
     const onScroll = (): void => {
       if (window.scrollY > 24) html.setAttribute("data-scrolled", "");
       else html.removeAttribute("data-scrolled");
+      // The phone buy bar shows between the hero and the closing call, which have their own buttons.
+      const rest = html.scrollHeight - window.scrollY - window.innerHeight;
+      html.toggleAttribute("data-buy-bar", window.scrollY > window.innerHeight * 0.9 && rest > window.innerHeight * 1.3);
     };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     cleanups.push(() => {
       window.removeEventListener("scroll", onScroll);
       html.removeAttribute("data-scrolled");
+      html.removeAttribute("data-buy-bar");
     });
 
     cleanups.push(mountLiquidGlass(node));

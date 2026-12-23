@@ -12,6 +12,12 @@ function allowance(t: LandingCopy, plan: StorePackage): string {
   return `${t.pricing.quota}: ${t.pricing.tokens}`;
 }
 
+/** What the price works out to per day, or per million tokens for a token balance. */
+function unitPrice(t: LandingCopy, plan: StorePackage): string {
+  if (plan.kind === "token" && typeof plan.tokenQuota === "number" && plan.tokenQuota > 0) return t.pricing.perMillion(formatIdr(Math.round(plan.priceIdr / (plan.tokenQuota / 1_000_000))));
+  return t.pricing.perDay(formatIdr(Math.round(plan.priceIdr / Math.max(1, plan.activeDays))));
+}
+
 /** Packages read live from the store: one price board, then the reseller table. */
 export function Pricing({ t, store, perToken }: { readonly t: LandingCopy; readonly store: PublicStore; readonly perToken: boolean }) {
   const plans = store.packages.filter((plan) => !isReseller(plan));
@@ -29,7 +35,10 @@ export function Pricing({ t, store, perToken }: { readonly t: LandingCopy; reado
           <article key={plan.id} className={plan.recommended ? "price is-pick" : "price"}>
             <h3>{plan.name}</h3>
             {plan.recommended && <span className="pick">{t.pricing.recommended}</span>}
-            <p className="amount">{formatIdr(plan.priceIdr)}</p>
+            <div className="cost">
+              <p className="amount">{formatIdr(plan.priceIdr)}</p>
+              <p className="unit">{unitPrice(t, plan)}</p>
+            </div>
             <ul>
               <li>{t.pricing.active} {plan.activeDays} {t.pricing.days}</li>
               <li>{allowance(t, plan)}</li>

@@ -81,4 +81,30 @@ describe("LandingPage", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     await screen.findByText(/No active models yet/);
   });
+
+  test("reroutes the request on the failover board and tells the strands", async () => {
+    mockCatalog(okCatalog([]));
+    render(<LandingPage />);
+    const board = document.querySelector("[data-board]") as HTMLElement;
+    expect(board.dataset.board).toBe("0 2 1");
+    fireEvent.click(screen.getByRole("switch", { name: "Jalur B" }));
+    expect(screen.getByText("Dijawab lewat jalur C")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Jalur C" }));
+    expect(screen.getByText(/Semua jalur mati/)).toBeInTheDocument();
+    expect(board.dataset.board).toBe("0 0 0");
+    await screen.findByText("Rp13.500");
+  });
+
+  test("filters models by family, fills the chosen model in, and prices each day", async () => {
+    const row = (id: string) => ({ id, provider: "omop", name: null, contextTokens: null });
+    mockCatalog(okCatalog(["alpha-1", "alpha-2", "beta-1", "beta-2"].map(row)));
+    render(<LandingPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "beta" }));
+    const catalog = within(document.getElementById("model") as HTMLElement);
+    expect(catalog.queryByText("alpha-1")).not.toBeInTheDocument();
+    expect(catalog.getByText("beta-2")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "beta-1" } });
+    expect(document.getElementById("quick-code")).toHaveTextContent('ANTHROPIC_MODEL="beta-1"');
+    expect(await screen.findByText("Rp964 per hari")).toBeInTheDocument();
+  });
 });

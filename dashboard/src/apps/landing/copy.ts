@@ -30,6 +30,8 @@ export interface LandingCopy {
     readonly count: (shown: number, total: number) => string;
     readonly context: string;
     readonly showAll: (total: number) => string;
+    readonly all: string;
+    readonly family: string;
   };
   readonly pricing: {
     readonly title: string;
@@ -43,6 +45,8 @@ export interface LandingCopy {
     readonly active: string;
     readonly days: string;
     readonly parallel: string;
+    readonly perDay: (price: string) => string;
+    readonly perMillion: (price: string) => string;
     readonly note: string;
     readonly noteUnlimited: string;
     readonly unset: string;
@@ -117,6 +121,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       count: (shown, total) => `${shown} dari ${total} model`,
       context: "konteks",
       showAll: (total) => `Tampilkan semua ${total} model`,
+      all: "Semua",
+      family: "Keluarga model",
     },
     pricing: {
       title: "Unlimited atau per token, pilih sesukamu",
@@ -130,6 +136,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       active: "Masa aktif",
       days: "hari",
       parallel: "Request paralel",
+      perDay: (price) => `${price} per hari`,
+      perMillion: (price) => `${price} per 1 juta token`,
       note: "Paket unlimited bebas dipakai sampai masa aktif habis. Paket per token berhenti saat saldo habis dan bisa diisi ulang dari bot; sisa saldo tetap terbawa.",
       noteUnlimited: "Paket unlimited bebas dipakai sampai masa aktif habis, lalu bisa diperpanjang dari bot Telegram.",
       unset: "Tombol beli aktif setelah kontak Telegram diisi.",
@@ -233,6 +241,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       count: (shown, total) => `${shown} of ${total} models`,
       context: "context",
       showAll: (total) => `Show all ${total} models`,
+      all: "All",
+      family: "Model family",
     },
     pricing: {
       title: "Unlimited or per token, your call",
@@ -246,6 +256,8 @@ export const COPY: Readonly<Record<Lang, LandingCopy>> = {
       active: "Active for",
       days: "days",
       parallel: "Parallel requests",
+      perDay: (price) => `${price} per day`,
+      perMillion: (price) => `${price} per 1M tokens`,
       note: "Unlimited packages can be used freely until they expire. Token packages stop when the balance runs out and can be topped up from the bot; leftover tokens carry over.",
       noteUnlimited: "Unlimited packages can be used freely until they expire, then renewed from the Telegram bot.",
       unset: "Buy buttons turn on once the Telegram contact is set.",

@@ -3,7 +3,7 @@ import { FRAGMENT_SHADER, MAX_PANES, MAX_QUIET, VERTEX_SHADER } from "./glass-sh
 /** Extra canvas above and below the viewport, so compositor scrolling never uncovers an edge. */
 const OVERSCAN = 0.16;
 const MAX_PIXELS = 3_200_000;
-const UNIFORMS = ["uScale", "uSize", "uTop", "uTime", "uDark", "uLight", "uMark", "uPane", "uPaneInfo", "uCount", "uQuiet", "uQuietCount"] as const;
+const UNIFORMS = ["uScale", "uSize", "uTop", "uTime", "uDark", "uLight", "uMark", "uPane", "uPaneInfo", "uCount", "uQuiet", "uQuietCount", "uFlow", "uBoard", "uRoutes", "uWave", "uPointer", "uDrop", "uTurn"] as const;
 
 interface Presence {
   value: number;
@@ -34,7 +34,8 @@ function link(gl: WebGL2RenderingContext): WebGLProgram | null {
 /**
  * Draws the landing's glass world into `canvas`. Every `[data-glass]` element under `root` becomes
  * a refracting pane, every `[data-mark]` element places a glass router mark, and strands fade out
- * behind `[data-quiet]` text. The canvas lives in
+ * behind `[data-quiet]` text. A `[data-board]` element holds the three failover routes ("0 2 1" is
+ * down, live, spare) and the strands below it follow them. The canvas lives in
  * document space and is moved with the scroll, so panes stay locked to their content.
  *
  * `html[data-gl]` is set while it runs; without WebGL2 the CSS frosted fallback stays in place.
@@ -57,6 +58,13 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
   const quiet = new Float32Array(MAX_QUIET * 4);
   const marks = new Float32Array(8);
   const light = { x: -0.55, y: -0.85, toX: -0.55, toY: -0.85 };
+  const cursor = { x: 0, y: 0, on: 0 };
+  const drop = { x: 0, y: 0, size: 0 };
+  const wave = { x: 0, y: 0, start: -1e6 };
+  const routes = [1, 1, 1];
+  let flow = 20;
+  let lastTop = Number.NaN;
+  let rush = 0;
   let dark = html.dataset.theme === "dark" ? 1 : 0;
   let quality = 1;
   let frame = 0;
@@ -95,9 +103,15 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
   const draw = (now: number): void => {
     const step = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
-    if (!still) clock += step;
     const width = html.clientWidth;
     const pageTop = root.getBoundingClientRect().top;
+    if (!still) {
+      clock += step;
+      const speed = Number.isNaN(lastTop) || step === 0 ? 0 : Math.abs(pageTop - lastTop) / step;
+      rush += (Math.min(speed / 420, 5) - rush) * (1 - Math.exp(-step * 6));
+      flow += step * (1 + rush);
+    }
+    lastTop = pageTop;
     const height = Math.min(Math.ceil(window.innerHeight * (1 + OVERSCAN * 2)), root.offsetHeight);
     const scale = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(MAX_PIXELS / (width * height))) * quality;
     const top = Math.round(Math.max(0, Math.min(-pageTop - window.innerHeight * OVERSCAN, root.offsetHeight - height)));
@@ -134,6 +148,25 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
       marks.set([box.left + box.width / 2, box.top - pageTop + box.height / 2, box.width / 2, settle(element, box, step, 2.1)], index * 4);
     });
 
+    const board = root.querySelector<HTMLElement>("[data-board]");
+    const boardBox = board?.getBoundingClientRect();
+    (board?.dataset.board ?? "1 1 1").split(" ").forEach((value, index) => {
+      routes[index] = (routes[index] ?? 1) + (Number(value) - (routes[index] ?? 1)) * (still ? 1 : 1 - Math.exp(-step * 5));
+    });
+    // The cursor carries a drop of glass while it is near the hero mark, and the logo swallows it.
+    const pointerY = cursor.y - pageTop;
+    const reach = Math.hypot(cursor.x - (marks[0] ?? 0), pointerY - (marks[1] ?? 0)) / Math.max(1, marks[2] ?? 1);
+    const wanted = cursor.on > 0 && reach < 1.75 ? 1 : 0;
+    if (drop.size < 0.02) {
+      drop.x = cursor.x;
+      drop.y = pointerY;
+    }
+    drop.size += (wanted - drop.size) * (1 - Math.exp(-step * 6));
+    drop.x += (cursor.x - drop.x) * (1 - Math.exp(-step * 9));
+    drop.y += (pointerY - drop.y) * (1 - Math.exp(-step * 9));
+    const turnHero = still ? 0 : Math.max(0, -pageTop) * 0.0013;
+    const turnEnd = still ? 0 : Math.max(-1.4, Math.min(1.4, ((marks[5] ?? 0) + pageTop - window.innerHeight * 0.42) * 0.0016));
+
     const target = html.dataset.theme === "dark" ? 1 : 0;
     dark += (target - dark) * (still ? 1 : 1 - Math.exp(-step * 9));
     light.x += (light.toX - light.x) * (1 - Math.exp(-step * 5));
@@ -153,6 +186,13 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
     gl.uniform1i(loc("uCount"), count);
     gl.uniform4fv(loc("uQuiet"), quiet);
     gl.uniform1i(loc("uQuietCount"), hushed);
+    gl.uniform1f(loc("uFlow"), flow);
+    gl.uniform2f(loc("uBoard"), (boardBox?.top ?? -1e5) - pageTop, (boardBox?.bottom ?? -1e5) - pageTop);
+    gl.uniform3f(loc("uRoutes"), routes[0] ?? 1, routes[1] ?? 1, routes[2] ?? 1);
+    gl.uniform3f(loc("uWave"), wave.x, wave.y, (now - wave.start) / 1000);
+    gl.uniform3f(loc("uPointer"), cursor.x, pointerY, cursor.on);
+    gl.uniform3f(loc("uDrop"), drop.x, drop.y, drop.size);
+    gl.uniform2f(loc("uTurn"), turnHero, turnEnd);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
@@ -186,8 +226,19 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
     if (event.pointerType !== "mouse") return;
     const x = (event.clientX / window.innerWidth) * 2 - 1;
     const y = (event.clientY / window.innerHeight) * 2 - 1;
+    cursor.x = event.clientX;
+    cursor.y = event.clientY;
+    cursor.on = 1;
     light.toX = x * 0.9;
     light.toY = Math.min(-0.35, y * 0.7 - 0.55);
+  };
+  const onLeave = (): void => {
+    cursor.on = 0;
+  };
+  const onPress = (event: PointerEvent): void => {
+    wave.x = event.clientX;
+    wave.y = event.clientY - root.getBoundingClientRect().top;
+    wave.start = performance.now();
   };
   const onLost = (event: Event): void => {
     event.preventDefault();
@@ -212,10 +263,12 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
     const size = new ResizeObserver(wake);
     size.observe(root);
     const theme = new MutationObserver(wake);
-    theme.observe(html, { attributes: true, attributeFilter: ["data-theme"] });
+    theme.observe(html, { attributes: true, subtree: true, attributeFilter: ["data-theme", "data-board"] });
     watchers.push(size, theme);
   } else {
     window.addEventListener("pointermove", onPointer, { passive: true });
+    window.addEventListener("pointerdown", onPress, { passive: true });
+    html.addEventListener("pointerleave", onLeave);
   }
   return () => {
     ready = false;
@@ -225,6 +278,8 @@ export function mountGlassWorld(canvas: HTMLCanvasElement, root: HTMLElement, st
     document.removeEventListener("visibilitychange", sleep);
     window.removeEventListener("scroll", wake);
     window.removeEventListener("pointermove", onPointer);
+    window.removeEventListener("pointerdown", onPress);
+    html.removeEventListener("pointerleave", onLeave);
     watchers.forEach((watcher) => watcher.disconnect());
     delete html.dataset.gl;
   };

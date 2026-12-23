@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, Copy, Send } from "lucide-react";
 
 import type { LandingCopy } from "./copy";
@@ -35,6 +35,32 @@ export function CopyButton({ t, done, onCopy }: { readonly t: LandingCopy; reado
   );
 }
 
+/**
+ * Measures the chosen item inside a list, so one glass thumb can slide between items.
+ *
+ * @param list The positioned container.
+ * @param selector Matches the chosen item.
+ * @param key Changes whenever the choice or the labels change.
+ * @returns Inline style for the thumb; it is invisible while nothing is chosen.
+ */
+export function useThumb(list: RefObject<HTMLElement | null>, selector: string, key: string): CSSProperties {
+  const [thumb, setThumb] = useState({ x: 0, width: 0, on: false });
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (node === null) return;
+    const place = (): void => {
+      const active = node.querySelector<HTMLElement>(selector);
+      setThumb((last) => (active === null ? { ...last, on: false } : { x: active.offsetLeft, width: active.offsetWidth, on: true }));
+    };
+    place();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(place);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [list, selector, key]);
+  return { transform: `translateX(${thumb.x}px)`, width: thumb.width, opacity: thumb.on ? 1 : 0 };
+}
+
 interface PickerProps {
   readonly label: string;
   readonly value: string;
@@ -46,20 +72,7 @@ interface PickerProps {
 /** Tabs with one glass thumb that slides and stretches to the chosen option. */
 export function Picker({ label, value, options, onChange, panelId }: PickerProps) {
   const list = useRef<HTMLDivElement | null>(null);
-  const [thumb, setThumb] = useState({ x: 0, width: 0 });
-  useLayoutEffect(() => {
-    const node = list.current;
-    if (node === null) return;
-    const place = (): void => {
-      const active = node.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (active !== null) setThumb({ x: active.offsetLeft, width: active.offsetWidth });
-    };
-    place();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(place);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [value]);
+  const thumb = useThumb(list, '[aria-selected="true"]', `${value} ${options.map((option) => option.name).join(" ")}`);
 
   const move = (step: number): void => {
     const index = options.findIndex((option) => option.id === value);
@@ -80,7 +93,7 @@ export function Picker({ label, value, options, onChange, panelId }: PickerProps
         if (event.key === "ArrowLeft") move(-1);
       }}
     >
-      <i className="picker-thumb" aria-hidden="true" style={{ transform: `translateX(${thumb.x}px)`, width: thumb.width }} />
+      <i className="picker-thumb" aria-hidden="true" style={thumb} />
       {options.map((option) => (
         <button key={option.id} type="button" role="tab" data-id={option.id} aria-selected={option.id === value} aria-controls={panelId} tabIndex={option.id === value ? 0 : -1} onClick={() => onChange(option.id)}>
           {option.name}

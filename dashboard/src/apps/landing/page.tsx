@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, Languages, Menu, Moon, Sun, X } from "lucide-react";
 
 import { Catalog } from "./catalog";
-import { BuyButton, CopyButton } from "./controls";
+import { BuyButton, CopyButton, useThumb } from "./controls";
 import { COPY, type Lang } from "./copy";
 import { formatIdr, isReseller, readStored, useCatalog, useCopy, useStore, writeStored } from "./data";
 import { Features } from "./features";
@@ -62,6 +62,8 @@ export function LandingPage() {
   const entries = catalog.state.status === "ready" ? catalog.state.entries : null;
   const section = useSection("panduan fitur model harga beli faq");
   const baseUrl = `${window.location.origin}/v1`;
+  const nav = useRef<HTMLElement | null>(null);
+  const thumb = useThumb(nav, "[aria-current]", `${section} ${lang}`);
   useLandingMotion(root);
 
   useEffect(() => {
@@ -95,7 +97,8 @@ export function LandingPage() {
       <header className="site-header">
         <div className={menuOpen ? "bar is-open" : "bar"} data-lg="" data-lg-band="16" data-lg-strength="34">
           <a href="#konten" className="brand" aria-label="Oh My Router"><RouterMark size={24} /><strong>Oh My Router</strong></a>
-          <nav className="site-nav" id="site-nav">
+          <nav className="site-nav" id="site-nav" ref={nav}>
+            <i className="nav-thumb" aria-hidden="true" style={thumb} />
             {navItems.map((item) => (
               <a key={item.id} href={`#${item.id}`} aria-current={section === item.id ? "true" : undefined} onClick={() => setMenuOpen(false)}>{item.label}</a>
             ))}
@@ -129,7 +132,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <Quickstart t={t} model={entries?.[0]?.id ?? "MODEL_ID"} />
+        <Quickstart t={t} models={entries?.map((entry) => entry.id) ?? []} />
         <Features t={t} />
         <Catalog t={t} state={catalog.state} retry={catalog.retry} />
         <Pricing t={t} store={store} perToken={perToken} />
@@ -159,6 +162,11 @@ export function LandingPage() {
           <div className="actions"><BuyButton t={t} botUrl={store.botUrl} /></div>
         </section>
       </main>
+
+      <div className="buy-bar">
+        <span>{cheapest === null ? t.nav.pricing : t.heroPrice(formatIdr(cheapest), perToken)}</span>
+        <BuyButton t={t} botUrl={store.botUrl} label="Telegram" />
+      </div>
 
       <footer className="site-footer">
         <div className="pane" data-glass="32">

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { RotateCcw } from "lucide-react";
 
 import type { LandingCopy } from "./copy";
@@ -8,9 +8,14 @@ const LANES = ["A", "B", "C"] as const;
 const TOOLS = ["Claude Code", "Codex CLI", "OpenCode", "Cline", "Kilo Code", "Factory Droid", "Hermes Agent", "OpenAI SDK", "Anthropic SDK"];
 const ENDPOINTS = [["/v1/chat/completions", "OpenAI Chat"], ["/v1/responses", "OpenAI Responses"], ["/v1/messages", "Anthropic Messages"]] as const;
 
+interface BoardProps {
+  readonly t: LandingCopy;
+  readonly down: ReadonlySet<string>;
+  readonly setDown: Dispatch<SetStateAction<ReadonlySet<string>>>;
+}
+
 /** Three routes the visitor can switch off; the request takes the first one still up. */
-function Board({ t }: { readonly t: LandingCopy }) {
-  const [down, setDown] = useState<ReadonlySet<string>>(() => new Set(["A"]));
+function Board({ t, down, setDown }: BoardProps) {
   const winner = LANES.find((lane) => !down.has(lane));
   const toggle = (lane: string): void => {
     setDown((current) => {
@@ -51,15 +56,19 @@ function Board({ t }: { readonly t: LandingCopy }) {
 /** What the gateway does: rerouting you can break yourself, the three wire formats, and streaming. */
 export function Features({ t }: { readonly t: LandingCopy }) {
   const f = t.features;
+  const [down, setDown] = useState<ReadonlySet<string>>(() => new Set(["A"]));
+  const winner = LANES.find((lane) => !down.has(lane));
+  // The strands behind the page read this: 0 down, 1 spare, 2 carrying the request.
+  const routes = LANES.map((lane) => (down.has(lane) ? 0 : lane === winner ? 2 : 1)).join(" ");
   return (
     <section className="section" id="fitur">
-      <div className="pane reroute" data-glass="32">
+      <div className="pane reroute" data-glass="32" data-board={routes}>
         <header className="head">
           <h2>{t.board.title}</h2>
           <p>{t.board.body}</p>
           <small>{t.board.caption}</small>
         </header>
-        <Board t={t} />
+        <Board t={t} down={down} setDown={setDown} />
       </div>
       <div className="duo">
         <article className="pane" data-glass="32">
