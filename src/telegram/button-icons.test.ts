@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { plainLabel, withButtonIcons } from "./button-icons.js";
+import { animateHtml, plainLabel, withButtonIcons } from "./button-icons.js";
 import { TelegramApiError, type TelegramClient } from "./client.js";
 
 type Call = { method: string; params: Record<string, any> };
@@ -53,4 +53,16 @@ test("a refused icon falls back to the plain message, and unrelated errors pass 
 test("plain labels", () => {
   expect(plainLabel("⚙️ Pengaturan")).toBe("Pengaturan");
   expect(plainLabel("Pengaturan")).toBe("Pengaturan");
+});
+
+test("plain emoji in message HTML are animated, except in code and existing custom emoji", async () => {
+  expect(animateHtml("🟢 <b>Aktif</b>")).toMatch(/^<tg-emoji emoji-id="\d+">🟢<\/tg-emoji> <b>Aktif<\/b>$/);
+  const kept = '<code>🟢 x</code> <pre>✅</pre> <tg-emoji emoji-id="1">✅</tg-emoji> 7 #';
+  expect(animateHtml(kept)).toBe(kept);
+  const { client, calls } = fake(() => ({ message_id: 1 }));
+  const wrapped = withButtonIcons(client);
+  await wrapped.call("sendRichMessage", { chat_id: 1, rich_message: { html: "<p>🎟 Token</p>" } });
+  expect(calls[0]?.params.rich_message.html).toContain("<tg-emoji");
+  await wrapped.call("sendMessage", { chat_id: 1, text: "🎟 polos" });
+  expect(calls[1]?.params.text).toBe("🎟 polos");
 });

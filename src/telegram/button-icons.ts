@@ -12,10 +12,43 @@ const ICONS: ReadonlyMap<string, string> = (() => {
     if (base !== undefined && !icons.has(bare(base))) icons.set(bare(base), idOf(html));
   }
   // Menu emoji without an exact match use the closest animated one.
-  const aliases: Readonly<Record<string, string>> = { "🛒": E.buy, "🔑": E.key, "🧾": E.order, "📥": E.order, "📖": E.guide, "🆘": E.help, "✉": E.help, "🛰": E.rocket, "👥": E.users, "👤": E.users, "📦": E.gem, "🎟": E.tag, "🚨": E.warn, "🛠": E.gear, "👁": E.eyes, "♻": E.refresh, "🔁": E.refresh, "🗑": E.trash, "📤": E.link, "⏹": E.pause, "⭐": E.star, "➡": E.play };
+  const aliases: Readonly<Record<string, string>> = { "🛒": E.buy, "🔑": E.key, "🧾": E.order, "📥": E.order, "📖": E.guide, "🆘": E.help, "✉": E.help, "🛰": E.rocket, "👥": E.users, "👤": E.users, "📦": E.gem,  "🛠": E.gear, "👁": E.eyes, "♻": E.refresh, "🔁": E.refresh, "🗑": E.trash, "📤": E.link, "⏹": E.pause, "⭐": E.star, "➡": E.play, "🤝": E.heart, "🔓": E.lock, "🧪": E.spark, "📋": E.order, "📝": E.order, "📢": E.broadcast, "💸": E.cash, "🧹": E.trash, "🆔": E.info, "☎": E.help, "✍": E.edit, "🟠": E.yellow, "🔐": E.key };
   for (const [emoji, html] of Object.entries(aliases)) if (!icons.has(emoji)) icons.set(emoji, idOf(html));
   return icons;
 })();
+
+const EMOJI = /\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*/gu;
+
+/**
+ * Turns the plain emoji of a Telegram HTML message into animated ones. Code blocks stay as they
+ * are, because entities cannot nest inside them, and existing custom emoji are left alone.
+ *
+ * @param html Message HTML.
+ * @returns The same HTML with known emoji animated.
+ */
+export function animateHtml(html: string): string {
+  let skip = 0;
+  return html.split(/(<[^>]+>)/).map((part) => {
+    if (/^<(?:code|pre|tg-emoji)\b/.test(part)) skip += 1;
+    else if (/^<\/(?:code|pre|tg-emoji)>/.test(part)) skip = Math.max(0, skip - 1);
+    else if (skip === 0 && !part.startsWith("<")) {
+      return part.replace(EMOJI, (emoji) => {
+        const icon = ICONS.get(bare(emoji));
+        return icon === undefined || icon === "" ? emoji : `<tg-emoji emoji-id="${icon}">${emoji}</tg-emoji>`;
+      });
+    }
+    return part;
+  }).join("");
+}
+
+/** Animates every HTML body a call carries: text, caption and rich message. */
+function withAnimatedText(params: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const next: Record<string, unknown> = { ...params };
+  if (params.parse_mode === "HTML") for (const field of ["text", "caption"]) if (typeof next[field] === "string") next[field] = animateHtml(next[field]);
+  const rich = params.rich_message as { html?: unknown } | undefined;
+  if (typeof rich?.html === "string") next.rich_message = { ...rich, html: animateHtml(rich.html) };
+  return next;
+}
 
 const LEADING = /^(\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic})*)\s+(.+)$/su;
 
@@ -84,7 +117,8 @@ export function withButtonIcons(client: TelegramClient, now: () => number = Date
   };
   return {
     ...(client.download === undefined ? {} : { download: client.download }),
-    async call<T>(method: string, params: Readonly<Record<string, unknown>> = {}, signal?: AbortSignal): Promise<T> {
+    async call<T>(method: string, input: Readonly<Record<string, unknown>> = {}, signal?: AbortSignal): Promise<T> {
+      const params = withAnimatedText(input);
       const markup = params.reply_markup as Markup | undefined;
       if (markup === undefined || markup === null || typeof markup !== "object" || (!allowed && now() < retryAt)) return client.call<T>(method, params, signal);
       const inline = "inline_keyboard" in markup;
