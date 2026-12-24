@@ -300,6 +300,16 @@ export async function createProxyPort(
     if (account.modelLocks === undefined || account.modelLocks === null) return null;
     return new Map([...account.modelLocks.entries()].map(([modelId, lock]) => [modelId, { accountId: account.accountId, modelId, retryAt: lock.retryAt, safeMessage: lock.reason ?? null }] as const));
   };
+  // Every request of one snapshot shares this list: with thousands of accounts, a copy per request
+  // stays in memory for as long as the request streams.
+  const candidatesBySnapshot = new WeakMap<object, readonly AccountCandidate[]>();
+  const accountCandidatesOf = (source: Awaited<ReturnType<typeof repositories.getRouteSnapshot>>): readonly AccountCandidate[] => {
+    const known = candidatesBySnapshot.get(source);
+    if (known !== undefined) return known;
+    const candidates = source.accounts.map((account): AccountCandidate => ({ id: account.accountId, accountId: account.accountId, providerId: account.providerId, credentialKind: account.credentialKind, healthy: account.healthy, health: account.health ?? null, enabled: account.enabled, quotaAvailable: account.quotaAvailable ?? true, modelLocks: modelLocksFor(account), priority: account.priority, proxyId: account.proxyId ?? null, createdAt: account.createdAt ?? null }));
+    candidatesBySnapshot.set(source, candidates);
+    return candidates;
+  };
   void (async () => {
     const accounts = (await pool`
       SELECT id, provider
@@ -503,7 +513,7 @@ export async function createProxyPort(
         if (combo.name && combo.name !== combo.id) combos.set(combo.name, entry);
       }
       const proxies: ProxyCandidate[] = source.proxies.map((proxy) => ({ id: String(proxy.id), healthy: true }));
-      const accountsSnapshot: AccountCandidate[] = source.accounts.map((account) => ({ id: account.accountId, accountId: account.accountId, providerId: account.providerId, credentialKind: account.credentialKind, healthy: account.healthy, health: account.health ?? null, enabled: account.enabled, quotaAvailable: account.quotaAvailable ?? true, modelLocks: modelLocksFor(account), priority: account.priority, proxyId: account.proxyId ?? null, createdAt: account.createdAt ?? null }));
+      const accountsSnapshot = accountCandidatesOf(source);
       const providerPrefixes = new Map(registry.list().map((adapter) => [adapter.metadata.id, adapter.metadata.id]));
       const cliMappings = (source as unknown as { cliModelMappings?: ReadonlyMap<string, import("../proxy/routing/mapping.js").CliModelMappingSnapshot> }).cliModelMappings ?? new Map();
       const apiKeyId = affinity.namespace === "api_key" ? affinity.value : null;

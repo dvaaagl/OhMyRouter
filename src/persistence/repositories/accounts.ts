@@ -17,7 +17,7 @@ import {
   proxyHealth,
   proxySettings,
 } from "../schema/pg.js";
-import { eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 
 function toSnake<T extends Record<string, unknown>>(row: T): T & Record<string, unknown> {
   const out: Record<string, unknown> = { ...row };
@@ -44,7 +44,7 @@ export function createAccountRepository(db: DrizzlePG = createDrizzlePG(), optio
   const key = resolveEncryptionKey(options);
   const encrypt = (value: string): string => encryptWithKey(value, key);
   const decrypt = (value: string): string => decryptWithKey(value, key);
-  const snapshotCache: SnapshotCacheRef = { value: null, pending: null };
+  const snapshotCache: SnapshotCacheRef = { value: null, pending: null, accounts: new Map() };
 
   return {
     async list(provider?: string) {
@@ -103,8 +103,90 @@ export function createAccountRepository(db: DrizzlePG = createDrizzlePG(), optio
 interface SnapshotCacheRef {
   value: { data: RouteSnapshot; expiresAt: number } | null;
   pending: Promise<RouteSnapshot> | null;
+  /** Active accounts per provider, reused until that provider's rows change. */
+  accounts: ReadonlyMap<string, CachedProviderAccounts>;
 }
+interface CachedProviderAccounts { readonly revision: string; readonly rows: readonly ActiveAccountRow[] }
 const SNAPSHOT_TTL_MS = 5000;
+
+/** What routing needs from an account. The credential stays in the database until a request leases it. */
+const activeAccountColumns = {
+  id: providerAccounts.id,
+  provider: providerAccounts.provider,
+  name: providerAccounts.name,
+  credentialKind: providerAccounts.credentialKind,
+  credentialHint: providerAccounts.credentialHint,
+  proxyId: providerAccounts.proxyId,
+  priority: providerAccounts.priority,
+  active: providerAccounts.active,
+  cooldownUntil: providerAccounts.cooldownUntil,
+  cooldownLevel: providerAccounts.cooldownLevel,
+  consecutiveUseCount: providerAccounts.consecutiveUseCount,
+  lastUsedAt: providerAccounts.lastUsedAt,
+  createdAt: providerAccounts.createdAt,
+  updatedAt: providerAccounts.updatedAt,
+};
+const selectActiveAccounts = (db: DrizzlePG, providers: string[]) =>
+  db.select(activeAccountColumns).from(providerAccounts)
+    .where(and(eq(providerAccounts.active, true), inArray(providerAccounts.provider, providers)))
+    .orderBy(providerAccounts.provider, providerAccounts.priority, providerAccounts.createdAt, providerAccounts.id);
+type ActiveAccountRow = Awaited<ReturnType<typeof selectActiveAccounts>>[number];
+
+/**
+ * Reads active accounts, fetching only the providers whose rows changed since the last read.
+ * Every write gives a row a newer xmin, so count plus sum also catches edits made outside this app.
+ */
+async function loadActiveAccounts(db: DrizzlePG, cache: SnapshotCacheRef): Promise<ActiveAccountRow[]> {
+  // Revisions are read before the rows: a write in between only causes one extra reload.
+  const revisions = await db
+    .select({ provider: providerAccounts.provider, revision: sql<string>`count(*) || ':' || sum(xmin::text::bigint)` })
+    .from(providerAccounts).where(eq(providerAccounts.active, true))
+    .groupBy(providerAccounts.provider).orderBy(providerAccounts.provider);
+  const known = cache.accounts;
+  const changed = revisions.filter((row) => known.get(row.provider)?.revision !== row.revision).map((row) => row.provider);
+  const fresh = new Map<string, ActiveAccountRow[]>(changed.map((provider) => [provider, []]));
+  if (changed.length > 0) for (const row of await selectActiveAccounts(db, changed)) fresh.get(row.provider)?.push(row);
+  const next = new Map<string, CachedProviderAccounts>();
+  for (const { provider, revision } of revisions) next.set(provider, { revision, rows: fresh.get(provider) ?? known.get(provider)?.rows ?? [] });
+  cache.accounts = next;
+  return [...next.values()].flatMap((entry) => entry.rows);
+}
+
+/** Accounts with no health record, lock or cooldown look the same in every snapshot, so they are built once. */
+const idleAccounts = new WeakMap<ActiveAccountRow, ProviderAccountPublic>();
+
+function toRouteAccount(row: ActiveAccountRow, healthRaw: Record<string, unknown> | undefined, locks: ReadonlyMap<string, ModelLockRecord> | undefined): ProviderAccountPublic {
+  const idle = healthRaw === undefined && locks === undefined && row.cooldownUntil === null;
+  const known = idle ? idleAccounts.get(row) : undefined;
+  if (known !== undefined) return known;
+  const status = (healthRaw?.status as string | undefined) ?? "healthy";
+  const retryAt = (healthRaw?.retry_at as string | null | undefined) ?? row.cooldownUntil ?? null;
+  const account = {
+    id: row.id,
+    accountId: row.id,
+    provider: row.provider,
+    providerId: row.provider,
+    name: row.name,
+    credentialKind: row.credentialKind ?? "api_key",
+    credentialHint: row.credentialHint ?? "",
+    proxyId: row.proxyId ?? null,
+    priority: Number(row.priority ?? 100),
+    active: true,
+    enabled: true,
+    healthy: status === "healthy" && !(retryAt && Date.parse(String(retryAt)) > Date.now()),
+    health: healthRaw ? { status, retryAt: retryAt ? toIso(retryAt) : null, statusCode: (healthRaw.status_code as number | null) ?? null } : null,
+    quotaAvailable: null,
+    modelLocks: locks ?? null,
+    cooldownUntil: toIso(row.cooldownUntil),
+    cooldownLevel: Number(row.cooldownLevel ?? 0),
+    consecutiveUseCount: Number(row.consecutiveUseCount ?? 0),
+    lastUsedAt: toIso(row.lastUsedAt),
+    createdAt: toIso(row.createdAt)!,
+    updatedAt: toIso(row.updatedAt)!,
+  } as unknown as ProviderAccountPublic;
+  if (idle) idleAccounts.set(row, account);
+  return account;
+}
 
 async function loadRouteSnapshot(db: DrizzlePG, cache: SnapshotCacheRef): Promise<RouteSnapshot> {
   if (cache.value !== null && Date.now() < cache.value.expiresAt) return cache.value.data;
@@ -114,7 +196,7 @@ async function loadRouteSnapshot(db: DrizzlePG, cache: SnapshotCacheRef): Promis
   if (cache.pending !== null) return stale ?? cache.pending;
   cache.pending = (async () => {
     const [accounts, models, aliases, combosRows, proxiesRows, accountHealth, proxyHealthRows, modelLocks, cliToolsRows, cliMappingsRows, proxySettingsRows] = await Promise.all([
-      db.select().from(providerAccounts).where(eq(providerAccounts.active, true)).orderBy(providerAccounts.provider, providerAccounts.priority, providerAccounts.createdAt, providerAccounts.id),
+      loadActiveAccounts(db, cache),
       db.select().from(providerModels).orderBy(providerModels.provider, providerModels.modelId),
       db.select().from(modelAliases).orderBy(modelAliases.alias),
       db.select().from(combos).orderBy(combos.name),
@@ -127,7 +209,6 @@ async function loadRouteSnapshot(db: DrizzlePG, cache: SnapshotCacheRef): Promis
       db.select().from(proxySettings).limit(1),
     ]);
 
-    const accountsSnake = accounts.map((row) => toSnake(row as unknown as Record<string, unknown>));
   const modelsSnake = models.map((row) => toSnake(row as unknown as Record<string, unknown>));
   const aliasesSnake = aliases.map((row) => toSnake(row as unknown as Record<string, unknown>));
   const combosSnake = combosRows.map((row) => toSnake(row as unknown as Record<string, unknown>));
@@ -191,38 +272,7 @@ async function loadRouteSnapshot(db: DrizzlePG, cache: SnapshotCacheRef): Promis
     cliModelMappings.set(toolId, { enabled: Boolean(row.enabled), entries: [], ...(allowed ? { allowedApiKeyIds: allowed } : {}) });
   }
 
-  const normalizedAccounts: ProviderAccountPublic[] = accountsSnake.map((row) => {
-    const id = String(row.id);
-    const provider = String(row.provider);
-    const active = Boolean(row.active);
-    const healthRaw = healthMap.get(id);
-    const status = (healthRaw?.status as string | undefined) ?? (active ? "healthy" : "disabled");
-    const retryAt = (healthRaw?.retry_at as string | null | undefined) ?? (row.cooldown_until as string | null | undefined) ?? null;
-    const healthy = active && status === "healthy" && !(retryAt && Date.parse(String(retryAt)) > Date.now());
-    return {
-      id,
-      accountId: id,
-      provider,
-      providerId: provider,
-      name: String(row.name),
-      credentialKind: (row.credential_kind as CredentialKind | undefined) ?? "api_key",
-      credentialHint: String(row.credential_hint ?? ""),
-      proxyId: typeof row.proxy_id === "string" ? row.proxy_id : null,
-      priority: Number(row.priority ?? 100),
-      active,
-      enabled: active,
-      healthy,
-      health: healthRaw ? { status: status as never, retryAt: retryAt ? toIso(retryAt) : null, statusCode: (healthRaw.status_code as number | null) ?? null } as never : null,
-      quotaAvailable: null,
-      modelLocks: modelLockMap.get(id) ?? null,
-      cooldownUntil: toIso(row.cooldown_until),
-      cooldownLevel: Number(row.cooldown_level ?? 0),
-      consecutiveUseCount: Number(row.consecutive_use_count ?? 0),
-      lastUsedAt: toIso(row.last_used_at),
-      createdAt: toIso(row.created_at)!,
-      updatedAt: toIso(row.updated_at)!,
-    } as unknown as ProviderAccountPublic;
-  });
+  const normalizedAccounts = accounts.map((row) => toRouteAccount(row, healthMap.get(row.id), modelLockMap.get(row.id)));
   const normalizedModels = modelsSnake.map((row) => ({
     provider: String(row.provider),
     providerId: String(row.provider),
@@ -263,5 +313,5 @@ async function loadRouteSnapshot(db: DrizzlePG, cache: SnapshotCacheRef): Promis
 
 /** Loads a fresh route snapshot through the canonical Drizzle PostgreSQL client. */
 export async function getRouteSnapshot(db: DrizzlePG = createDrizzlePG()): Promise<RouteSnapshot> {
-  return loadRouteSnapshot(db, { value: null, pending: null });
+  return loadRouteSnapshot(db, { value: null, pending: null, accounts: new Map() });
 }
