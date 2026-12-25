@@ -37,9 +37,6 @@ export function ensureTelemetrySchema(db: Database): void {
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_status ON request_events(status)");
   // Additional indexes for dashboard aggregation paths: trace_id, created_at, provider, model, api_key_id, and console-log access
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_model_created ON request_events(model, created_at)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_provider ON request_events(provider)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_model ON request_events(model)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_api_key_id ON request_events(api_key_id)");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_client_ip_created ON request_events(client_ip, created_at)");
   // Payloads for bounded debug capture (16 KiB per artifact, PII redacted)
   db.run(`CREATE TABLE IF NOT EXISTS request_payloads (
@@ -90,7 +87,10 @@ export function ensureTelemetrySchema(db: Database): void {
   addColumn("ALTER TABLE request_events ADD COLUMN reasoning_tokens INTEGER");
   addColumn("ALTER TABLE console_logs ADD COLUMN context_json TEXT");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_provider_code ON request_events(error_provider_code)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_api_key_created ON request_events(api_key_id, created_at)");
+  // Covers per-key totals, which otherwise fetch every request row of a busy key.
+  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_key_totals ON request_events(api_key_id, created_at, status, total_tokens)");
+  // Left-prefix duplicates of the composite indexes above; each one only added a write per request.
+  for (const name of ["provider", "model", "api_key_id", "api_key_created"]) db.run(`DROP INDEX IF EXISTS idx_request_events_${name}`);
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_account_id ON request_events(account_id)");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_proxy_id ON request_events(proxy_id)");
 }

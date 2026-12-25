@@ -1,8 +1,11 @@
 import type { Database } from "bun:sqlite";
 
-const RETENTION_BATCH = 500;
+const RETENTION_BATCH = 200;
 const MAX_CONSOLE_ROWS = 10_000;
-const MAX_CHUNKS_PER_RUN = 8;
+/** Enough for 100k rows an hour per table; at 8 x 500 the store grew faster than it was trimmed. */
+const MAX_CHUNKS_PER_RUN = 500;
+/** Pause between chunks so live requests are served while old rows are removed. */
+const CHUNK_PAUSE_MS = 25;
 
 async function deleteBatched(db: Database, table: string, column: string, cutoff: string): Promise<number> {
   let removed = 0;
@@ -11,7 +14,7 @@ async function deleteBatched(db: Database, table: string, column: string, cutoff
     const changes = (res as unknown as { changes: number }).changes ?? 0;
     removed += changes;
     if (changes < RETENTION_BATCH) break;
-    await Bun.sleep(0);
+    await Bun.sleep(CHUNK_PAUSE_MS);
   }
   return removed;
 }
@@ -47,7 +50,7 @@ export async function retainTelemetryData(db: Database, options: RetentionOption
       const changes = (res as unknown as { changes: number }).changes ?? 0;
       consoleCapped += changes;
       if (changes < RETENTION_BATCH) break;
-      await Bun.sleep(0);
+      await Bun.sleep(CHUNK_PAUSE_MS);
     }
   }
 

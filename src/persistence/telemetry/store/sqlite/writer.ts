@@ -435,7 +435,7 @@ export class SqliteTelemetryStore implements TelemetryStore {
     const limit = Math.min(50, Math.max(1, options.limit));
     // Use created_at for window since telemetry finished_at may be null & SQLite datetime
     const cutoff = new Date(Date.now() - windowSeconds * 1000).toISOString().slice(0, 19).replace("T", " ");
-    const rows = this.db.query(`SELECT COALESCE(client_ip,'unknown') as ip, COUNT(*) as requests, COUNT(*) * 1.0 / ? as rpm, SUM(CASE WHEN status BETWEEN 200 AND 399 THEN 1 ELSE 0 END) as success, SUM(CASE WHEN status >=400 THEN 1 ELSE 0 END) as errors, COUNT(DISTINCT model) as models, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens FROM request_events WHERE created_at > datetime(?) GROUP BY client_ip ORDER BY requests DESC LIMIT ?`).all(windowSeconds, cutoff, limit) as Array<Record<string, unknown>>;
+    const rows = this.db.query(`SELECT COALESCE(client_ip,'unknown') as ip, COUNT(*) as requests, COUNT(*) * 1.0 / ? as rpm, SUM(CASE WHEN status BETWEEN 200 AND 399 THEN 1 ELSE 0 END) as success, SUM(CASE WHEN status >=400 THEN 1 ELSE 0 END) as errors, COUNT(DISTINCT model) as models, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens FROM request_events WHERE created_at > datetime(?) GROUP BY +client_ip ORDER BY requests DESC LIMIT ?`).all(windowSeconds, cutoff, limit) as Array<Record<string, unknown>>;
     return {
       rows: rows.map((r) => ({
         ip: String(r.ip ?? "unknown"),
@@ -540,11 +540,12 @@ export class SqliteTelemetryStore implements TelemetryStore {
     await this.ensureReady();
     const params: SQLQueryBindings[] = [];
     const clause = buildFilterClause(filter, params);
+    // "+column" keeps SQLite off the grouping index: it would walk every stored request, not just the window.
     let sql: string;
     if (dimension === "model") {
-      sql = `SELECT model as name, COUNT(*) as requests, COALESCE(SUM(input_tokens),0) as input, COALESCE(SUM(output_tokens),0) as output, COALESCE(SUM(cached_tokens),0) as cached, COALESCE(SUM(input_tokens),0)+COALESCE(SUM(output_tokens),0) as total, COALESCE(SUM(CASE WHEN status >=400 OR error_kind IS NOT NULL THEN 1 ELSE 0 END),0) as errors FROM request_events WHERE 1=1${clause} GROUP BY model ORDER BY requests DESC`;
+      sql = `SELECT model as name, COUNT(*) as requests, COALESCE(SUM(input_tokens),0) as input, COALESCE(SUM(output_tokens),0) as output, COALESCE(SUM(cached_tokens),0) as cached, COALESCE(SUM(input_tokens),0)+COALESCE(SUM(output_tokens),0) as total, COALESCE(SUM(CASE WHEN status >=400 OR error_kind IS NOT NULL THEN 1 ELSE 0 END),0) as errors FROM request_events WHERE 1=1${clause} GROUP BY +model ORDER BY requests DESC`;
     } else if (dimension === "provider") {
-      sql = `SELECT COALESCE(provider,'unknown') as name, COUNT(*) as requests, COALESCE(SUM(input_tokens),0) as input, COALESCE(SUM(output_tokens),0) as output, COALESCE(SUM(cached_tokens),0) as cached, COALESCE(SUM(input_tokens),0)+COALESCE(SUM(output_tokens),0) as total, COALESCE(SUM(CASE WHEN status >=400 OR error_kind IS NOT NULL THEN 1 ELSE 0 END),0) as errors FROM request_events WHERE 1=1${clause} GROUP BY provider ORDER BY requests DESC`;
+      sql = `SELECT COALESCE(provider,'unknown') as name, COUNT(*) as requests, COALESCE(SUM(input_tokens),0) as input, COALESCE(SUM(output_tokens),0) as output, COALESCE(SUM(cached_tokens),0) as cached, COALESCE(SUM(input_tokens),0)+COALESCE(SUM(output_tokens),0) as total, COALESCE(SUM(CASE WHEN status >=400 OR error_kind IS NOT NULL THEN 1 ELSE 0 END),0) as errors FROM request_events WHERE 1=1${clause} GROUP BY +provider ORDER BY requests DESC`;
     } else {
       sql = `SELECT COALESCE(api_key_id, COALESCE(api_key_prefix,'unknown')) as name, COUNT(*) as requests, COALESCE(SUM(input_tokens),0) as input, COALESCE(SUM(output_tokens),0) as output, COALESCE(SUM(cached_tokens),0) as cached, COALESCE(SUM(input_tokens),0)+COALESCE(SUM(output_tokens),0) as total, COALESCE(SUM(CASE WHEN status >=400 OR error_kind IS NOT NULL THEN 1 ELSE 0 END),0) as errors FROM request_events WHERE 1=1${clause} GROUP BY COALESCE(api_key_id, api_key_prefix) ORDER BY requests DESC`;
     }

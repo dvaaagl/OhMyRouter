@@ -32,7 +32,7 @@ export function sampleStatement(query: RequestSampleQuery): { readonly sql: stri
     params.push(...query.apiKeyIds);
   }
   params.push(query.perModel ?? MAX_SAMPLES, Math.min(query.limit ?? MAX_SAMPLES, MAX_SAMPLES));
-  const sql = `SELECT * FROM (SELECT id, model, provider, api_key_id, status, error_kind, CASE WHEN started_at IS NOT NULL AND finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 ELSE NULL END AS duration_ms, tfft_ms, tffb_ms, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at, ROW_NUMBER() OVER (PARTITION BY model ORDER BY id DESC) AS rn FROM request_events WHERE ${where}) WHERE rn <= ? ORDER BY id DESC LIMIT ?`;
+  const sql = `SELECT * FROM (SELECT id, model, provider, api_key_id, status, error_kind, CASE WHEN started_at IS NOT NULL AND finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 ELSE NULL END AS duration_ms, tfft_ms, tffb_ms, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at, ROW_NUMBER() OVER (PARTITION BY +model ORDER BY id DESC) AS rn FROM request_events WHERE ${where}) WHERE rn <= ? ORDER BY id DESC LIMIT ?`;
   return { sql, params };
 }
 

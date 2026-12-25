@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { createTelemetryPipeline } from "./pipeline.js";
 import { createTunedDatabase } from "./store/sqlite/connection.js";
@@ -154,14 +154,16 @@ describe("bounded telemetry retention", () => {
     const db = {
       run() {
         runs += 1;
-        return { changes: 500 };
+        // Endless backlog in the first table, nothing to remove elsewhere.
+        return { changes: runs <= 500 ? 200 : 0 };
       },
       query() {
         return { get: () => ({ id: 1 }) };
       },
     } as unknown as Parameters<typeof retainTelemetryData>[0];
-    const result = await retainTelemetryData(db);
-    expect(result.requestEvents).toBe(4000);
-    expect(runs).toBe(32);
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    const result = await retainTelemetryData(db).finally(() => sleep.mockRestore());
+    expect(result.requestEvents).toBe(100_000);
+    expect(runs).toBe(503);
   });
 });

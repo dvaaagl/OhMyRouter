@@ -45,7 +45,9 @@ export async function createPostgresPersistence(config: RuntimeConfig): Promise<
   // P0: Parallelize persistence — ping+migrations, telemetry (async mkdir), and coordination (redis)
   // run concurrently via Promise.all to avoid sequential startup blocking. Telemetry dir
   // creation is async (fs/promises mkdir) and starts in background while postgres migrates.
+  const payloadDays = Number(Bun.env.CARTETHYIA_PAYLOAD_RETENTION_DAYS);
   const telemetryPromise = createTelemetryPipeline({
+    ...(Number.isFinite(payloadDays) && payloadDays > 0 ? { payloadRetentionDays: payloadDays } : {}),
     sqlitePath: config.sqlitePath,
     d1Url: config.telemetryD1Url ?? undefined,
     d1Token: config.telemetryD1Token ?? undefined,
