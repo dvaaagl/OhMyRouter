@@ -5,7 +5,7 @@
 export const SAMPLING_FIELDS: ReadonlySet<string> = new Set(["temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty"]);
 
 const KNOWN_OPTIONAL = [
-  "prompt_cache_options", "prompt_cache_breakpoint", "reasoning.max_tokens", "reasoning.effort", "output_config.effort",
+  "prompt_cache_options", "prompt_cache_breakpoint", "reasoning.max_tokens", "reasoning.effort", "reasoning_effort", "output_config.effort",
   "response_format", "parallel_tool_calls", "tool_choice", "stream_options", ...SAMPLING_FIELDS,
 ];
 
@@ -26,5 +26,7 @@ export function rejectedOptionalField(rawMessage: string | null | undefined, par
   const named = message.match(NAMED_FIELD)?.[1];
   if (named !== undefined) candidates.push(named);
   for (const candidate of candidates) if (KNOWN_OPTIONAL.includes(candidate)) return candidate;
+  // Names no field: the model always thinks and refuses effort "none".
+  if (message.includes("thinking cannot be disabled")) return "reasoning_effort";
   return KNOWN_OPTIONAL.find((field) => new RegExp(`(?:^|[^a-z0-9_])${field.replace(".", "\\.")}(?:$|[^a-z0-9_])`).test(message)) ?? null;
 }

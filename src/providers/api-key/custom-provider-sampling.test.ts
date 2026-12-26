@@ -39,6 +39,24 @@ test("an upstream that only accepts temperature 1 is retried without temperature
   expect(sent[1]!.top_p).toBe(0.9);
 });
 
+test("a reasoning effort the upstream does not know is dropped and retried", async () => {
+  for (const message of ["reasoning_effort must be one of: none, low, high, max (request id: 1)", "Thinking cannot be disabled for this model."]) {
+    const sent: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push(body);
+      if (body.reasoning_effort !== undefined) return Response.json({ error: { message, type: "invalid_request_error", param: "reasoning_effort", code: "invalid_parameter" } }, { status: 400 });
+      return Response.json(OK);
+    }) as unknown as typeof fetch;
+    const output = await adapter.call(request({ reasoning_effort: "medium", temperature: 0.2 }));
+    expect(output.mode).toBe("non_stream");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.reasoning_effort).toBe("medium");
+    expect("reasoning_effort" in sent[1]!).toBe(false);
+    expect(sent[1]!.temperature).toBe(0.2);
+  }
+});
+
 test("a rejected required field is not silently dropped", async () => {
   let calls = 0;
   globalThis.fetch = (async () => {
