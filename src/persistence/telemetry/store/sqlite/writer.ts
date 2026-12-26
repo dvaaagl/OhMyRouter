@@ -30,6 +30,8 @@ const CHUNK_SIZE = 500;
 
 function buildFilterClause(filter: UsageFilter, params: unknown[]): string {
   let clause = "";
+  // With a window, "+" keeps SQLite on the covering window index instead of fetching each row by key.
+  const by = filter.from ? "+" : "";
   if (filter.from) {
     clause += " AND created_at >= ?";
     params.push(storedTime(filter.from));
@@ -39,15 +41,15 @@ function buildFilterClause(filter: UsageFilter, params: unknown[]): string {
     params.push(storedTime(filter.to));
   }
   if (filter.provider) {
-    clause += " AND provider = ?";
+    clause += ` AND ${by}provider = ?`;
     params.push(filter.provider);
   }
   if (filter.model) {
-    clause += " AND model = ?";
+    clause += ` AND ${by}model = ?`;
     params.push(filter.model);
   }
   if (filter.apiKeyId) {
-    clause += " AND api_key_id = ?";
+    clause += ` AND ${by}api_key_id = ?`;
     params.push(filter.apiKeyId);
   }
   return clause;

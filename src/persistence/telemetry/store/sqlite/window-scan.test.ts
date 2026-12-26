@@ -45,15 +45,17 @@ describe("recent-window telemetry reads", () => {
     expect(seen).toHaveLength(4);
     for (const sql of seen) {
       const text = plan(sql, ...(sql.includes("client_ip") ? [600, stored(600_000), 5] : [stored(900_000)]));
-      expect(text).toContain("idx_request_events_created_at");
+      expect(text).toContain("COVERING INDEX idx_request_events_window");
       expect(text).not.toContain("SCAN request_events");
     }
   });
 
-  test("recent samples read only the window", () => {
-    const { sql, params } = sampleStatement({ from: stored(900_000), perModel: 5 });
-    expect(plan(sql, ...params)).not.toContain("SCAN request_events");
-    expect(db.query(sql).all(...params)).toHaveLength(3);
+  test("recent samples and per-key windows never fetch rows", () => {
+    for (const query of [{ from: stored(900_000), perModel: 5 }, { from: stored(900_000), apiKeyIds: ["key-1"] }]) {
+      const { sql, params } = sampleStatement(query);
+      expect(plan(sql, ...params)).toContain("COVERING INDEX idx_request_events_window");
+      expect(db.query(sql).all(...params)).toHaveLength(3);
+    }
   });
 
   test("per-key totals are answered from the covering index", () => {

@@ -8,6 +8,7 @@ import type { TelemetryStore } from "./store/interface.js";
 import type { ApiKeyUsageTotals, BreakdownRow, CacheSummary, ChartBucket, ConsoleLogInput, ConsoleLogPage, ConsoleLogQuery, ConsoleLogRow, OverviewTotals, PayloadArtifact, PayloadRecord, ProviderAggregate, RequestSample, RequestSampleQuery, RetentionResult, TelemetryQuery, TelemetryRow, TopIpRow, UsageFilter } from "./store/interface.js";
 import { createRedisTelemetryCache, type RedisTelemetryCache } from "./cache/redis.js";
 import { QueryCache, queryCacheKey } from "./cache/query-cache.js";
+import { CostlyReads, readKey } from "./cache/costly-reads.js";
 
 export interface TelemetryPipelineOptions {
   readonly maxRecords?: number;
@@ -107,6 +108,7 @@ function createTelemetryPipelineSync(store: TelemetryStore, options: TelemetryPi
   const retentionIntervalMs = options.retentionIntervalMs ?? 60 * 60 * 1000;
   const flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
 
+  const costly = new CostlyReads();
   const ring = new RingBuffer(maxRecords);
   const retryRing = new RingBuffer(maxRecords);
   let queueBytes = 0;
@@ -455,32 +457,32 @@ function createTelemetryPipelineSync(store: TelemetryStore, options: TelemetryPi
       await queryCache?.invalidate("telemetry:");
     },
     async getOverviewTotals() {
-      return store.getOverviewTotals();
+      return costly.run("overview", () => store.getOverviewTotals());
     },
     async getProviderAggregates() {
-      return store.getProviderAggregates();
+      return costly.run("providers", () => store.getProviderAggregates());
     },
     async getTopIps(options: { windowSeconds: number; limit: number }) {
-      const res = await store.getTopIps(options);
+      const res = await costly.run(`ips:${options.windowSeconds}:${options.limit}`, () => store.getTopIps(options));
       return { windowSeconds: options.windowSeconds, rows: res.rows };
     },
     getApiKeyTotals(apiKeyId: string): Promise<ApiKeyUsageTotals> {
       return store.getApiKeyTotals(apiKeyId);
     },
     getUsageSummary(filter: UsageFilter): Promise<OverviewTotals> {
-      return store.getUsageSummary(filter);
+      return costly.run(readKey("summary", filter), () => store.getUsageSummary(filter));
     },
     getChartBuckets(filter: UsageFilter): Promise<{ buckets: ChartBucket[] }> {
-      return store.getChartBuckets(filter);
+      return costly.run(readKey("chart", filter), () => store.getChartBuckets(filter));
     },
     getBreakdown(filter: UsageFilter, dimension: "model" | "provider" | "api_key"): Promise<{ rows: BreakdownRow[] }> {
-      return store.getBreakdown(filter, dimension);
+      return costly.run(readKey(`breakdown:${dimension}`, filter), () => store.getBreakdown(filter, dimension));
     },
     getCacheSummary(filter: UsageFilter): Promise<CacheSummary> {
-      return store.getCacheSummary(filter);
+      return costly.run(readKey("cache", filter), () => store.getCacheSummary(filter));
     },
     getRequestSamples(query: RequestSampleQuery): Promise<readonly RequestSample[]> {
-      return store.getRequestSamples(query);
+      return costly.run(readKey("samples", query), () => store.getRequestSamples(query));
     },
     getTrace(traceId: string): Promise<TelemetryRow | null> {
       return store.getTrace(traceId);

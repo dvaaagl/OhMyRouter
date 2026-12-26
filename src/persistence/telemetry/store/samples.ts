@@ -28,7 +28,7 @@ export function sampleStatement(query: RequestSampleQuery): { readonly sql: stri
   const params: Array<string | number> = [storedTime(query.from)];
   let where = "created_at >= ?";
   if (query.apiKeyIds !== undefined) {
-    where += ` AND api_key_id IN (${query.apiKeyIds.map(() => "?").join(",")})`;
+    where += ` AND +api_key_id IN (${query.apiKeyIds.map(() => "?").join(",")})`;
     params.push(...query.apiKeyIds);
   }
   params.push(query.perModel ?? MAX_SAMPLES, Math.min(query.limit ?? MAX_SAMPLES, MAX_SAMPLES));

@@ -32,7 +32,6 @@ export function ensureTelemetrySchema(db: Database): void {
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_trace_id ON request_events(trace_id)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_created_at ON request_events(created_at)");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_provider_created ON request_events(provider, created_at)");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_status ON request_events(status)");
   // Additional indexes for dashboard aggregation paths: trace_id, created_at, provider, model, api_key_id, and console-log access
@@ -89,8 +88,11 @@ export function ensureTelemetrySchema(db: Database): void {
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_provider_code ON request_events(error_provider_code)");
   // Covers per-key totals, which otherwise fetch every request row of a busy key.
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_key_totals ON request_events(api_key_id, created_at, status, total_tokens)");
+  // Statistics read a time window; with every column they use in the index they never fetch rows,
+  // which are scattered across a multi-gigabyte file and block the event loop for seconds.
+  db.run("CREATE INDEX IF NOT EXISTS idx_request_events_window ON request_events(created_at, model, provider, api_key_id, api_key_prefix, client_ip, status, error_kind, started_at, finished_at, tffb_ms, tfft_ms, input_tokens, output_tokens, cached_tokens, total_tokens, reasoning_tokens)");
   // Left-prefix duplicates of the composite indexes above; each one only added a write per request.
-  for (const name of ["provider", "model", "api_key_id", "api_key_created"]) db.run(`DROP INDEX IF EXISTS idx_request_events_${name}`);
+  for (const name of ["provider", "model", "api_key_id", "api_key_created", "created_at"]) db.run(`DROP INDEX IF EXISTS idx_request_events_${name}`);
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_account_id ON request_events(account_id)");
   db.run("CREATE INDEX IF NOT EXISTS idx_request_events_proxy_id ON request_events(proxy_id)");
 }
