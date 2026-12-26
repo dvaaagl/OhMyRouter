@@ -14,6 +14,7 @@ import { trialOffer } from "./growth.js";
 import { timeLeft } from "./reports.js";
 import { saweriaPageUrl } from "./saweria.js";
 import { brandQrisPng } from "./qris-frame.js";
+import { refuseWhenClosed } from "./shop-open.js";
 import { handleResellerCallback, handleSubKeyName, showSubKey } from "./reseller.js";
 import { keyIpTracker, SELF_UNBIND_DAILY } from "../runtime/key-ips.js";
 
@@ -236,6 +237,7 @@ function packageCard(pkg: StorePackage, detailed = false): string {
 }
 
 async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | null, resellerOnly = false): Promise<void> {
+  if (await refuseWhenClosed(deps, target)) return;
   // Reseller plans and ordinary plans never mix: a key renews within its own kind.
   const renewing = renewKeyId === null ? null : await deps.store.getKey(renewKeyId);
   const reseller = renewing === null ? resellerOnly : renewing.resellerSlots !== null;
@@ -275,6 +277,7 @@ async function showPackages(deps: BotDeps, target: Target, renewKeyId: string | 
 }
 
 async function showPackage(deps: BotDeps, target: Target, pkgId: string, renewKeyId: string | null, promoCode: string | null, telegramId: number): Promise<void> {
+  if (await refuseWhenClosed(deps, target)) return;
   const pkg = await deps.store.getPackage(pkgId);
   if (pkg === null || !pkg.active) return show(deps, target, t("Paket ini sudah tidak tersedia.", "This plan is no longer available."), [[{ text: t("🛒 Lihat paket", "🛒 See plans"), callback_data: "m:buy" }]]);
   const self = `b:pkg:${pkgId}${renewKeyId === null ? "" : `:${renewKeyId}`}`;
@@ -350,6 +353,8 @@ async function startPayment(deps: BotDeps, target: Target, user: BotUser, pkgId:
     await toast(deps, target, t("Selesaikan atau batalkan pesanan yang masih terbuka dulu.", "Finish or cancel your open order first."), true);
     return showOrder(deps, target, open);
   }
+  // Old messages keep their buy buttons, so the order itself is refused as well.
+  if (await refuseWhenClosed(deps, target)) return;
   const qrisFileId = await deps.store.getSetting("qris_file_id");
   const saweria = deps.gateway === null ? (deps.saweria ?? null) : null;
   const noPayments = deps.gateway === null && saweria === null && qrisFileId === null;

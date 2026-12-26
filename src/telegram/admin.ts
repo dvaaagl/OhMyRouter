@@ -1,4 +1,5 @@
 import type { InlineButton, Keyboard } from "./client.js";
+import { shopClosedSince } from "./shop-open.js";
 import { TelegramApiError } from "./client.js";
 import { adminIds, send, sendInLang, sendPhotoScreen, show, toast, trackScreen, type BotDeps, type Target } from "./context.js";
 import { t } from "./i18n.js";
@@ -37,16 +38,18 @@ export function packageKindLine(pkg: StorePackage): string {
 }
 
 async function readiness(deps: BotDeps): Promise<string[]> {
-  const [qris, models, packages] = await Promise.all([deps.store.getSetting("qris_file_id"), Promise.resolve(deps.catalog.list()), deps.store.listPackages()]);
+  const [qris, models, packages, closed] = await Promise.all([deps.store.getSetting("qris_file_id"), Promise.resolve(deps.catalog.list()), deps.store.listPackages(), shopClosedSince(deps)]);
   const issues: string[] = [];
   if (deps.gateway === null && qris === null) issues.push("Gambar QRIS belum diunggah, pembeli belum bisa membayar");
   if (models.length === 0) issues.push("Belum ada model aktif untuk dijual");
   if (packages.length === 0) issues.push("Belum ada paket yang dijual");
+  if (closed !== null) issues.push("Toko sedang TUTUP, pembeli tidak bisa beli");
   if ((await deps.store.getSetting("maintenance")) === "on") issues.push("Mode perawatan sedang aktif");
   return issues;
 }
 
 async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
+  const closed = (await shopClosedSince(deps)) !== null;
   const [stats, issues, traffic, waiting] = await Promise.all([
     deps.store.stats(),
     readiness(deps),
@@ -59,6 +62,7 @@ async function showAdminHome(deps: BotDeps, target: Target): Promise<void> {
   const todo = [...(pending > 0 ? [`${E.order} <b>${pending}</b> pesanan menunggu dicek`] : []), ...(waiting > 0 ? [`${E.help} <b>${waiting}</b> tiket menunggu jawaban`] : []), ...issues.map((issue) => `${E.warn} ${esc(issue)}`)];
   await show(deps, target, `${E.crown} <b>Panel penjual</b>\n\n<blockquote>${E.money} Omzet hari ini <b>${idr(stats.revenueToday)}</b>\n${E.chartUp} 7 hari <b>${idr(stats.revenue7d)}</b> · 30 hari <b>${idr(stats.revenue30d)}</b>\n${E.key} Key aktif <b>${stats.activeKeys}</b>\n${E.users} Pengguna <b>${stats.users}</b> (+${stats.newUsers7d} minggu ini)\n${E.bolt} Request 5 menit <b>${traffic?.requests ?? "-"}</b></blockquote>\n\n${todo.length === 0 ? `${E.ok} <b>Semua beres, toko siap berjualan.</b>` : `<b>Perlu tindakan</b>\n${todo.join("\n")}`}`, [
     [{ text: `📥 Pesanan${badge(pending)}`, callback_data: "a:orders", ...urgent(pending) }, { text: `✉️ Tiket${badge(waiting)}`, callback_data: "a:tix", ...urgent(waiting) }],
+    [closed ? { text: "🟢 Buka toko (sekarang TUTUP)", callback_data: "a:shop", style: "success" } : { text: "🔴 Tutup toko (sekarang BUKA)", callback_data: "a:shop" }],
     // Every admin tool sits on this one screen, no sub-menus.
     [{ text: "🛰 Live monitor", callback_data: "a:live", style: "success" }, { text: "📈 Status model", callback_data: "a:status", style: "success" }, { text: "📈 Trafik", callback_data: "a:traffic", style: "success" }],
     [{ text: "📦 Paket", callback_data: "a:pkgs", style: "primary" }, { text: "🎟 Promo", callback_data: "a:promos", style: "primary" }, { text: "🆓 Free trial", callback_data: "a:tri", style: "primary" }],

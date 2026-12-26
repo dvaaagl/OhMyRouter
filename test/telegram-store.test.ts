@@ -113,6 +113,35 @@ describe.skipIf(url === undefined)("telegram store against PostgreSQL", () => {
     expect((await store.keysOf(BUYER)).length).toBe(1);
   });
 
+  test("a closed shop refuses every purchase but keeps keys, open orders and admin grants", async () => {
+    await reset();
+    const keyId = await buyAndApprove();
+    await press(BUYER, "b:pay:starter:-:-");
+    const open = await store.openOrderOf(BUYER);
+    await press(BUYER, "a:shopN");
+    expect(await store.getSetting("shop_closed")).toBeNull();
+    await text(ADMIN, "/tutup");
+    expect(lastText(ADMIN)).toContain("Toko TUTUP");
+    await press(ADMIN, "a:home");
+    expect(lastText(ADMIN)).toContain("Toko sedang TUTUP");
+    await photo(BUYER, "proof-late");
+    await press(ADMIN, `a:ok:${open?.id}`);
+    expect((await store.keysOf(BUYER)).length).toBe(2);
+    await store.createPromo({ code: "FREE100", percent: 100, maxUses: null, days: null, isPublic: false });
+    for (const route of ["m:buy", "rs:plans", "b:pkg:starter", "b:pay:starter:-:-", "b:pay:starter:FREE100:-", `k:renew:${keyId}`, `b:pay:starter:-:${keyId}`]) {
+      await press(BUYER, route);
+      expect(lastText(BUYER)).toContain("Toko sedang tutup");
+      expect(await store.openOrderOf(BUYER)).toBeNull();
+    }
+    expect((await store.keysOf(BUYER)).length).toBe(2);
+    expect((await pool`SELECT active FROM api_keys WHERE id = ${keyId}`)[0]?.active).toBe(true);
+    await press(ADMIN, `a:gp:${BUYER}:starter`);
+    expect((await store.keysOf(BUYER)).length).toBe(3);
+    await press(ADMIN, "a:shopY");
+    await press(BUYER, "b:pay:starter:-:-");
+    expect(await store.openOrderOf(BUYER)).not.toBeNull();
+  });
+
   test("package request limits reach the key on purchase and on renewal, and the bot editor validates models", async () => {
     await reset();
     await store.updatePackage("starter", "maxin", 64_000);

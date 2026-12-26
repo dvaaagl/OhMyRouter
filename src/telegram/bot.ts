@@ -140,7 +140,7 @@ async function openStart(deps: BotDeps, target: Target, user: BotUser, admin: bo
   return showHome(deps, target, user, admin);
 }
 
-const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "monitor", description: "Live monitor semua trafik" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS.id];
+const ADMIN_COMMANDS = [{ command: "admin", description: "Panel penjual" }, { command: "monitor", description: "Live monitor semua trafik" }, { command: "cari", description: "Cari pembeli: /cari ID atau @username" }, { command: "grant", description: "Beri paket: /grant ID atau @username" }, { command: "tutup", description: "Tutup toko: semua pembelian ditolak" }, { command: "buka", description: "Buka toko lagi" }, { command: "id", description: "Lihat ID Telegram" }, ...BUYER_COMMANDS.id];
 
 /**
  * Processes one Telegram update. Only private chats are served, because keys are sent in messages.
@@ -238,6 +238,10 @@ async function handleUpdateIn(deps: BotDeps, update: Update, allow: (telegramId:
     await setKeyboard(deps, target.chatId, "🛠 Mode penjual aktif.", SELLER_KEYBOARD);
     await handleAdminCallback(deps, target, user, "a:home");
     return;
+  }
+  if (admin && (command === "/tutup" || command === "/buka")) {
+    await deps.store.setState(user.telegramId, null);
+    return handleAdminCallback(deps, target, user, command === "/buka" ? "a:shopY" : "a:shopN");
   }
   if (admin && (command === "/grant" || command === "/cari")) {
     await deps.store.setState(user.telegramId, null);

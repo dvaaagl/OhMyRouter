@@ -5,6 +5,7 @@ import { bar, dateTime, DIV, E, esc, idr, requestLimitsLine, tokens } from "./fo
 import { closeTicket, compensate, compensationError, funnel, MAX_TICKET_TEXT, profitReport, replyTicket, trialResetAt, trialSettings, TRIAL_RESET_SETTING, type ProfitRow } from "./growth.js";
 import { referralSettings } from "./referral.js";
 import type { BotUser } from "./store.js";
+import { setShopOpen, showShopSwitch } from "./shop-open.js";
 import { maintenanceKeys, readMaintenance, setMaintenance } from "./maintenance.js";
 
 const ADMIN_HOME: InlineButton = { text: "🛠 Panel penjual", callback_data: "a:home" };
@@ -146,6 +147,14 @@ export async function handleGrowthAdminCallback(deps: BotDeps, target: Target, a
     case "fun": await showFunnel(deps, target, a ?? "30"); return true;
     case "prof": await showProfit(deps, target, a === "7" ? 7 : 30); return true;
     case "tri": await showTrial(deps, target); return true;
+    case "shop": await showShopSwitch(deps, target); return true;
+    case "shopY":
+    case "shopN": {
+      const open = action === "shopY";
+      await toast(deps, target, !(await setShopOpen(deps, open)) ? "Tidak ada perubahan" : open ? "🟢 Toko dibuka, pembeli bisa beli lagi" : "🔴 Toko ditutup, semua pembelian ditolak", true);
+      await showShopSwitch(deps, target);
+      return true;
+    }
     case "mt": await showMaintenance(deps, target); return true;
     case "mton": await showMaintenance(deps, target, "on"); return true;
     case "mtoff": await showMaintenance(deps, target, "off"); return true;
