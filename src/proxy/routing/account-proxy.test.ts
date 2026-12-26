@@ -12,6 +12,17 @@ describe("providerKeyRoutes", () => {
     expect(new Set(routes).size).toBe(3);
   });
 
+  test("a large key set is assigned once, then reused until keys or proxies change", () => {
+    const many = keys(...Array.from({ length: 1_000 }, (_, index) => `big-${index}`));
+    const pool = Array.from({ length: 160 }, (_, index) => `proxy-${index}`);
+    const before = providerKeyRoutes(many, explicit, pool);
+    const started = performance.now();
+    for (let i = 0; i < 20; i++) expect(providerKeyRoutes(many, explicit, [...pool].reverse()).get("big-7")).toEqual(before.get("big-7"));
+    expect(performance.now() - started).toBeLessThan(500);
+    const gone = before.get("big-7")?.[0];
+    expect(providerKeyRoutes(many, explicit, pool.filter((id) => id !== gone)).get("big-7")?.[0]).not.toBe(gone);
+  });
+
   test("the same key keeps its proxy across requests and after a key is added", () => {
     const before = providerKeyRoutes(keys("k1", "k2"), DEFAULT_PROVIDER_PROXY, ["p1", "p2", "p3"]);
     const again = providerKeyRoutes(keys("k1", "k2"), DEFAULT_PROVIDER_PROXY, ["p1", "p2", "p3"], 99);

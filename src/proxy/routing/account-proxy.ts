@@ -35,7 +35,51 @@ export interface KeyProxyInput {
 }
 
 const score = (key: string, proxyId: string): number => Number(Bun.hash(`${key}\u0000${proxyId}`));
-const byScore = (key: string, proxies: readonly string[]): string[] => [...proxies].sort((left, right) => score(key, right) - score(key, left) || left.localeCompare(right));
+const byScore = (key: string, proxies: readonly string[]): string[] =>
+  proxies
+    .map((id) => ({ id, score: score(key, id) }))
+    .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
+    .map((entry) => entry.id);
+
+const MAX_CACHED_ASSIGNMENTS = 32;
+const assignments = new Map<string, ReadonlyMap<string, ReadonlyArray<string | null>>>();
+
+/**
+ * Per-key assignments depend only on the keys and the proxy set, yet cost keys x proxies hashes.
+ * Computing them on every request blocked the event loop for a second with 1,000 keys and 160 proxies.
+ */
+function cachedPerKeyRoutes(open: readonly string[], allowed: readonly string[], load: Map<string, number>): ReadonlyMap<string, ReadonlyArray<string | null>> {
+  const proxies = [...allowed].sort();
+  const signature = JSON.stringify([proxies, proxies.map((id) => load.get(id) ?? 0), open]);
+  const known = assignments.get(signature);
+  if (known !== undefined) {
+    assignments.delete(signature);
+    assignments.set(signature, known);
+    return known;
+  }
+  const routes = perKeyRoutes(open, allowed, load);
+  assignments.set(signature, routes);
+  if (assignments.size > MAX_CACHED_ASSIGNMENTS) assignments.delete(assignments.keys().next().value as string);
+  return routes;
+}
+
+function perKeyRoutes(open: readonly string[], allowed: readonly string[], load: Map<string, number>): ReadonlyMap<string, ReadonlyArray<string | null>> {
+  const routes = new Map<string, ReadonlyArray<string | null>>();
+  const own = new Map<string, { readonly proxyId: string; readonly ordered: readonly string[] }>();
+  for (const accountId of open) {
+    const ordered = byScore(accountId, allowed);
+    const lowest = Math.min(...ordered.map((id) => load.get(id) ?? 0));
+    const chosen = ordered.find((id) => (load.get(id) ?? 0) === lowest) as string; // `allowed` is not empty here.
+    own.set(accountId, { proxyId: chosen, ordered });
+    load.set(chosen, lowest + 1);
+  }
+  for (const [accountId, { proxyId, ordered }] of own) {
+    // A spare is a proxy no other key uses, so failing over never shares an IP.
+    const spares = ordered.filter((id) => (load.get(id) ?? 0) === 0).slice(0, MAX_SPARE_ROUTES);
+    routes.set(accountId, [proxyId, ...spares]);
+  }
+  return routes;
+}
 
 /**
  * Decides which network routes each key of one provider may use, in the order to try them.
@@ -81,19 +125,7 @@ export function providerKeyRoutes(keys: readonly KeyProxyInput[], config: Provid
     });
     return routes;
   }
-  const own = new Map<string, string>();
-  for (const accountId of open) {
-    const ordered = byScore(accountId, allowed);
-    const lowest = Math.min(...ordered.map((id) => load.get(id) ?? 0));
-    const chosen = ordered.find((id) => (load.get(id) ?? 0) === lowest) as string; // `allowed` is not empty here.
-    own.set(accountId, chosen);
-    load.set(chosen, lowest + 1);
-  }
-  for (const [accountId, proxyId] of own) {
-    // A spare is a proxy no other key uses, so failing over never shares an IP.
-    const spares = byScore(accountId, allowed).filter((id) => (load.get(id) ?? 0) === 0).slice(0, MAX_SPARE_ROUTES);
-    routes.set(accountId, [proxyId, ...spares]);
-  }
+  for (const [accountId, route] of cachedPerKeyRoutes(open, allowed, load)) routes.set(accountId, route);
   return routes;
 }
 
